@@ -7,12 +7,22 @@
 #include <hyprland/src/ipc/s1/S1.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <format>
 
 inline HANDLE PHANDLE = nullptr;
 
 static SP<IPC::Socket1::SCommand> g_pStatusCommand;
+
+// Temporary: the plugin's own log, so we can tell "never loaded" from
+// "loaded but the command did not register".
+static void dbg(const std::string& line) {
+    if (FILE* f = fopen("/tmp/ultrabolic-debug.log", "a")) {
+        std::fprintf(f, "%s\n", line.c_str());
+        std::fclose(f);
+    }
+}
 
 namespace {
 
@@ -66,16 +76,22 @@ static std::string statusText() {
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     PHANDLE = handle;
 
+    dbg(std::format("init: handle={} api={}", static_cast<void*>(handle), HYPRLAND_API_VERSION));
+
     // A registered hyprctl command, not a dispatcher: 0.57 routes
     // `hyprctl dispatch` through the Lua config provider, so dispatchers added
     // by plugins are unreachable from a shell.
     g_pStatusCommand = HyprlandAPI::registerHyprCtlCommand(PHANDLE, {
         .name    = "ultrabolic",
-        .match   = IPC::Socket1::COMMAND_MATCH_EXACT,
-        .handler = [](const IPC::Socket1::SRequest&) {
-            return IPC::Socket1::SResponse(statusText());
+        .match   = IPC::Socket1::COMMAND_MATCH_PREFIX,
+        .handler = [](const IPC::Socket1::SRequest& req) {
+            const auto OUT = statusText();
+            dbg(std::format("command: '{}' -> {}", req.command, OUT));
+            return IPC::Socket1::SResponse(OUT);
         },
     });
+
+    dbg(std::format("init: command registered = {}", g_pStatusCommand ? "yes" : "no"));
 
     HyprlandAPI::addNotification(PHANDLE, "[ultrabolic] loaded", CHyprColor(0.5, 0.9, 0.6, 1.0), 3000);
 

@@ -19,11 +19,25 @@ exact running version, which is what you want once the plugin is worth pinning.
 ## Load
 
 ```bash
+./dev-run.sh               # build, load, print the field state
+```
+
+`dev-run.sh` exists because the plugin loader does not reliably honor a reload:
+`dlclose()` leaves the module mapped (static TLS in C++ plugins keeps the
+reference), so reloading the *same path* silently keeps running the old code.
+The script copies each build to a fresh `/tmp/ultrabolic-<timestamp>.so` and
+unloads the previous one, which forces a real load.
+
+By hand:
+
+```bash
 hyprctl plugin load "$PWD/build/ultrabolic.so"
 hyprctl plugin list        # confirm it is loaded
 hyprctl ultrabolic         # registered IPC command, prints the field state
-hyprctl plugin unload "$PWD/build/ultrabolic.so"
 ```
+
+Check `/proc/$(pgrep -x Hyprland)/maps | grep ultrabolic` if you suspect a stale
+module — `(deleted)` in that output means the running image is an old build.
 
 `hyprctl dispatch ultrabolic` does **not** work on 0.57 with a Lua config
 (`~/.config/hypr/hyprland.lua`): the dispatch path there is a wrapper around
@@ -31,9 +45,9 @@ hyprctl plugin unload "$PWD/build/ultrabolic.so"
 unreachable from a shell. The plugin registers a hyprctl command instead, which
 sits alongside `monitors`, `clients` and the rest.
 
-To reload after rebuilding, unload then load again. If a load fails mid-way the
-compositor can be left with the old copy resident; restarting the session is the
-reliable reset.
+The `.so` must be built against the same Hyprland version that is running —
+0.57.2 here. A plugin built against different headers fails to load rather than
+misbehaving, which is the good failure mode.
 
 The `.so` must be built against the same Hyprland version that is running —
 0.57.2 here. A plugin built against different headers fails to load rather than
