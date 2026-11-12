@@ -15,6 +15,7 @@
 #include <format>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 inline HANDLE PHANDLE = nullptr;
 
@@ -80,6 +81,33 @@ namespace {
         Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
     }
 
+    // Minor verticals sit at every logical cell boundary: uniformly every CELL
+    // inside the focus, then crowding as the field compresses. Cached per width.
+    std::vector<double> g_vlines;
+    double              g_vlinesW = -1;
+
+    void buildVLines(double WIDTH) {
+        if (g_vlinesW == WIDTH)
+            return;
+        g_vlinesW = WIDTH;
+        g_vlines.clear();
+
+        constexpr double CELL = 100.0;
+        const double     FOCUS = WIDTH * FOCUS_FRACTION;
+
+        for (double x = FOCUS - CELL; x > 0; x -= CELL)
+            g_vlines.push_back(x);
+
+        double a = 0.0, next = 0.0;
+        for (double x = FOCUS; x < WIDTH; x += 1.0) {
+            a += 1.0 / scaleAt(x, WIDTH);
+            while (next <= a) {
+                g_vlines.push_back(x);
+                next += CELL;
+            }
+        }
+    }
+
     void drawField(Render::CRenderContext& ctx, PHLMONITOR mon) {
         const double WIDTH   = mon->m_size.x;
         const double HEIGHT  = mon->m_size.y;
@@ -87,27 +115,38 @@ namespace {
         const double WIDTHPX = std::max(1.0, 1.0 * mon->m_scale);
         const double SCALE   = mon->m_scale;
 
-        drawVLine(ctx, mon, FOCUS, CHyprColor{0.47, 0.92, 0.66, 0.55}, WIDTHPX);
+        buildVLines(WIDTH);
+
+        // minor and major verticals, matching the prototype's weights
+        for (size_t i = 0; i < g_vlines.size(); i++) {
+            const bool   MAJOR = (long)(g_vlines.size() - i) % 5 == 0;
+            const double WIDTHPX_ = std::max(1.0, (MAJOR ? 2.0 : 1.0) * SCALE);
+            drawVLine(ctx, mon, g_vlines[i], MAJOR ? CHyprColor{1.0, 1.0, 1.0, 0.085} : CHyprColor{1.0, 1.0, 1.0, 0.045}, WIDTHPX_);
+        }
+
+        drawVLine(ctx, mon, FOCUS, CHyprColor{0.47, 0.92, 0.66, 0.60}, std::max(1.0, 2.0 * SCALE));
 
         for (const double m : {0.80, 0.60, 0.40, 0.20, EDGE_SCALE}) {
             if (m <= EDGE_SCALE - 1e-9 || m >= 1.0)
                 continue;
-            drawVLine(ctx, mon, FOCUS + uForScale(m) * (WIDTH - FOCUS), CHyprColor{1.0, 0.71, 0.33, 0.22}, WIDTHPX);
+            drawVLine(ctx, mon, FOCUS + uForScale(m) * (WIDTH - FOCUS), CHyprColor{1.0, 0.71, 0.33, 0.30}, std::max(1.0, 2.0 * SCALE));
         }
 
         // Rows: a fixed logical Y, its pixel spacing scaled by the local field,
         // so each row bows toward the vertical centre as the field compresses.
         // Drawn as short segment rects because there is no line primitive.
         constexpr double ROW  = 100.0;
-        constexpr double STEP = 12.0;
-        for (int k = -4; k <= 4; k++) {
-            const CHyprColor COLOUR = k % 2 == 0 ? CHyprColor{1.0, 0.71, 0.33, 0.20} : CHyprColor{1.0, 0.71, 0.33, 0.10};
+        constexpr double STEP = 16.0;
+        for (int k = -8; k <= 8; k++) {
+            const bool       MAJOR  = k % 5 == 0;
+            const double     H      = std::max(1.0, (MAJOR ? 2.0 : 1.0) * SCALE);
+            const CHyprColor COLOUR = MAJOR ? CHyprColor{1.0, 1.0, 1.0, 0.075} : CHyprColor{1.0, 1.0, 1.0, 0.032};
             for (double x = 0; x < WIDTH; x += STEP) {
                 const double y = HEIGHT / 2.0 + k * ROW * scaleAt(x, WIDTH);
                 if (y < 0 || y > HEIGHT)
                     continue;
                 CRectPassElement::SRectData d;
-                d.box   = CBox{x * SCALE, y * SCALE, STEP * SCALE, std::max(1.0, SCALE)};
+                d.box   = CBox{x * SCALE, y * SCALE, STEP * SCALE, H};
                 d.color = COLOUR;
                 Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
             }
