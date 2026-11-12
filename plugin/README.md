@@ -53,6 +53,23 @@ The `.so` must be built against the same Hyprland version that is running —
 0.57.2 here. A plugin built against different headers fails to load rather than
 misbehaving, which is the good failure mode.
 
+## Commands
+
+```bash
+hyprctl ultrabolic                       # field parameters for the focused window
+hyprctl ultrabolic 0x55a44704fe90        # ... or for a specific window address
+hyprctl ultrabolic apply 0x55a44704fe90  # shrink it by its field scale, centre-anchored
+hyprctl ultrabolic reset                 # restore every applied window
+```
+
+`apply` refuses tiled windows: their geometry belongs to the layout, and writing
+it from outside makes the layout fight back. `reset` restores the exact
+position and size captured before the first apply.
+
+The plugin also draws the field over the wallpaper (`RENDER_POST_WALLPAPER`):
+the horizon as a green line and the iso-scale contours at 0.8 / 0.6 / 0.4 /
+0.2 / 1/9 as dim amber lines, per monitor, in device pixels.
+
 ## Notes for the next step
 
 `IHyprRenderer::renderWindow` builds its draw box from
