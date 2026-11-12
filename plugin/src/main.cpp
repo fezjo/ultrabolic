@@ -40,7 +40,6 @@ namespace {
         return std::pow(EDGE_SCALE, exponent(u));
     }
 
-    // u for a target scale, inverting s = edge^p(u) by bisection.
     double uForScale(double s) {
         if (s >= 1.0)
             return 0.0;
@@ -56,12 +55,15 @@ namespace {
         return (lo + hi) / 2.0;
     }
 
-    struct SScaled {
-        Vector2D pos, size; // geometry before we touched it
-        double   s = 1.0;
+    // What the render pass decided for a window: the window keeps its real
+    // geometry (so no configure is ever sent), and only drawing is shrunk.
+    struct SField {
+        double   s    = 1.0;
+        Vector2D off  = {0, 0}; // drawn rect starts this far inside the real box
     };
 
-    std::unordered_map<Desktop::View::CWindow*, SScaled> g_mScaled;
+    std::unordered_map<Desktop::View::CWindow*, SField> g_mField;
+    bool                                                g_enabled = false;
 
     void dbg(const std::string& line) {
         if (FILE* f = fopen("/tmp/ultrabolic-debug.log", "a")) {
@@ -71,8 +73,6 @@ namespace {
     }
 
     // ─── overlay ────────────────────────────────────────────────────────────
-    // The field is one-dimensional, so its iso-scale lines are vertical; drawing
-    // them over the wallpaper is what makes the layout legible while testing.
     void drawVLine(Render::CRenderContext& ctx, PHLMONITOR mon, double xLocal, CHyprColor colour, double widthPx) {
         CRectPassElement::SRectData d;
         d.box   = CBox{xLocal * mon->m_scale, 0, widthPx, mon->m_transformedSize.y};
@@ -81,8 +81,8 @@ namespace {
     }
 
     void drawField(Render::CRenderContext& ctx, PHLMONITOR mon) {
-        const double WIDTH  = mon->m_size.x;
-        const double FOCUS  = WIDTH * FOCUS_FRACTION;
+        const double WIDTH   = mon->m_size.x;
+        const double FOCUS   = WIDTH * FOCUS_FRACTION;
         const double WIDTHPX = std::max(1.0, 1.0 * mon->m_scale);
 
         drawVLine(ctx, mon, FOCUS, CHyprColor{0.47, 0.92, 0.66, 0.55}, WIDTHPX);
@@ -90,107 +90,64 @@ namespace {
         for (const double m : {0.80, 0.60, 0.40, 0.20, EDGE_SCALE}) {
             if (m <= EDGE_SCALE - 1e-9 || m >= 1.0)
                 continue;
-            const double x = FOCUS + uForScale(m) * (WIDTH - FOCUS);
-            drawVLine(ctx, mon, x, CHyprColor{1.0, 0.71, 0.33, 0.22}, WIDTHPX);
+            drawVLine(ctx, mon, FOCUS + uForScale(m) * (WIDTH - FOCUS), CHyprColor{1.0, 0.71, 0.33, 0.22}, WIDTHPX);
         }
     }
 
-    // ─── targeting ──────────────────────────────────────────────────────────
-    // Focus lags behind programmatic moves, so commands accept an explicit
-    // window address: `ultrabolic apply 0x55a447559430`.
-    std::string hexOf(PHLWINDOW w) {
-        return std::format("0x{:x}", reinterpret_cast<uintptr_t>(w.get()));
-    }
+    // ─── render ─────────────────────────────────────────────────────────────
+    // The client is never told about the shrink: the real geometry is untouched
+    // and only the value handed to the renderer is swapped for the duration of
+    // the call, so the full-size surface is drawn into a smaller box.
+    using FnRenderWindow = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW, PHLMONITOR, const Render::SWindowRenderPresentation&,
+                                    const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
+    FnRenderWindow g_pOrigRenderWindow = nullptr;
 
-    PHLWINDOW resolveTarget(const std::string& arg) {
-        const auto TOKEN = arg.substr(arg.find(' ') + 1);
-        if (TOKEN.empty() || !TOKEN.starts_with("0x"))
-            return Desktop::focusState()->window();
-        std::string seen;
-        for (const auto& w : Desktop::windowState()->windows()) {
-            if (!w)
-                continue;
-            seen += hexOf(w) + " ";
-            if (hexOf(w) == TOKEN)
-                return w;
+    void hkRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW w, PHLMONITOR mon, const Render::SWindowRenderPresentation& pres,
+                        const Time::steady_tp& t, bool decorate, Render::eRenderPassMode mode, bool ignorePosition, bool standalone) {
+        if (!g_enabled || !w || !mon || !w->isFloating()) {
+            g_pOrigRenderWindow(self, ctx, w, mon, pres, t, decorate, mode, ignorePosition, standalone);
+            return;
         }
-        dbg(std::format("resolve '{}' failed; windows: {}", TOKEN, seen));
-        return nullptr;
-    }
 
-    // ─── geometry ───────────────────────────────────────────────────────────
-    std::string applyScale(const std::string& arg) {
-        const auto W = resolveTarget(arg);
-        const auto M = Desktop::focusState()->monitor();
+        const Vector2D POS = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        const Vector2D SIZ = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        const double   CENTRE_X = POS.x - mon->m_position.x + SIZ.x / 2.0;
+        const double   S        = scaleAt(CENTRE_X, mon->m_size.x);
+        const Vector2D OFF      = (SIZ - SIZ * S) / 2.0;
 
-        if (!W || !M)
-            return "ultrabolic: no focused window";
-        if (!W->isFloating())
-            return "ultrabolic: focused window is tiled; toggle it floating first";
-        if (g_mScaled.contains(W.get()))
-            return "ultrabolic: already applied";
+        g_mField[w.get()] = {S, OFF};
 
-        const auto POS = W->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-        const auto SIZ = W->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-
-        const double CENTRE_X = POS.x - M->m_position.x + SIZ.x / 2.0;
-        const double S        = scaleAt(CENTRE_X, M->m_size.x);
-
-        const Vector2D NEW_SIZE = SIZ * S;
-        const Vector2D NEW_POS  = POS + (SIZ - NEW_SIZE) / 2.0;
-
-        g_mScaled[W.get()] = {POS, SIZ, S};
-
-        W->positionAnimation()->setValueAndWarp(NEW_POS);
-        W->sizeAnimation()->setValueAndWarp(NEW_SIZE);
-        g_pHyprRenderer->damageMonitor(M);
-
-        return std::format("ultrabolic: s={:.3f}  {}x{} -> {:.0f}x{:.0f}", S, (int)SIZ.x, (int)SIZ.y, NEW_SIZE.x, NEW_SIZE.y);
-    }
-
-    std::string resetScale() {
-        size_t done = 0;
-        for (auto& [w, state] : g_mScaled) {
-            w->positionAnimation()->setValueAndWarp(state.pos);
-            w->sizeAnimation()->setValueAndWarp(state.size);
-            if (const auto M = w->m_monitor.lock(); M)
-                g_pHyprRenderer->damageMonitor(M);
-            done++;
+        if (S >= 0.999) {
+            g_pOrigRenderWindow(self, ctx, w, mon, pres, t, decorate, mode, ignorePosition, standalone);
+            return;
         }
-        g_mScaled.clear();
-        return std::format("ultrabolic: restored {}", done);
-    }
 
-    std::string statusText(const std::string& arg) {
-        const auto W = resolveTarget(arg);
-        const auto M = Desktop::focusState()->monitor();
+        Vector2D& size = w->sizeAnimation()->value();
+        Vector2D& pos  = w->positionAnimation()->value();
+        const Vector2D SAVED_SIZE = size, SAVED_POS = pos;
 
-        if (!W)
-            return "ultrabolic: no such window";
-        if (!M)
-            return "ultrabolic: no focused monitor";
+        size = SIZ * S;
+        pos  = POS + OFF;
 
-        const auto POS = W->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-        const auto SIZ = W->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        g_pOrigRenderWindow(self, ctx, w, mon, pres, t, decorate, mode, ignorePosition, standalone);
 
-        const double CENTRE_X = POS.x - M->m_position.x + SIZ.x / 2.0;
-        const double S        = scaleAt(CENTRE_X, M->m_size.x);
-
-        return std::format("x={:.0f} w={:.0f} mon={:.0f}x{:.0f} floating={} scale={:.3f} applied={}",
-                           CENTRE_X, SIZ.x, M->m_size.x, M->m_size.y, W->isFloating(), S, g_mScaled.contains(W.get()));
+        size = SAVED_SIZE;
+        pos  = SAVED_POS;
     }
 
     // ─── input ──────────────────────────────────────────────────────────────
-    // Hit-testing lands the pointer in the shrunken box; the client still wants
-    // full-size surface coordinates, so divide by the scale.
+    // Hit-testing lands in the real (full-size) box, so undo the drawn offset
+    // and divide by the scale to reach full-size surface coordinates.
     using FnSetPointerFocus = void (*)(CSeatManager*, SP<CWLSurfaceResource>, const Vector2D&);
     FnSetPointerFocus g_pOrigSetPointerFocus = nullptr;
 
     void hkSetPointerFocus(CSeatManager* self, SP<CWLSurfaceResource> surf, const Vector2D& local) {
         Vector2D out = local;
-        if (const auto W = Desktop::focusState()->window(); W) {
-            if (const auto it = g_mScaled.find(W.get()); it != g_mScaled.end() && it->second.s > 0.0)
-                out = local * (1.0 / it->second.s);
+        if (g_enabled) {
+            if (const auto W = Desktop::focusState()->window(); W) {
+                if (const auto it = g_mField.find(W.get()); it != g_mField.end() && it->second.s > 0.01)
+                    out = (local - it->second.off) * (1.0 / it->second.s);
+            }
         }
         g_pOrigSetPointerFocus(self, surf, out);
     }
@@ -202,6 +159,35 @@ namespace {
         return out;
     }
 
+    // ─── targeting ──────────────────────────────────────────────────────────
+    PHLWINDOW resolveTarget(const std::string& arg) {
+        const auto AT = arg.find("0x");
+        if (AT == std::string::npos)
+            return Desktop::focusState()->window();
+        const auto TOKEN = arg.substr(AT);
+        for (const auto& w : Desktop::windowState()->windows()) {
+            if (w && std::format("0x{:x}", reinterpret_cast<uintptr_t>(w.get())) == TOKEN)
+                return w;
+        }
+        return nullptr;
+    }
+
+    std::string statusText(const std::string& arg) {
+        const auto W = resolveTarget(arg);
+        const auto M = Desktop::focusState()->monitor();
+        if (!W)
+            return "ultrabolic: no such window";
+        if (!M)
+            return "ultrabolic: no focused monitor";
+
+        const Vector2D POS = W->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        const Vector2D SIZ = W->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        const double   CX  = POS.x - M->m_position.x + SIZ.x / 2.0;
+
+        return std::format("enabled={} x={:.0f} size={:.0f}x{:.0f} mon={:.0f} floating={} field={:.3f}", g_enabled, CX, SIZ.x, SIZ.y, M->m_size.x,
+                           W->isFloating(), scaleAt(CX, M->m_size.x));
+    }
+
 }
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
@@ -211,52 +197,56 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     PHANDLE = handle;
 
-    dbg(std::format("init: handle={}", static_cast<void*>(handle)));
-
     g_pStatusCommand = HyprlandAPI::registerHyprCtlCommand(PHANDLE, {
         .name    = "ultrabolic",
         .match   = IPC::Socket1::COMMAND_MATCH_PREFIX,
         .handler = [](const IPC::Socket1::SRequest& req) {
             std::string out;
-            if (req.command.starts_with("ultrabolic apply"))
-                out = applyScale(req.command);
-            else if (req.command.starts_with("ultrabolic reset"))
-                out = resetScale();
-            else
+            if (req.command.starts_with("ultrabolic on")) {
+                g_enabled = true;
+                out       = "ultrabolic: enabled";
+            } else if (req.command.starts_with("ultrabolic off")) {
+                g_enabled = false;
+                g_mField.clear();
+                out = "ultrabolic: disabled";
+            } else
                 out = statusText(req.command);
             dbg(std::format("command '{}' -> {}", req.command, out));
             return IPC::Socket1::SResponse(out);
         },
     });
 
-    // Field overlay, above the wallpaper and below the windows.
     static auto RENDER_LISTENER = Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent e) {
         if (e.stage != RENDER_POST_WALLPAPER || !e.monitor || !e.context)
             return;
         drawField(e.context->get(), e.monitor);
     });
 
-    // Installing a trampoline at a wrong address would take the compositor down
-    // on the next pointer move, so verify the target against the API's own list
-    // before hooking.
-    void* const TARGET  = memberToVoid(&CSeatManager::setPointerFocus);
-    const auto  MATCHES = HyprlandAPI::findFunctionsByName(PHANDLE, "setPointerFocus");
-    bool        trusted = false;
-    for (const auto& m : MATCHES) {
-        if (m.address == TARGET) {
-            trusted = true;
+    // renderWindow is protected, so the address comes from the name lookup.
+    const auto RW = HyprlandAPI::findFunctionsByName(PHANDLE, "renderWindow");
+    for (const auto& m : RW)
+        dbg(std::format("renderWindow match: {} {}", m.address, m.demangled));
+    for (const auto& m : RW) {
+        if (!m.demangled.contains("IHyprRenderer::renderWindow"))
+            continue;
+        const auto H = HyprlandAPI::createFunctionHook(PHANDLE, m.address, reinterpret_cast<void*>(&hkRenderWindow));
+        if (H && H->hook())
+            g_pOrigRenderWindow = reinterpret_cast<FnRenderWindow>(H->m_original);
+        break;
+    }
+
+    const auto PF = HyprlandAPI::findFunctionsByName(PHANDLE, "setPointerFocus");
+    const void* const PF_TARGET = memberToVoid(&CSeatManager::setPointerFocus);
+    for (const auto& m : PF) {
+        if (m.address == PF_TARGET || PF.size() == 1) {
+            const auto H = HyprlandAPI::createFunctionHook(PHANDLE, m.address, reinterpret_cast<void*>(&hkSetPointerFocus));
+            if (H && H->hook())
+                g_pOrigSetPointerFocus = reinterpret_cast<FnSetPointerFocus>(H->m_original);
             break;
         }
     }
 
-    if (trusted) {
-        const auto HOOK = HyprlandAPI::createFunctionHook(PHANDLE, TARGET, reinterpret_cast<void*>(&hkSetPointerFocus));
-        if (HOOK && HOOK->hook())
-            g_pOrigSetPointerFocus = reinterpret_cast<FnSetPointerFocus>(HOOK->m_original);
-    }
-
-    dbg(std::format("init: command={} target={} matches={} hook={}", g_pStatusCommand ? "yes" : "no", TARGET, MATCHES.size(),
-                    g_pOrigSetPointerFocus ? "yes" : (trusted ? "failed" : "skipped")));
+    dbg(std::format("init: renderHook={} pointerHook={}", g_pOrigRenderWindow ? "yes" : "no", g_pOrigSetPointerFocus ? "yes" : "no"));
 
     HyprlandAPI::addNotification(PHANDLE, "[ultrabolic] loaded", CHyprColor(0.5, 0.9, 0.6, 1.0), 3000);
 
@@ -264,12 +254,13 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         .name        = "ultrabolic",
         .description = "Scale field: windows shrink as they leave the focus band",
         .author      = "fezjo",
-        .version     = "0.2.0",
+        .version     = "0.3.0",
     };
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    g_mScaled.clear();
+    g_enabled = false;
+    g_mField.clear();
     if (g_pStatusCommand)
         HyprlandAPI::unregisterHyprCtlCommand(PHANDLE, g_pStatusCommand);
 }

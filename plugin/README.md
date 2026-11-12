@@ -56,15 +56,23 @@ misbehaving, which is the good failure mode.
 ## Commands
 
 ```bash
-hyprctl ultrabolic                       # field parameters for the focused window
-hyprctl ultrabolic 0x55a44704fe90        # ... or for a specific window address
-hyprctl ultrabolic apply 0x55a44704fe90  # shrink it by its field scale, centre-anchored
-hyprctl ultrabolic reset                 # restore every applied window
+hyprctl ultrabolic            # field parameters for the focused window
+hyprctl ultrabolic 0x55a447559430   # ... or for a specific window address
+hyprctl ultrabolic on         # start drawing floating windows at their field scale
+hyprctl ultrabolic off        # stop, back to full size
 ```
 
-`apply` refuses tiled windows: their geometry belongs to the layout, and writing
-it from outside makes the layout fight back. `reset` restores the exact
-position and size captured before the first apply.
+Only floating windows are affected: a tiled window's geometry belongs to the
+layout, and writing it from outside makes the layout fight back.
+
+Scaling is done at *render* time, not by resizing. The window keeps its real
+geometry, so the client is never sent a configure and never reflows; the render
+hook swaps in a smaller size and a centred position for the duration of the
+`renderWindow` call and restores them after. The pointer hook then divides
+surface-local coordinates by the scale, after subtracting the drawn offset.
+
+Consequence: the window's interactive footprint is still the full-size box, so
+clicks in the empty area around the drawn window still land on it.
 
 The plugin also draws the field over the wallpaper (`RENDER_POST_WALLPAPER`):
 the horizon as a green line and the iso-scale contours at 0.8 / 0.6 / 0.4 /
