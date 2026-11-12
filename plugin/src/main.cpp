@@ -132,16 +132,29 @@ namespace {
         // Rows: a fixed logical Y, its pixel spacing scaled by the local field,
         // so each row bows toward the vertical centre as the field compresses.
         // Drawn as short segment rects because there is no line primitive.
-        // Horizontals are evenly spaced in screen pixels, not in field pixels:
-        // the verticals already crowd toward the stash, and compressing the rows
-        // too turns the edge into a solid block. Straight lines, so one rect each.
-        constexpr double ROWSPACING = 48.0;
-        const double     H          = std::max(2.0, 2.0 * SCALE);
-        for (double y = ROWSPACING / 2.0; y < HEIGHT; y += ROWSPACING) {
-            CRectPassElement::SRectData d;
-            d.box   = CBox{0, y * SCALE, WIDTH * SCALE, H};
-            d.color = CHyprColor{1.0, 1.0, 1.0, 0.060};
-            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
+        // Rows follow the field: a fixed logical Y, pixel spacing scaled by the
+        // local scale, so they bow toward the centre and steepen at the edge.
+        // The pass API only draws axis-aligned rects, so each step also covers
+        // the vertical gap to the previous sample; without that the curve falls
+        // apart into disconnected horizontal dashes.
+        constexpr double ROW  = 100.0;
+        constexpr double STEP = 8.0;
+        for (int k = -5; k <= 5; k++) {
+            double prevY = std::nan("");
+            for (double x = 0; x <= WIDTH; x += STEP) {
+                const double y = HEIGHT / 2.0 + k * ROW * scaleAt(x, WIDTH);
+                if (!std::isnan(prevY)) {
+                    const double TOP = std::min(prevY, y);
+                    const double H   = std::max(2.0, std::abs(y - prevY) + 2.0);
+                    if (TOP < HEIGHT && TOP + H > 0) {
+                        CRectPassElement::SRectData d;
+                        d.box   = CBox{(x - STEP) * SCALE, TOP * SCALE, STEP * SCALE, H * SCALE};
+                        d.color = CHyprColor{1.0, 1.0, 1.0, 0.060};
+                        Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
+                    }
+                }
+                prevY = y;
+            }
         }
     }
 
