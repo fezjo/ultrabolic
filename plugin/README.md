@@ -20,9 +20,13 @@ exact running version, which is what you want once the plugin is worth pinning.
 
 ```bash
 hyprctl plugin load "$PWD/build/ultrabolic.so"
-hyprctl ultrabolic
+hyprctl plugin list                      # confirm it is loaded
+hyprctl dispatch ultrabolic              # plugin dispatchers go through 'dispatch'
 hyprctl plugin unload "$PWD/build/ultrabolic.so"
 ```
+
+`hyprctl ultrabolic` returns "unknown request": the first argument to hyprctl is
+one of its own fixed requests, and custom dispatchers live behind `dispatch`.
 
 The `.so` must be built against the same Hyprland version that is running —
 0.57.2 here. A plugin built against different headers fails to load rather than
