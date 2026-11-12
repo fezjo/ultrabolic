@@ -1,0 +1,976 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ultrabolic · scale field</title>
+<style>
+  :root{
+    --fg:#e8eaf2; --muted:#9aa0b4; --dim:#5c6175;
+    --line:rgba(255,255,255,.09);
+    --panel:rgba(10,12,18,.86);
+    --accent:#ffb454;
+  }
+  *{box-sizing:border-box}
+  html,body{
+    margin:0; height:100%; overflow:hidden;
+    background:#05060a; color:var(--fg);
+    font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  canvas{display:block; position:fixed; inset:0; width:100vw; height:100vh}
+
+  #hud{
+    position:fixed; left:18px; top:58px; pointer-events:none;
+    text-shadow:0 1px 6px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.9);
+  }
+  #hud .title{font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim)}
+  #hud .big{font-size:34px; font-weight:600; letter-spacing:-.02em; line-height:1.1; margin-top:2px}
+  #hud .big small{font-size:14px; font-weight:400; color:var(--muted); letter-spacing:0}
+  #hud .row{font-size:11.5px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums}
+  #hud .row b{color:var(--fg); font-weight:500}
+
+  #panel{
+    position:fixed; right:14px; top:14px; width:296px;
+    background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:12px 13px 14px; backdrop-filter:blur(18px) saturate(1.2);
+    box-shadow:0 18px 50px rgba(0,0,0,.5);
+  }
+  #panel h2{
+    margin:0 0 10px; font-size:10.5px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--dim); font-weight:600;
+  }
+  #panel .group{margin-bottom:13px}
+  #panel label{display:block; font-size:11.5px; color:var(--muted); margin-bottom:3px}
+  #panel label .v{float:right; color:var(--fg); font-variant-numeric:tabular-nums}
+  #panel input[type=range]{width:100%; accent-color:var(--accent); margin:0 0 6px; height:16px}
+  #panel select{
+    width:100%; background:#12141c; color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:5px 7px; font:inherit; font-size:12px;
+  }
+  #panel .checks{display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; font-size:11.5px}
+  #panel .checks label{display:flex; align-items:center; gap:5px; margin:0; color:var(--muted)}
+  #panel input[type=checkbox]{accent-color:var(--accent); margin:0}
+  #panel .keys{margin-top:11px; padding-top:9px; border-top:1px solid var(--line);
+    font-size:10.5px; color:var(--dim); line-height:1.7}
+  #panel kbd{
+    background:#191c26; border:1px solid var(--line); border-radius:4px;
+    padding:0 4px; font:inherit; font-size:10px; color:var(--muted);
+  }
+  #panel button{
+    width:100%; margin-top:10px; padding:7px 9px; font:inherit; font-size:12px;
+    color:#0b0d12; background:var(--accent); border:0; border-radius:7px; cursor:pointer;
+    font-weight:600;
+  }
+  #panel button:hover{filter:brightness(1.08)}
+  #panel.hidden{display:none}
+  #hud.hidden, #panel.hidden{display:none}
+
+  /* keep the chrome off the stash side */
+  body.stash-right #panel{left:14px; right:auto}
+  body.stash-right #hud{left:auto; right:18px; text-align:right}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="title">ultrabolic — focus field</div>
+  <div class="big" id="hudS">1.000<small>×</small></div>
+  <div class="row">u <b id="hudU">0.00</b> · x <b id="hudX">0</b> px · <b id="hudSide">in focus</b></div>
+</div>
+
+<aside id="panel">
+  <h2>Field</h2>
+  <div class="group">
+    <label>Layout
+      <select id="mode">
+        <option value="two">Two-sided (ultrawide)</option>
+        <option value="left">One-sided, stash left (16:9)</option>
+        <option value="right" selected>One-sided, stash right (16:9)</option>
+      </select>
+    </label>
+  </div>
+  <div class="group">
+    <label>Focus area <span class="v" id="vFocus">66.7%</span></label>
+    <input type="range" id="focusW" min="30" max="76" step="0.01" value="66.67">
+  </div>
+  <div class="group">
+    <label>Edge scale <span class="v" id="vEdge">1/9</span></label>
+    <input type="range" id="edge" min="4" max="40" step="1" value="9">
+  </div>
+  <div class="group">
+    <label>Horizon ease <span class="v" id="vEase">smooth</span></label>
+    <input type="range" id="ease" min="0" max="100" step="1" value="100">
+  </div>
+  <div class="group checks">
+    <label><input type="checkbox" id="cGrid" checked> warped grid</label>
+    <label><input type="checkbox" id="cContour" checked> contours</label>
+    <label><input type="checkbox" id="cRuler" checked> ruler</label>
+    <label><input type="checkbox" id="cCheck" checked> 1/9 check</label>
+    <label><input type="checkbox" id="cWindows" checked> windows</label>
+    <label><input type="checkbox" id="cPlot" checked> curve</label>
+    <label><input type="checkbox" id="cRows" checked> row highlight</label>
+  </div>
+  <button id="export">Export PNG</button>
+  <div class="keys">
+    <kbd>H</kbd> panel · <kbd>W</kbd> wallpaper · <kbd>P</kbd> export ·
+    <kbd>F</kbd> fullscreen · <kbd>R</kbd> reset · drag windows to test
+  </div>
+</aside>
+
+<script>
+"use strict";
+
+// ─── config ────────────────────────────────────────────────────────────────
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const CELL = 100;              // logical size of one grid cell, in px
+
+const DEFAULTS = {
+  mode: "right",
+  focusW: 2 / 3,
+  edgeN: 9,                    // edge scale = 1/edgeN
+  ease: 1,                     // 0 = log-linear, 1 = sigmoid at the horizon
+  grid: true, contour: true, ruler: true, check: true, windows: true, plot: true,
+  rows: true,
+  labels: true,
+  wall: false,
+  place: null,
+  startDrag: false,
+};
+const cfg = { ...DEFAULTS };
+const getEdge = () => 1 / cfg.edgeN;
+
+// Exponent p(u) applied to the edge scale. u = 0 is the horizon (the boundary
+// between normal scaling and stash scaling); u = 1 is the screen edge.
+//   ease = 0: p(u) = u                    — pure log-linear falloff
+//   ease = 1: p(u) = 4u² - 5u³ + 2u⁴      — sigmoid at the horizon, exponential at
+//              the edge: p'(0) = 0, so the shrink eases in as the window crosses
+//              the horizon instead of starting abruptly, while p'(1) = 1, so at the
+//              screen edge it is still falling at the full exponential rate.
+//              p(0) = 0, p(0.5) = 0.5, p(1) = 1, so all three samples are exact.
+function exponent(u) {
+  const eased = 4 * u * u - 5 * u * u * u + 2 * u * u * u * u;
+  return u + (eased - u) * cfg.ease;
+}
+
+// Inverse of exponent(u), by bisection: given a target exponent t, which u?
+function uForT(t) {
+  t = clamp(t, 0, 1);
+  if (cfg.ease <= 1e-9) return t;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 32; i++) {
+    const mid = (lo + hi) / 2;
+    if (exponent(mid) < t) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+// URL hash config, so a state can be opened directly:
+//   #mode=left&focus=67&edge=9&ease=100&place=0.9,0.6&drag=1&wall=1
+function applyHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has("mode")) cfg.mode = h.get("mode");
+  if (h.has("focus")) cfg.focusW = clamp(+h.get("focus") / 100, 0.3, 0.76);
+  if (h.has("edge")) cfg.edgeN = clamp(Math.round(+h.get("edge")), 4, 40);
+  if (h.has("ease")) cfg.ease = clamp(+h.get("ease") / 100, 0, 1);
+  if (h.get("drag") === "1") cfg.startDrag = true;
+  if (h.get("wall") === "1") cfg.wall = true;
+  if (h.get("nowin") === "1") cfg.windows = false;
+  if (h.has("place")) {
+    const v = h.get("place").split(",").map(Number);
+    if (v.length === 2 && v.every(Number.isFinite)) cfg.place = v;
+  }
+}
+
+// ─── canvas ────────────────────────────────────────────────────────────────
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+let cache = document.createElement("canvas");
+let cacheCtx = cache.getContext("2d");
+let sh = null, aAt = null;      // column scales + integrated horizontal metric
+let ticks = [];          // centre-row crossings of the vertical lines
+
+// ─── the field: s(u) = edgeScale^u ─────────────────────────────────────────
+// u = 0 at the focus boundary, u = 1 at the screen edge.
+function focusBounds() {
+  const fw = cfg.focusW * W;
+  if (cfg.mode === "two") return [ (W - fw) / 2, (W + fw) / 2 ];
+  if (cfg.mode === "left") return [ W - fw, W ];
+  return [ 0, fw ];
+}
+
+function uAt(x) {
+  const [fx0, fx1] = focusBounds();
+  if (x < fx0 && fx0 > 0.5) return { u: clamp((fx0 - x) / fx0, 0, 1), side: -1 };
+  if (x > fx1 && W - fx1 > 0.5) return { u: clamp((x - fx1) / (W - fx1), 0, 1), side: 1 };
+  return { u: 0, side: 0 };
+}
+
+// the scale curve along one axis
+const curveAt = (u) => Math.pow(getEdge(), exponent(u));
+
+// horizontal scale at a column: this is what a window there is drawn at
+function scaleAt(x) {
+  const { u, side } = uAt(x);
+  return { s: curveAt(u), u, side };
+}
+const shAt = (x) => curveAt(uAt(x).u);
+
+// First index in a monotone array at or past target; interpolates the crossing.
+function solve(arr, target) {
+  if (target < arr[0] || target > arr[arr.length - 1]) return null;
+  let lo = 0, hi = arr.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] < target) lo = mid; else hi = mid;
+  }
+  const span = arr[hi] - arr[lo];
+  return span ? lo + (target - arr[lo]) / span : lo;
+}
+
+// ─── geometry rebuild ──────────────────────────────────────────────────────
+// The grid is the level set of a one-dimensional field: horizontal spacing comes
+// from A(x) = ∫dx/sh(x), so the verticals are straight and evenly placed, and
+// rows sit at a fixed logical Y whose pixel spacing scales with sh(x). Because
+// both spacings scale by the same factor at every point, cells are square.
+// A vertical field component would break either the straight verticals or the
+// square cells, so it is not modelled.
+function rebuild() {
+  const [fx0, fx1] = focusBounds();
+  const cx = (fx0 + fx1) / 2;
+
+  sh = new Float32Array(W + 1);
+  for (let x = 0; x <= W; x++) sh[x] = shAt(x);
+
+  // A: horizontal logical coordinate, anchored at the focus centre
+  aAt = new Float32Array(W + 1);
+  for (let x = 0, a = 0; x < W; x++) aAt[x + 1] = (a += 1 / (sh[x] || 1));
+  const a0 = aAt[Math.round(clamp(cx, 0, W))];
+  for (let x = 0; x <= W; x++) aAt[x] -= a0;
+
+  // ruler ticks ride the verticals
+  ticks = [];
+  for (let k = Math.ceil(aAt[0] / CELL); k * CELL <= aAt[W]; k++) {
+    const x = solve(aAt, k * CELL);
+    if (x != null) ticks.push({ x, k });
+  }
+
+  // cached background layer: field wash + grid + contours
+  cache.width = Math.round(W * DPR);
+  cache.height = Math.round(H * DPR);
+  cacheCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const c = cacheCtx;
+  c.clearRect(0, 0, W, H);
+
+  // field wash: brightness tracks the horizontal scale
+  for (let x = 0; x < W; x += 2) {
+    c.fillStyle = fieldColor(tOf(sh[Math.min(W, x + 1)] || 1));
+    c.fillRect(x, 0, 2, H);
+  }
+
+  if (cfg.grid) {
+    c.lineWidth = 1;
+
+    // verticals: straight, spaced by the horizontal metric
+    for (const t of ticks) {
+      c.strokeStyle = `rgba(255,255,255,${t.k % 5 === 0 ? 0.085 : 0.035})`;
+      c.beginPath();
+      c.moveTo(Math.round(t.x) + .5, 0);
+      c.lineTo(Math.round(t.x) + .5, H);
+      c.stroke();
+    }
+
+    // rows: constant logical Y, pixel spacing scaled by the local field
+    const cy = H / 2;
+    let smin = 1;
+    for (let x = 0; x <= W; x += 4) smin = Math.min(smin, sh[x] || 1);
+    const maxK = Math.ceil((H / 2) / (CELL * Math.max(smin, 1e-3)));
+    for (let k = -maxK; k <= maxK; k++) {
+      c.strokeStyle = `rgba(255,255,255,${k % 5 === 0 ? 0.10 : 0.045})`;
+      c.beginPath();
+      for (let x = 0; x <= W; x += 4) {
+        const y = cy + k * CELL * (sh[x] || 1);
+        if (x === 0) c.moveTo(x, y); else c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+  }
+
+  // iso-scale contours: straight verticals where sh(x) = m
+  if (cfg.contour) {
+    const e = getEdge();
+    const marks = [.8, .6, .5, .4, .3, .2, e].filter(v => v > e - 1e-9 && v <= 1);
+    c.lineWidth = 1;
+    c.font = "500 10px ui-monospace,SFMono-Regular,Menlo,monospace";
+    c.textBaseline = "middle";
+    for (const m of marks) {
+      const u = uForT(Math.log(m) / Math.log(e));
+      for (const side of [-1, 1]) {
+        const sw = side < 0 ? fx0 : W - fx1;
+        if (sw <= 0.5) continue;
+        const x = side < 0 ? fx0 - u * sw : fx1 + u * sw;
+        if (x < -1 || x > W + 1) continue;
+        c.strokeStyle = "rgba(255,255,255,.17)";
+        c.setLineDash(m > .25 ? [] : [3, 4]);
+        c.beginPath(); c.moveTo(x + .5, 0); c.lineTo(x + .5, H); c.stroke();
+        c.setLineDash([]);
+
+        if (!cfg.labels) continue;
+        const label = m >= .5 ? m.toFixed(1) : (m === e ? `1/${cfg.edgeN}` : m.toFixed(2));
+        const wpx = c.measureText(label).width;
+        const lx = side < 0 ? x + 5 : x - 5 - wpx;
+        const ly = H - 52;
+        if (lx > -40 && lx < W) {
+          c.fillStyle = "rgba(8,9,13,.72)";
+          c.fillRect(lx - 3, ly - 7, wpx + 6, 14);
+          c.fillStyle = m === e ? "rgba(255,180,84,.95)" : "rgba(220,226,240,.62)";
+          c.fillText(label, lx, ly);
+        }
+      }
+    }
+  }
+}
+
+// The cached layer is expensive (a full-width wash plus every grid row) and the
+// sliders fire continuously, so collapse rebuild requests into one per frame.
+let rebuildQueued = false;
+function scheduleRebuild() {
+  if (rebuildQueued) return;
+  rebuildQueued = true;
+  requestAnimationFrame(() => { rebuildQueued = false; rebuild(); mark(); });
+}
+
+// t: 0 at the edge (most shrunk), 1 at the focus boundary (full size)
+function tOf(s) {
+  const e = getEdge();
+  return clamp(1 - Math.log(Math.max(s, 1e-6)) / Math.log(e), 0, 1);
+}
+function fieldColor(t) {
+  // brightness tracks scale directly: the focus band is the only lit region,
+  // and the wash dies out as the field compresses toward the edge.
+  const k = Math.pow(t, 0.85);
+  const r = 7 + (30 - 7) * k;
+  const g = 8 + (39 - 8) * k;
+  const b = 12 + (72 - 12) * k;
+  return `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`;
+}
+
+// ─── layers ────────────────────────────────────────────────────────────────
+function drawRuler() {
+  const h = 13;
+  ctx.save();
+  ctx.fillStyle = "rgba(6,7,11,.55)";
+  ctx.fillRect(0, 0, W, h);
+  ctx.strokeStyle = "rgba(255,255,255,.14)";
+  ctx.beginPath(); ctx.moveTo(0, h + .5); ctx.lineTo(W, h + .5); ctx.stroke();
+
+  let n = 0;
+  for (const t of ticks) {
+    const major = t.k % 5 === 0;
+    const len = major ? 8 : 4;
+    ctx.strokeStyle = major ? "rgba(255,255,255,.55)" : "rgba(255,255,255,.26)";
+    ctx.beginPath();
+    ctx.moveTo(Math.round(t.x) + .5, h);
+    ctx.lineTo(Math.round(t.x) + .5, h - len);
+    ctx.stroke();
+    n++;
+  }
+  ctx.restore();
+}
+
+function drawFocusOutlines() {
+  const [fx0, fx1] = focusBounds();
+  ctx.save();
+  ctx.strokeStyle = "rgba(120,235,170,.55)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 5]);
+  for (const x of [fx0, fx1]) {
+    ctx.beginPath(); ctx.moveTo(x + .5, 0); ctx.lineTo(x + .5, H); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  ctx.font = "600 9.5px ui-monospace,SFMono-Regular,Menlo,monospace";
+  ctx.textBaseline = "top";
+  if (cfg.labels) {
+    const cap = `focus · ${Math.round(cfg.focusW * 100)}% · 1.0`;
+    const wpx = ctx.measureText(cap).width;
+    const cx = (fx0 + fx1) / 2 - wpx / 2;
+    ctx.fillStyle = "rgba(8,10,14,.7)";
+    ctx.fillRect(cx - 6, 20, wpx + 12, 16);
+    ctx.fillStyle = "rgba(120,235,170,.85)";
+    ctx.fillText(cap, cx, 23);
+  }
+  ctx.restore();
+}
+
+// ─── proxy windows ─────────────────────────────────────────────────────────
+const windows = [
+  { kind: "doc",   cx: 0, cy: 0, w: 470, h: 330 },
+  { kind: "media", cx: 0, cy: 0, w: 430, h: 250 },
+  { kind: "chat",  cx: 0, cy: 0, w: 330, h: 360 },
+];
+function resetWindows() {
+  const [fx0, fx1] = focusBounds();
+  const mid = (fx0 + fx1) / 2;
+  // keep the cluster clear of the control panel when it sits on the left
+  const shift = cfg.mode === "two" ? 0 : 160;
+  windows[0].cx = mid - 150 + shift; windows[0].cy = H * 0.52;
+  windows[1].cx = mid + 60 + shift;  windows[1].cy = H * 0.40;
+  windows[2].cx = mid + 20 + shift;  windows[2].cy = H * 0.70;
+  if (cfg.place) {
+    windows[0].cx = cfg.place[0] * W;
+    windows[0].cy = cfg.place[1] * H;
+  }
+  for (const w of windows) clampWindow(w);
+}
+let drag = null;
+
+function windowAt(px, py) {
+  for (let i = windows.length - 1; i >= 0; i--) {
+    const w = windows[i];
+    const s = scaleAt(w.cx).s;
+    const hw = w.w * s / 2, hh = w.h * s / 2;
+    if (px >= w.cx - hw && px <= w.cx + hw && py >= w.cy - hh && py <= w.cy + hh) return w;
+  }
+  return null;
+}
+
+// Keep a window fully on screen. Iterated to a fixed point: the bound depends on
+// the scale at the window's x, which moves as the window settles into the stash.
+function clampWindow(w) {
+  for (let i = 0; i < 6; i++) {
+    const s = scaleAt(w.cx).s;
+    const hw = w.w * s / 2, hh = w.h * s / 2;
+    const nx = clamp(w.cx, hw, Math.max(hw, W - hw));
+    const ny = clamp(w.cy, hh, Math.max(hh, H - hh));
+    const settled = Math.abs(nx - w.cx) < 0.05 && Math.abs(ny - w.cy) < 0.05;
+    w.cx = nx; w.cy = ny;
+    if (settled) break;
+  }
+}
+
+// one logical row: y offset k·CELL scaled by the local field at each column
+function strokeRow(k, style, width) {
+  ctx.strokeStyle = style;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  for (let x = 0; x <= W; x += 4) {
+    const y = H / 2 + k * CELL * (sh[x] || 1);
+    if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+// Highlight the rows a window covers once it is taken to normal scale with its
+// centre on the row it currently sits on. That is a lattice-aligned footprint:
+// it does not depend on where the shrunk body's edges happen to fall. Shown only
+// for the window being dragged.
+function drawRowHighlights() {
+  if (!drag) return;
+  const w = drag.w;
+  const s = shAt(w.cx) || 1;
+  const kc = Math.round((w.cy - H / 2) / (CELL * s));   // row under the centre
+  // half-height in rows, rounded to the nearest row, so a taller window spans
+  // more of them instead of always landing on a fixed three-line band
+  const span = Math.max(0, Math.round(w.h / (2 * CELL)));
+  for (let k = kc - span; k <= kc + span; k++) {
+    strokeRow(k, "rgba(255,180,84,.40)", 1.3);
+  }
+}
+
+function drawWindows() {
+  for (const w of windows) {
+    const s = scaleAt(w.cx).s;
+    const ww = w.w * s, hh = w.h * s;
+    const x = w.cx - ww / 2, y = w.cy - hh / 2;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.55)";
+    ctx.shadowBlur = 26 * s + 6;
+    ctx.shadowOffsetY = 10 * s + 2;
+    ctx.fillStyle = "#171a23";
+    rr(ctx, x, y, ww, hh, Math.max(3, 9 * s));
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    rr(ctx, x, y, ww, hh, Math.max(3, 9 * s));
+    ctx.clip();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    drawContent(w, w.w, w.h);
+    ctx.restore();
+
+    // crisp frame so the edge reads at small scales
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,.12)";
+    ctx.lineWidth = 1;
+    rr(ctx, x + .5, y + .5, ww - 1, hh - 1, Math.max(3, 9 * s));
+    ctx.stroke();
+    ctx.restore();
+
+    // fixed-size scale badge (screen space, so it stays readable)
+    const badge = `${s.toFixed(3)}×`;
+    ctx.save();
+    ctx.font = "500 10px ui-monospace,SFMono-Regular,Menlo,monospace";
+    const bw = ctx.measureText(badge).width;
+    const bx = x + ww + 7, by = y + 1;
+    ctx.fillStyle = "rgba(8,10,14,.78)";
+    ctx.fillRect(bx - 3, by - 1, bw + 6, 13);
+    ctx.fillStyle = s > 0.5 ? "rgba(255,180,84,.95)" : "rgba(160,200,255,.9)";
+    ctx.textBaseline = "top";
+    ctx.fillText(badge, bx, by + 1);
+    ctx.restore();
+
+    // grabbed point marker, while dragging
+    if (drag && drag.w === w) {
+      const gx = w.cx + drag.nx * ww;
+      const gy = w.cy + drag.ny * hh;
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,.85)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(gx, gy, 5.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(gx - 9, gy); ctx.lineTo(gx - 7, gy);
+      ctx.moveTo(gx + 7, gy); ctx.lineTo(gx + 9, gy);
+      ctx.moveTo(gx, gy - 9); ctx.lineTo(gx, gy - 7);
+      ctx.moveTo(gx, gy + 7); ctx.lineTo(gx, gy + 9);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function rr(c, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+function fakeText(c, x, y, w, lines, size, color, lead = 1.55) {
+  c.fillStyle = color;
+  for (let i = 0; i < lines; i++) {
+    const ww = w * (i === lines - 1 ? 0.55 + 0.2 * Math.sin(i * 2.1) : 0.82 + 0.16 * Math.sin(i * 1.7));
+    rr(c, x, y + i * size * lead, ww, size * 0.55, size * 0.27);
+    c.fill();
+  }
+}
+
+function drawContent(w, ww, hh) {
+  const c = ctx;
+  const bar = 30;
+  // title bar
+  c.fillStyle = "#20242f";
+  c.fillRect(0, 0, ww, bar);
+  const dots = ["#ff5f57", "#febc2e", "#28c840"];
+  dots.forEach((col, i) => {
+    c.beginPath(); c.arc(16 + i * 16, bar / 2, 5.2, 0, Math.PI * 2);
+    c.fillStyle = col; c.globalAlpha = 0.85; c.fill(); c.globalAlpha = 1;
+  });
+  c.fillStyle = "rgba(230,234,244,.72)";
+  c.font = "500 12px ui-sans-serif,system-ui,sans-serif";
+  c.textBaseline = "middle";
+  c.fillText(w.kind === "doc" ? "notes.md" : w.kind === "media" ? "player" : "chat", 66, bar / 2 + .5);
+  c.fillStyle = "rgba(255,255,255,.06)";
+  c.fillRect(0, bar, ww, 1);
+
+  const pad = 16;
+  if (w.kind === "doc") {
+    c.fillStyle = "#12151d"; c.fillRect(0, bar, ww, hh - bar);
+    c.fillStyle = "rgba(255,255,255,.9)";
+    c.font = "600 17px ui-sans-serif,system-ui,sans-serif";
+    c.textBaseline = "top";
+    c.fillText("The focus field", pad, bar + 16);
+    fakeText(c, pad, bar + 48, ww - pad * 2, 9, 11, "rgba(200,208,224,.30)");
+  } else if (w.kind === "media") {
+    const g = c.createLinearGradient(0, bar, 0, hh);
+    g.addColorStop(0, "#2a2340"); g.addColorStop(1, "#141824");
+    c.fillStyle = g; c.fillRect(0, bar, ww, hh - bar);
+    const mx = ww / 2, my = bar + (hh - bar) * 0.46;
+    c.beginPath(); c.arc(mx, my, 30, 0, Math.PI * 2);
+    c.fillStyle = "rgba(255,180,84,.92)"; c.fill();
+    c.beginPath();
+    c.moveTo(mx - 8, my - 12); c.lineTo(mx + 14, my); c.lineTo(mx - 8, my + 12);
+    c.closePath(); c.fillStyle = "#1a1408"; c.fill();
+    c.fillStyle = "rgba(255,255,255,.14)";
+    c.fillRect(pad, hh - 38, ww - pad * 2, 4);
+    c.fillStyle = "rgba(255,180,84,.75)";
+    c.fillRect(pad, hh - 38, (ww - pad * 2) * 0.38, 4);
+    fakeText(c, pad, hh - 26, ww - pad * 2, 1, 10, "rgba(200,208,224,.25)", 1.2);
+  } else {
+    c.fillStyle = "#10131a"; c.fillRect(0, bar, ww, hh - bar);
+    let y = bar + 14;
+    const cols = ["#3d5afe", "#ff7043", "#26a69a"];
+    for (let i = 0; i < 5; i++) {
+      const right = i % 2 === 1;
+      const bwid = ww * (0.42 + 0.14 * Math.sin(i * 2.3));
+      const bx = right ? ww - pad - bwid : pad;
+      c.fillStyle = cols[i % 3];
+      c.globalAlpha = 0.20;
+      rr(c, bx, y, bwid, 34 + (i % 3) * 9, 8); c.fill();
+      c.globalAlpha = 1;
+      fakeText(c, bx + 9, y + 8, bwid - 18, 2, 9, "rgba(230,236,248,.30)", 1.5);
+      y += 62 + (i % 3) * 9;
+      if (y > hh - 40) break;
+    }
+  }
+}
+
+// ─── 1/9 check strip ───────────────────────────────────────────────────────
+function drawCheck() {
+  const e = getEdge();
+  const unit = W / cfg.edgeN;        // width of a full-screen-wide window at edge scale
+  const h = 26;
+  const y = H - h;
+
+  ctx.save();
+  const atRight = cfg.mode === "right";
+  for (let i = 0; i < cfg.edgeN; i++) {
+    const x = i * unit;
+    const hi = atRight ? i === cfg.edgeN - 1 : i === 0;
+    ctx.fillStyle = hi ? "rgba(255,180,84,.5)" : "rgba(255,255,255,.05)";
+    ctx.fillRect(x, y, unit - 1, h - 1);
+    ctx.strokeStyle = "rgba(255,255,255,.14)";
+    ctx.strokeRect(x + .5, y + .5, unit - 1, h - 1);
+  }
+  // ghost: a window with logical width = full screen, sitting on the stash edge
+  const ghostX = atRight ? W - e * W - 1 : 1;
+  ctx.setLineDash([4, 3]);
+  ctx.strokeStyle = "rgba(255,180,84,.95)";
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(ghostX, y + 3.5, e * W - 2, h - 7);
+  ctx.setLineDash([]);
+
+  const px = Math.round(e * W);
+  ctx.font = "500 10px ui-monospace,SFMono-Regular,Menlo,monospace";
+  ctx.textBaseline = "bottom";
+  const msg = `full-width window at the edge → ${px} px  ·  ${cfg.edgeN} × ${px} = ${Math.round(px * cfg.edgeN)}`;
+  const mw = ctx.measureText(msg).width;
+  ctx.fillStyle = "rgba(6,7,11,.75)";
+  ctx.fillRect(8, y - 19, mw + 10, 15);
+  ctx.fillStyle = "rgba(255,180,84,.9)";
+  ctx.fillText(msg, 13, y - 8);
+  ctx.restore();
+}
+
+// ─── curve plot ────────────────────────────────────────────────────────────
+function drawPlot(mx, mu) {
+  const pw = 268, ph = 132;
+  const x = cfg.mode === "right" ? 16 : W - pw - 16, y = H - ph - 56;
+  const e = getEdge();
+
+  ctx.save();
+  ctx.fillStyle = "rgba(8,10,15,.82)";
+  ctx.strokeStyle = "rgba(255,255,255,.10)";
+  rr(ctx, x, y, pw, ph, 10); ctx.fill(); ctx.stroke();
+
+  const px = x + 40, py = y + 18, iw = pw - 58, ih = ph - 44;
+
+  // axes
+  ctx.strokeStyle = "rgba(255,255,255,.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(px + .5, py); ctx.lineTo(px + .5, py + ih);
+  ctx.lineTo(px + iw, py + ih); ctx.stroke();
+
+  // reference: 1/3 at u = .5
+  ctx.fillStyle = "rgba(255,255,255,.5)";
+  ctx.font = "500 9px ui-monospace,SFMono-Regular,Menlo,monospace";
+  ctx.textBaseline = "middle";
+  for (const [u, s, lbl] of [[0, 1, "1"], [.5, 1 / 3, "1/3"], [1, e, `1/${cfg.edgeN}`]]) {
+    const gx = px + u * iw, gy = py + ih - s * ih;
+    ctx.beginPath(); ctx.arc(gx, gy, 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,180,84,.85)"; ctx.fill();
+    ctx.fillStyle = "rgba(230,236,248,.72)";
+    ctx.textAlign = "center";
+    ctx.fillText(lbl, gx, gy - 9);
+  }
+
+  // reference: pure log-linear falloff, so the ease is visible against it
+  if (cfg.ease > 0.01) {
+    ctx.beginPath();
+    for (let i = 0; i <= 120; i++) {
+      const u = i / 120;
+      const s = Math.pow(e, u);
+      const gx = px + u * iw, gy = py + ih - s * ih;
+      i ? ctx.lineTo(gx, gy) : ctx.moveTo(gx, gy);
+    }
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = "rgba(255,255,255,.20)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // curve
+  ctx.beginPath();
+  for (let i = 0; i <= 120; i++) {
+    const u = i / 120;
+    const s = Math.pow(e, exponent(u));
+    const gx = px + u * iw, gy = py + ih - s * ih;
+    i ? ctx.lineTo(gx, gy) : ctx.moveTo(gx, gy);
+  }
+  ctx.strokeStyle = "rgba(120,235,170,.95)";
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // cursor marker
+  if (mu != null) {
+    const s = Math.pow(e, exponent(mu));
+    const gx = px + mu * iw, gy = py + ih - s * ih;
+    ctx.strokeStyle = "rgba(255,180,84,.9)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath(); ctx.moveTo(gx, py + ih); ctx.lineTo(gx, gy); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px, gy); ctx.lineTo(gx, gy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(gx, gy, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffb454"; ctx.fill();
+  }
+
+  ctx.fillStyle = "rgba(150,158,178,.8)";
+  ctx.font = "500 9px ui-monospace,SFMono-Regular,Menlo,monospace";
+  ctx.textAlign = "left"; ctx.textBaseline = "top";
+  ctx.fillText(cfg.ease > 0.01 ? "s = (1/n)^S(u)" : "s = (1/n)^u", px, y + 4);
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  ctx.fillText("u → edge", px + iw / 2, py + ih + 6);
+  ctx.restore();
+}
+
+// ─── frame ─────────────────────────────────────────────────────────────────
+let ptr = { x: 0, y: 0 };
+let dirty = true;
+const mark = () => { dirty = true; };
+
+function draw() {
+  if (!dirty) return;
+  dirty = false;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(cache, 0, 0, W, H);
+
+  if (cfg.ruler) drawRuler();
+  drawFocusOutlines();
+  if (cfg.rows) drawRowHighlights();   // behind the windows: part of the background grid
+  if (cfg.windows) drawWindows();
+  if (cfg.check) drawCheck();
+
+  const { u, s, side } = scaleAt(ptr.x);
+  if (cfg.plot) drawPlot(ptr.x, side === 0 ? 0 : u);
+
+  // hud
+  document.getElementById("hudS").innerHTML = `${s.toFixed(3)}<small>×</small>`;
+  document.getElementById("hudU").textContent = u.toFixed(2);
+  document.getElementById("hudX").textContent = Math.round(ptr.x);
+  document.getElementById("hudSide").textContent =
+    side === 0 ? "in focus" : side < 0 ? "left stash" : "right stash";
+}
+
+function loop() { draw(); requestAnimationFrame(loop); }
+
+let seeded = false;
+function resize() {
+  const ow = W, oh = H;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.round(window.innerWidth);
+  H = Math.round(window.innerHeight);
+  cv.width = Math.round(W * DPR);
+  cv.height = Math.round(H * DPR);
+  cv.style.width = W + "px";
+  cv.style.height = H + "px";
+  ptr.x = W * 0.42;
+  ptr.y = H * 0.45;
+  rebuild();
+  if (!seeded) { resetWindows(); seeded = true; }
+  else if (ow > 0 && oh > 0) {
+    // keep placed windows where they are, in relative terms
+    for (const w of windows) {
+      w.cx *= W / ow;
+      w.cy *= H / oh;
+      clampWindow(w);
+    }
+  } else {
+    resetWindows();
+  }
+  mark();
+}
+
+// ─── input ─────────────────────────────────────────────────────────────────
+cv.addEventListener("pointerdown", (e) => {
+  const r = cv.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  const w = windowAt(px, py);
+  if (!w) return;
+  const s = scaleAt(w.cx).s;
+  const ww = w.w * s, hh = w.h * s;
+  drag = {
+    w,
+    nx: (px - w.cx) / ww,      // fractional grab point, in window space
+    ny: (py - w.cy) / hh,
+  };
+  // raise to top
+  windows.splice(windows.indexOf(w), 1);
+  windows.push(w);
+  cv.setPointerCapture(e.pointerId);
+  cv.style.cursor = "grabbing";
+  mark();
+});
+
+cv.addEventListener("pointermove", (e) => {
+  const r = cv.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  ptr.x = px; ptr.y = py;
+
+  if (drag) {
+    const w = drag.w;
+    // the scale depends on where the window lands, so settle it in two passes
+    // and keep the grabbed logical point under the cursor as it shrinks
+    for (let i = 0; i < 2; i++) {
+      const s = scaleAt(w.cx).s;
+      w.cx = px - drag.nx * w.w * s;
+      w.cy = py - drag.ny * w.h * s;
+    }
+    clampWindow(w);
+  } else {
+    cv.style.cursor = windowAt(px, py) ? "grab" : "default";
+  }
+  mark();
+});
+
+function endDrag(e) {
+  if (!drag) return;
+  drag = null;
+  try { cv.releasePointerCapture(e.pointerId); } catch {}
+  cv.style.cursor = windowAt(ptr.x, ptr.y) ? "grab" : "default";
+  mark();
+}
+cv.addEventListener("pointerup", endDrag);
+cv.addEventListener("pointercancel", endDrag);
+
+// ─── panel wiring ──────────────────────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const fmtPct = (v) => `${Math.round(v * 1000) / 10}%`;
+const TOGGLES = [
+  ["cGrid", "grid"], ["cContour", "contour"], ["cRuler", "ruler"],
+  ["cCheck", "check"], ["cWindows", "windows"], ["cPlot", "plot"], ["cRows", "rows"],
+];
+
+// keep the panel, HUD and curve off the stash side
+function layoutChrome() {
+  document.body.classList.toggle("stash-right", cfg.mode === "right");
+}
+
+$("mode").addEventListener("change", (e) => {
+  cfg.mode = e.target.value;
+  layoutChrome(); rebuild(); resetWindows(); mark();
+});
+$("focusW").addEventListener("input", (e) => {
+  cfg.focusW = +e.target.value / 100;
+  $("vFocus").textContent = fmtPct(cfg.focusW);
+  layoutChrome(); resetWindows(); scheduleRebuild();
+});
+$("edge").addEventListener("input", (e) => {
+  cfg.edgeN = +e.target.value;
+  $("vEdge").textContent = `1/${cfg.edgeN}`;
+  scheduleRebuild();
+});
+$("ease").addEventListener("input", (e) => {
+  cfg.ease = +e.target.value / 100;
+  $("vEase").textContent = cfg.ease >= 0.995 ? "smooth"
+    : cfg.ease <= 0.005 ? "linear"
+    : `${e.target.value}%`;
+  scheduleRebuild();
+});
+for (const [id, key] of TOGGLES) {
+  $(id).addEventListener("change", (e) => {
+    cfg[key] = e.target.checked;
+    if (key === "grid" || key === "contour") rebuild();
+    mark();
+  });
+}
+
+function exportPNG() {
+  const a = document.createElement("a");
+  a.download = `ultrabolic-field-${W}x${H}.png`;
+  a.href = cv.toDataURL("image/png");
+  a.click();
+}
+$("export").addEventListener("click", exportPNG);
+
+let savedToggles = null;
+function setWallpaper(on) {
+  cfg.wall = on;
+  $("panel").classList.toggle("hidden", on);
+  $("hud").classList.toggle("hidden", on);
+  if (on) {
+    savedToggles = {
+      windows: cfg.windows, check: cfg.check, ruler: cfg.ruler,
+      plot: cfg.plot, rows: cfg.rows, labels: cfg.labels,
+    };
+    Object.assign(cfg, { windows: false, check: false, ruler: false, plot: false, rows: false, labels: false });
+  } else if (savedToggles) {
+    Object.assign(cfg, savedToggles);
+    savedToggles = null;
+  }
+  syncPanel();
+  mark();
+}
+const toggleWallpaper = () => setWallpaper(!cfg.wall);
+
+// Restore the defaults, keeping the hash-pinned state.
+function resetConfig() {
+  if (cfg.wall) setWallpaper(false);
+  Object.assign(cfg, DEFAULTS, { place: cfg.place, startDrag: cfg.startDrag });
+  syncPanel();
+  layoutChrome();
+  rebuild();
+  resetWindows();
+  mark();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (k === "h") $("panel").classList.toggle("hidden");
+  else if (k === "w") toggleWallpaper();
+  else if (k === "p") exportPNG();
+  else if (k === "r") resetConfig();
+  else if (k === "f") {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+    else document.exitFullscreen();
+  }
+});
+
+window.addEventListener("resize", resize);
+
+function syncPanel() {
+  $("mode").value = cfg.mode;
+  $("focusW").value = cfg.focusW * 100;
+  $("vFocus").textContent = fmtPct(cfg.focusW);
+  $("edge").value = cfg.edgeN;
+  $("vEdge").textContent = `1/${cfg.edgeN}`;
+  $("ease").value = Math.round(cfg.ease * 100);
+  $("vEase").textContent = cfg.ease >= 0.995 ? "smooth"
+    : cfg.ease <= 0.005 ? "linear"
+    : `${Math.round(cfg.ease * 100)}%`;
+  for (const [id, key] of TOGGLES) $(id).checked = cfg[key];
+}
+
+applyHash();
+resize();
+syncPanel();
+layoutChrome();
+if (cfg.wall) setWallpaper(true);
+if (cfg.startDrag) {
+  drag = { w: windows[0], nx: 0.5, ny: 0.5 };
+  mark();
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
