@@ -20,13 +20,20 @@ exact running version, which is what you want once the plugin is worth pinning.
 
 ```bash
 hyprctl plugin load "$PWD/build/ultrabolic.so"
-hyprctl plugin list                      # confirm it is loaded
-hyprctl dispatch ultrabolic              # plugin dispatchers go through 'dispatch'
+hyprctl plugin list        # confirm it is loaded
+hyprctl ultrabolic         # registered IPC command, prints the field state
 hyprctl plugin unload "$PWD/build/ultrabolic.so"
 ```
 
-`hyprctl ultrabolic` returns "unknown request": the first argument to hyprctl is
-one of its own fixed requests, and custom dispatchers live behind `dispatch`.
+`hyprctl dispatch ultrabolic` does **not** work on 0.57 with a Lua config
+(`~/.config/hypr/hyprland.lua`): the dispatch path there is a wrapper around
+`hl.dispatch(<lua expression>)`, so a dispatcher registered by a plugin is
+unreachable from a shell. The plugin registers a hyprctl command instead, which
+sits alongside `monitors`, `clients` and the rest.
+
+To reload after rebuilding, unload then load again. If a load fails mid-way the
+compositor can be left with the old copy resident; restarting the session is the
+reliable reset.
 
 The `.so` must be built against the same Hyprland version that is running —
 0.57.2 here. A plugin built against different headers fails to load rather than

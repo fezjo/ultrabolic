@@ -4,12 +4,15 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/ipc/s1/S1.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 
 inline HANDLE PHANDLE = nullptr;
+
+static SP<IPC::Socket1::SCommand> g_pStatusCommand;
 
 namespace {
 
@@ -39,14 +42,14 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
 }
 
-static SDispatchResult dispatchStatus(std::string arg) {
+static std::string statusText() {
     const auto WINDOW  = Desktop::focusState()->window();
     const auto MONITOR = Desktop::focusState()->monitor();
 
     if (!WINDOW)
-        return {.success = false, .error = "ultrabolic: no focused window"};
+        return "ultrabolic: no focused window";
     if (!MONITOR)
-        return {.success = false, .error = "ultrabolic: no focused monitor"};
+        return "ultrabolic: no focused monitor";
 
     const auto POS = WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
     const auto SIZ = WINDOW->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
@@ -56,17 +59,23 @@ static SDispatchResult dispatchStatus(std::string arg) {
     const double CENTRE_X = LOCAL_X + SIZ.x / 2.0;
     const double S        = scaleAt(CENTRE_X, MONITOR->m_size.x);
 
-    return {
-        .success = true,
-        .error   = std::format("ultrabolic: x={:.0f} w={:.0f} mon={:.0f}x{:.0f} floating={} scale={:.3f}",
-                               CENTRE_X, SIZ.x, MONITOR->m_size.x, MONITOR->m_size.y, WINDOW->isFloating(), S),
-    };
+    return std::format("x={:.0f} w={:.0f} mon={:.0f}x{:.0f} floating={} scale={:.3f}",
+                       CENTRE_X, SIZ.x, MONITOR->m_size.x, MONITOR->m_size.y, WINDOW->isFloating(), S);
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     PHANDLE = handle;
 
-    HyprlandAPI::addDispatcherV2(PHANDLE, "ultrabolic", dispatchStatus);
+    // A registered hyprctl command, not a dispatcher: 0.57 routes
+    // `hyprctl dispatch` through the Lua config provider, so dispatchers added
+    // by plugins are unreachable from a shell.
+    g_pStatusCommand = HyprlandAPI::registerHyprCtlCommand(PHANDLE, {
+        .name    = "ultrabolic",
+        .match   = IPC::Socket1::COMMAND_MATCH_EXACT,
+        .handler = [](const IPC::Socket1::SRequest&) {
+            return IPC::Socket1::SResponse(statusText());
+        },
+    });
 
     HyprlandAPI::addNotification(PHANDLE, "[ultrabolic] loaded", CHyprColor(0.5, 0.9, 0.6, 1.0), 3000);
 
@@ -79,4 +88,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    if (g_pStatusCommand)
+        HyprlandAPI::unregisterHyprCtlCommand(PHANDLE, g_pStatusCommand);
 }
