@@ -1,0 +1,82 @@
+#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/Compositor.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/output/Monitor.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+inline HANDLE PHANDLE = nullptr;
+
+namespace {
+
+    // Layout for the first cut: one-sided, focus band on the left, stash right.
+    constexpr double FOCUS_FRACTION = 2.0 / 3.0;
+    constexpr double EDGE_SCALE     = 1.0 / 9.0;
+
+    // Exponent over the edge scale. Flat at the horizon (u = 0), unit slope at
+    // the screen edge (u = 1), and p(0.5) = 0.5, so the midpoint is exactly the
+    // geometric mean sqrt(1/9) = 1/3.
+    double exponent(double u) {
+        return 4.0 * u * u - 5.0 * u * u * u + 2.0 * u * u * u * u;
+    }
+
+    // Scale for a window whose centre sits at x on a monitor of the given width.
+    double scaleAt(double x, double width) {
+        const double focusEnd = width * FOCUS_FRACTION;
+        if (x <= focusEnd || width <= focusEnd)
+            return 1.0;
+        const double u = std::clamp((x - focusEnd) / (width - focusEnd), 0.0, 1.0);
+        return std::pow(EDGE_SCALE, exponent(u));
+    }
+
+}
+
+APICALL EXPORT std::string PLUGIN_API_VERSION() {
+    return HYPRLAND_API_VERSION;
+}
+
+static SDispatchResult dispatchStatus(std::string arg) {
+    const auto WINDOW  = Desktop::focusState()->window();
+    const auto MONITOR = Desktop::focusState()->monitor();
+
+    if (!WINDOW)
+        return {.success = false, .error = "ultrabolic: no focused window"};
+    if (!MONITOR)
+        return {.success = false, .error = "ultrabolic: no focused monitor"};
+
+    const auto POS = WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    const auto SIZ = WINDOW->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+
+    // measured relative to the monitor, which is what the field is defined on
+    const double LOCAL_X  = POS.x - MONITOR->m_position.x;
+    const double CENTRE_X = LOCAL_X + SIZ.x / 2.0;
+    const double S        = scaleAt(CENTRE_X, MONITOR->m_size.x);
+
+    return {
+        .success = true,
+        .error   = std::format("ultrabolic: x={:.0f} w={:.0f} mon={:.0f}x{:.0f} floating={} scale={:.3f}",
+                               CENTRE_X, SIZ.x, MONITOR->m_size.x, MONITOR->m_size.y, WINDOW->isFloating(), S),
+    };
+}
+
+APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    PHANDLE = handle;
+
+    HyprlandAPI::addDispatcherV2(PHANDLE, "ultrabolic", dispatchStatus);
+
+    HyprlandAPI::addNotification(PHANDLE, "[ultrabolic] loaded", CHyprColor(0.5, 0.9, 0.6, 1.0), 3000);
+
+    return {
+        .name        = "ultrabolic",
+        .description = "Scale field: windows shrink as they leave the focus band",
+        .author      = "fezjo",
+        .version     = "0.1.0",
+    };
+}
+
+APICALL EXPORT void PLUGIN_EXIT() {
+}
