@@ -117,12 +117,9 @@ namespace {
 
         buildVLines(WIDTH);
 
-        // minor and major verticals, matching the prototype's weights
-        for (size_t i = 0; i < g_vlines.size(); i++) {
-            const bool   MAJOR = (long)(g_vlines.size() - i) % 5 == 0;
-            const double WIDTHPX_ = std::max(1.0, (MAJOR ? 2.0 : 1.0) * SCALE);
-            drawVLine(ctx, mon, g_vlines[i], MAJOR ? CHyprColor{1.0, 1.0, 1.0, 0.085} : CHyprColor{1.0, 1.0, 1.0, 0.045}, WIDTHPX_);
-        }
+        // every vertical identical: no major/minor hierarchy
+        for (const double x : g_vlines)
+            drawVLine(ctx, mon, x, CHyprColor{1.0, 1.0, 1.0, 0.060}, std::max(2.0, 2.0 * SCALE));
 
         drawVLine(ctx, mon, FOCUS, CHyprColor{0.47, 0.92, 0.66, 0.60}, std::max(1.0, 2.0 * SCALE));
 
@@ -135,21 +132,16 @@ namespace {
         // Rows: a fixed logical Y, its pixel spacing scaled by the local field,
         // so each row bows toward the vertical centre as the field compresses.
         // Drawn as short segment rects because there is no line primitive.
-        constexpr double ROW  = 100.0;
-        constexpr double STEP = 16.0;
-        for (int k = -8; k <= 8; k++) {
-            const bool       MAJOR  = k % 5 == 0;
-            const double     H      = std::max(1.0, (MAJOR ? 2.0 : 1.0) * SCALE);
-            const CHyprColor COLOUR = MAJOR ? CHyprColor{1.0, 1.0, 1.0, 0.075} : CHyprColor{1.0, 1.0, 1.0, 0.032};
-            for (double x = 0; x < WIDTH; x += STEP) {
-                const double y = HEIGHT / 2.0 + k * ROW * scaleAt(x, WIDTH);
-                if (y < 0 || y > HEIGHT)
-                    continue;
-                CRectPassElement::SRectData d;
-                d.box   = CBox{x * SCALE, y * SCALE, STEP * SCALE, H};
-                d.color = COLOUR;
-                Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
-            }
+        // Horizontals are evenly spaced in screen pixels, not in field pixels:
+        // the verticals already crowd toward the stash, and compressing the rows
+        // too turns the edge into a solid block. Straight lines, so one rect each.
+        constexpr double ROWSPACING = 48.0;
+        const double     H          = std::max(2.0, 2.0 * SCALE);
+        for (double y = ROWSPACING / 2.0; y < HEIGHT; y += ROWSPACING) {
+            CRectPassElement::SRectData d;
+            d.box   = CBox{0, y * SCALE, WIDTH * SCALE, H};
+            d.color = CHyprColor{1.0, 1.0, 1.0, 0.060};
+            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
         }
     }
 
