@@ -130,12 +130,15 @@ namespace {
         // The pass API only draws axis-aligned rects, so each step also covers
         // the vertical gap to the previous sample; without that the curve falls
         // apart into disconnected horizontal dashes.
-        constexpr double ROW_EDGE = 40.0; // spacing where the field is smallest
-        constexpr double STEP     = 16.0;
-        for (int k = -12; k <= 12; k++) {
+        // Cell size in logical px. Row spacing is CELL * s(x), the same factor
+        // the verticals use, so every cell is square. The k range has to reach
+        // H/2 / (CELL * smallest s) to cover the edge, where cells are ~11px.
+        constexpr double CELL = 100.0;
+        constexpr double STEP = 16.0;
+        for (int k = -50; k <= 50; k++) {
             double prevY = std::nan("");
             for (double x = 0; x <= WIDTH; x += STEP) {
-                const double y = HEIGHT / 2.0 + k * ROW_EDGE * (scaleAt(x, WIDTH) / EDGE_SCALE);
+                const double y = HEIGHT / 2.0 + k * CELL * scaleAt(x, WIDTH);
                 if (!std::isnan(prevY)) {
                     const double TOP = std::min(prevY, y);
                     const double H   = std::max(2.0, std::abs(y - prevY) + 2.0);
