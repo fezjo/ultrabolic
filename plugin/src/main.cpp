@@ -82,8 +82,10 @@ namespace {
 
     void drawField(Render::CRenderContext& ctx, PHLMONITOR mon) {
         const double WIDTH   = mon->m_size.x;
+        const double HEIGHT  = mon->m_size.y;
         const double FOCUS   = WIDTH * FOCUS_FRACTION;
         const double WIDTHPX = std::max(1.0, 1.0 * mon->m_scale);
+        const double SCALE   = mon->m_scale;
 
         drawVLine(ctx, mon, FOCUS, CHyprColor{0.47, 0.92, 0.66, 0.55}, WIDTHPX);
 
@@ -91,6 +93,24 @@ namespace {
             if (m <= EDGE_SCALE - 1e-9 || m >= 1.0)
                 continue;
             drawVLine(ctx, mon, FOCUS + uForScale(m) * (WIDTH - FOCUS), CHyprColor{1.0, 0.71, 0.33, 0.22}, WIDTHPX);
+        }
+
+        // Rows: a fixed logical Y, its pixel spacing scaled by the local field,
+        // so each row bows toward the vertical centre as the field compresses.
+        // Drawn as short segment rects because there is no line primitive.
+        constexpr double ROW  = 100.0;
+        constexpr double STEP = 12.0;
+        for (int k = -4; k <= 4; k++) {
+            const CHyprColor COLOUR = k % 2 == 0 ? CHyprColor{1.0, 0.71, 0.33, 0.20} : CHyprColor{1.0, 0.71, 0.33, 0.10};
+            for (double x = 0; x < WIDTH; x += STEP) {
+                const double y = HEIGHT / 2.0 + k * ROW * scaleAt(x, WIDTH);
+                if (y < 0 || y > HEIGHT)
+                    continue;
+                CRectPassElement::SRectData d;
+                d.box   = CBox{x * SCALE, y * SCALE, STEP * SCALE, std::max(1.0, SCALE)};
+                d.color = COLOUR;
+                Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(d));
+            }
         }
     }
 
@@ -104,7 +124,12 @@ namespace {
 
     void hkRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW w, PHLMONITOR mon, const Render::SWindowRenderPresentation& pres,
                         const Time::steady_tp& t, bool decorate, Render::eRenderPassMode mode, bool ignorePosition, bool standalone) {
-        if (!g_enabled || !w || !mon || !w->isFloating()) {
+        // NOTE: swapping the box only clips the surface pass and leaves
+        // decorations at full size, so it is disabled. Real scaling needs a
+        // Render::IWindowTransformer (see README) whose transformedExtents()
+        // returns the scaled box; renderWindow then routes the whole window
+        // pass (surface and decorations) through CTransformedWindowPassElement.
+        if (true || !g_enabled || !w || !mon || !w->isFloating()) {
             g_pOrigRenderWindow(self, ctx, w, mon, pres, t, decorate, mode, ignorePosition, standalone);
             return;
         }
@@ -217,7 +242,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     });
 
     static auto RENDER_LISTENER = Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent e) {
-        if (e.stage != RENDER_POST_WALLPAPER || !e.monitor || !e.context)
+        if (e.stage != RENDER_PRE_WINDOWS || !e.monitor || !e.context)
             return;
         drawField(e.context->get(), e.monitor);
     });
