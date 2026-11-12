@@ -121,13 +121,6 @@ namespace {
         for (const double x : g_vlines)
             drawVLine(ctx, mon, x, CHyprColor{1.0, 1.0, 1.0, 0.060}, std::max(2.0, 2.0 * SCALE));
 
-        drawVLine(ctx, mon, FOCUS, CHyprColor{0.47, 0.92, 0.66, 0.60}, std::max(1.0, 2.0 * SCALE));
-
-        for (const double m : {0.80, 0.60, 0.40, 0.20, EDGE_SCALE}) {
-            if (m <= EDGE_SCALE - 1e-9 || m >= 1.0)
-                continue;
-            drawVLine(ctx, mon, FOCUS + uForScale(m) * (WIDTH - FOCUS), CHyprColor{1.0, 0.71, 0.33, 0.30}, std::max(1.0, 2.0 * SCALE));
-        }
 
         // Rows: a fixed logical Y, its pixel spacing scaled by the local field,
         // so each row bows toward the vertical centre as the field compresses.
