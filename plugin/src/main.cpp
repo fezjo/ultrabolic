@@ -242,7 +242,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     });
 
     static auto RENDER_LISTENER = Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent e) {
-        if (e.stage != RENDER_PRE_WINDOWS || !e.monitor || !e.context)
+        if (e.stage != RENDER_POST_WALLPAPER || !e.monitor || !e.context)
             return;
         drawField(e.context->get(), e.monitor);
     });
