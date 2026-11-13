@@ -10,6 +10,7 @@
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+use gtk::{gdk, graphene};
 use gtk4 as gtk;
 
 glib::wrapper! {
@@ -62,6 +63,20 @@ mod imp {
     }
 
     impl WidgetImpl for Clip {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            // The card draws rounded corners. Whatever the desktop GTK theme
+            // thinks a window background is must not show through them: fill
+            // the window allocation with the card's neutral backdrop first.
+            let width = self.obj().width() as f32;
+            let height = self.obj().height() as f32;
+            if width > 0.0 && height > 0.0 {
+                snapshot.append_color(
+                    &gdk::RGBA::new(0.04, 0.04, 0.04, 1.0),
+                    &graphene::Rect::new(0.0, 0.0, width, height),
+                );
+            }
+            self.parent_snapshot(snapshot);
+        }
         fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             (0, 0, -1, -1)
         }
