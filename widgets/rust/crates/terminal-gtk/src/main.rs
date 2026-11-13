@@ -10,6 +10,8 @@ mod shell;
 mod style;
 
 use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -157,6 +159,10 @@ struct App {
     last_title: RefCell<String>,
     last_css: RefCell<String>,
     system_theme: Cell<DesignTheme>,
+    /// The terminal client this card stands in for; exit when it disappears.
+    target: Option<i32>,
+    /// Per-target lock file so only the newest card for a terminal survives.
+    instance_lock: Option<PathBuf>,
 }
 
 fn initial_size() -> (f64, f64) {
@@ -180,6 +186,8 @@ impl App {
         css: gtk::CssProvider,
         view: ViewModel,
         system_theme: DesignTheme,
+        target: Option<i32>,
+        instance_lock: Option<PathBuf>,
     ) -> Self {
         let initial = initial_size();
         let glyphs = window
@@ -209,7 +217,18 @@ impl App {
             last_title: RefCell::new(String::new()),
             last_css: RefCell::new(String::new()),
             system_theme: Cell::new(system_theme),
+            target,
+            instance_lock,
         }
+    }
+
+    fn lock_path(target: i32) -> Option<PathBuf> {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = dir.join("ultrabolic");
+        fs::create_dir_all(&dir).ok()?;
+        Some(dir.join(format!("terminal-widget-{target}.pid")))
     }
 
     fn actual_size(&self) -> Option<(f64, f64)> {
@@ -964,6 +983,34 @@ fn install(app: &Rc<App>) {
 }
 
 fn start_timers(app: &Rc<App>) {
+    {
+        let check_app = Rc::clone(app);
+        glib::timeout_add_local(Duration::from_secs(2), move || {
+            let Some(target) = check_app.target else {
+                return glib::ControlFlow::Break;
+            };
+            if !PathBuf::from(format!("/proc/{target}")).exists() {
+                check_app.window.close();
+                return glib::ControlFlow::Break;
+            }
+            if let Some(path) = check_app.instance_lock.as_ref() {
+                let own = std::process::id().to_string();
+                match fs::read_to_string(path) {
+                    Ok(pid) if pid.trim() == own => {}
+                    Ok(pid) if PathBuf::from(format!("/proc/{}", pid.trim())).exists() => {
+                        // A newer card took over this terminal.
+                        check_app.window.close();
+                        return glib::ControlFlow::Break;
+                    }
+                    _ => {
+                        let _ = fs::write(path, own);
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     let tick_app = Rc::clone(app);
     glib::timeout_add_local(Duration::from_millis(TICK_MS), move || {
         tick_app.reload();
@@ -1009,6 +1056,8 @@ fn configure_window(window: &gtk::Window) {
 }
 
 fn build_app(window: gtk::Window, options: Options) {
+    let target = options.pid;
+    let instance_lock = target.and_then(App::lock_path);
     let provider = Provider::new(options);
     let view = provider.snapshot();
 
@@ -1022,7 +1071,30 @@ fn build_app(window: gtk::Window, options: Options) {
     }
 
     let system_theme = widget_theme::current();
-    let app = Rc::new(App::new(window, provider, css, view, system_theme));
+    let app = Rc::new(App::new(
+        window,
+        provider,
+        css,
+        view,
+        system_theme,
+        target,
+        instance_lock,
+    ));
+    if let Some(path) = app.instance_lock.as_ref() {
+        let _ = fs::write(path, std::process::id().to_string());
+    }
+    {
+        let lock = app.instance_lock.clone();
+        app.window.connect_destroy(move |_| {
+            if let Some(path) = lock.as_ref() {
+                if let Ok(text) = fs::read_to_string(path) {
+                    if text.trim() == std::process::id().to_string() {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        });
+    }
     install(&app);
 
     // Register the watcher before the first render, but seed it with the theme
