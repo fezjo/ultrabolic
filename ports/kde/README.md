@@ -354,11 +354,18 @@ full Plasma desktop or a power measurement.
 - **Tiled windows** are excluded from scaling. `tiled_scope = "focus"` is not
   implemented: KWin's tiling area is not pluggable, and there is no public API
   to add a reserved area per output without fighting the user's layout.
-- **Widgets** (requirements §12) implement the trigger, ordered
-  app-id/title/process rules, hide-without-unmap, pinned placement,
-  `ULTRABOLIC_WIDGET_PID`, supervision and restore on drag-back/exit/rule
-  change. The headless nest has not yet exercised a real widget process; that
-  runtime check is still pending.
+- **Widgets** (requirements §12) implement the drawn-edge trigger with
+  `dwell_ms`, ordered app-id/title/process rules, `push_fraction`/`detach_fraction`,
+  hide-without-unmap, 1:1 pinned placement, token/PID correlation,
+  `ULTRABOLIC_WIDGET_PID`/width/height, supervision and restore on
+  drag-back/exit/rule change/disable/unload. The trigger uses the drawn frame
+  edge rather than a minimum field scale, so wide windows switch even when
+  their centre stays above `edge_scale`, and there is no dependency on a
+  panel/sidebar. Verified in the nest with `terminal-gtk` (old window hidden,
+  160×110 card at the usable edge, drag-back restored). `state` reports
+  `widgets=true rules=N`; a running KWin keeps the old plugin library mapped
+  after the file is replaced, so restart the compositor after installing a new
+  build.
 - **Mip filtering** is implemented by replacing KWin's private offscreen path
   with a mipmapped texture. The client still renders at 1x, so text cannot
   exceed its source resolution, but downscales use a box-filtered mip level.
