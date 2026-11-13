@@ -68,9 +68,50 @@ namespace ultrabolic {
             return result;
         }
 
+        // Hyprland arranges layer surfaces inside the usable box. If the stash
+        // bands are present as static reserved area, a left-anchored bar or
+        // sidebar is pushed to the stash horizon instead of the monitor edge.
+        // Hide only this plugin's bands while layers are arranged: the layer's
+        // own exclusive zone is still added, so the final tiled area after
+        // restoring the bands is unchanged.
+        using FnArrangeLayersForMonitor = void (*)(Render::IHyprRenderer*, const MONITORID&);
+        FnArrangeLayersForMonitor g_origArrangeLayersForMonitor = nullptr;
+        bool                      g_arrangingLayers           = false;
+
+        void hookArrangeLayersForMonitor(Render::IHyprRenderer* self, const MONITORID& id) {
+            if (g_unloading || !g_enabled || g_cfg.tiledScope != 1 || g_arrangingLayers || !g_origArrangeLayersForMonitor) {
+                g_origArrangeLayersForMonitor(self, id);
+                return;
+            }
+
+            PHLMONITOR monitor;
+            for (const auto& m : State::monitorState()->monitors()) {
+                if (m && m->m_id == id) {
+                    monitor = m;
+                    break;
+                }
+            }
+            if (!monitor) {
+                g_origArrangeLayersForMonitor(self, id);
+                return;
+            }
+
+            const auto RULE = monitor->m_activeMonitorRule.m_reservedArea;
+
+            g_arrangingLayers = true;
+            monitor->m_reservedArea.setStatic(RULE);
+            g_origArrangeLayersForMonitor(self, id);
+
+            const SReservation WANTED = desiredReservation(monitor);
+            monitor->m_reservedArea.setStatic(Desktop::CReservedArea{WANTED.top, WANTED.right, WANTED.bottom, WANTED.left});
+            g_arrangingLayers = false;
+        }
+
     }
 
     bool installLayoutHook(HANDLE handle) {
+        bool installed = false;
+
         for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "applyMonitorRule")) {
             if (!match.demangled.contains("CMonitor::applyMonitorRule("))
                 continue;
@@ -78,10 +119,24 @@ namespace ultrabolic {
             const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookApplyMonitorRule));
             if (hook && hook->hook()) {
                 g_origApplyMonitorRule = reinterpret_cast<FnApplyMonitorRule>(hook->m_original);
-                return true;
+                installed              = true;
+                break;
             }
         }
-        return false;
+
+        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "arrangeLayersForMonitor")) {
+            if (!match.demangled.contains("IHyprRenderer::arrangeLayersForMonitor("))
+                continue;
+
+            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookArrangeLayersForMonitor));
+            if (hook && hook->hook()) {
+                g_origArrangeLayersForMonitor = reinterpret_cast<FnArrangeLayersForMonitor>(hook->m_original);
+                installed                     = true;
+                break;
+            }
+        }
+
+        return installed;
     }
 
     void applyTiledReservations() {

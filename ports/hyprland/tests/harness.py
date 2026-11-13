@@ -24,6 +24,7 @@ CLIENT_DIR = REPO / "common" / "test-client"
 CLIENT = CLIENT_DIR / "build" / "ultrabolic-test-client"
 VPOINTER = CLIENT_DIR / "build" / "ultrabolic-vpointer"
 WINDOW_CAPTURE = CLIENT_DIR / "build" / "ultrabolic-window-capture"
+LAYER = CLIENT_DIR / "build" / "ultrabolic-layer"
 PLUGIN = REPO / "ports" / "hyprland" / "build" / "ultrabolic.so"
 
 TEST_BG = (255, 0, 255)  # magenta
@@ -482,6 +483,23 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
 
     def clients(self):
         return self.hyprctl("clients")
+
+    def layers(self):
+        return self.hyprctl("layers")
+
+    def start_layer(self, namespace, edge="left", exclusive=0, width=40, height=0, margin=0):
+        argv = [
+            str(LAYER),
+            "--namespace", namespace,
+            "--edge", edge,
+            "--exclusive", str(exclusive),
+            "--width", str(width),
+            "--height", str(height),
+            "--margin", str(margin),
+        ]
+        proc = subprocess.Popen(argv, env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.processes.append(proc)
+        return proc
 
     def monitors(self):
         return self.hyprctl("monitors")
