@@ -1,0 +1,3883 @@
+diff --git a/examples/ultrabolic.toml b/examples/ultrabolic.toml
+new file mode 100644
+index 0000000..09a0fc2
+--- /dev/null
++++ b/examples/ultrabolic.toml
+@@ -0,0 +1,72 @@
++# ultrabolic configuration (Umbriel port example)
++#
++# Copy only the keys you need to one of these files:
++#
++#   1. $XDG_CONFIG_HOME/umbriel/ultrabolic.toml   (Umbriel-specific; replaces)
++#   2. $XDG_CONFIG_HOME/ultrabolic/config.toml    (shared by every compositor)
++#
++# The first file that exists wins. The Umbriel-specific file replaces the shared
++# one; it is not merged. The port exposes no native Umbriel config layer, so
++# there is nothing above these two files. With neither file, the built-in
++# defaults below apply.
++#
++# Nothing is created automatically. Editing a file is picked up on its mtime
++# change and on an Umbriel config reload; no restart is needed.
++#
++# Every value here is commented out, so this file is also the key reference.
++
++[field]
++# Band widths as fractions of the monitor width. They are normalised, so they
++# do not have to sum to 1. Zero disables that band. If all three are zero, the
++# centre band is treated as the whole width.
++# band_left   = 0.0
++# band_center = 0.6666667
++# band_right  = 0.3333333
++
++# Scale at the monitor edge. 0.02 … 1.0; 1 disables shrinking and the field.
++# The defaults give s=1/3 halfway through a stash and s=1/9 at the bezel.
++# edge_scale = 0.1111111
++
++[grid]
++# none | grid | highlight
++# `highlight` also draws the amber rows while a window is being moved.
++# mode = "highlight"
++
++# Colours are #rrggbb or #aarrggbb. The alpha digits are accepted but ignored:
++# opacity comes from the matching alpha key, so two alphas never multiply.
++# color     = "#ffffff"
++# alpha     = 0.105
++# thickness = 2.25            # device pixels
++
++# highlight_color     = "#ffb454"
++# highlight_alpha     = 0.55
++# highlight_thickness = 2.6   # device pixels
++
++[layout]
++# full  | focus
++# `focus` confines tiled layouts to the centre band and reserves the stash bands;
++# `full` leaves tiled layouts on the whole monitor. Floating windows are
++# unaffected either way.
++# tiled_scope = "full"
++
++[widgets]
++# Switch-to-widget: dragging a matching floating window to the outer edge of a
++# stash replaces it with a standalone widget program. The original stays mapped
++# and is restored when the widget is dragged back out.
++# enabled        = false
++# edge_threshold = 24         # logical px inside the monitor edge
++
++# Rules are ordered; the first match wins. Patterns are regular expressions
++# matched case-insensitively. An empty pattern matches everything. `widget` is a
++# command run with the compositor's environment (the UI programs live in
++# ../widgets/ in the ultrabolic repository). The launch also sets
++# ULTRABOLIC_WIDGET_PID to the replaced client, which the terminal widget uses
++# to show its real foreground process.
++#
++# [[widgets.rules]]
++# match_app_id  = "foot"
++# match_title   = ""
++# match_process = ""          # kernel comm name (pkill-style, 15 characters)
++# widget        = "python3 /path/to/ultrabolic/widgets/terminal/terminal_widget.py"
++# width         = 320
++# height        = 200
+diff --git a/meson.build b/meson.build
+index bf83115..5e5a455 100644
+--- a/meson.build
++++ b/meson.build
+@@ -721,6 +721,7 @@ pure_sources = files(
+   'src/scene/ssd_frame_geometry.cpp',
+   'src/layout/layout_motion.cpp',
+   'src/layout/scrolling.cpp',
++  'src/layout/ultrabolic_config.cpp',
+   'src/layout/dwindle.cpp',
+   'src/layout/master.cpp',
+   'src/layout/stacking.cpp',
+@@ -755,7 +756,7 @@ umbriel_pure_deps = [
+ umbriel_pure = static_library(
+   'umbriel-pure',
+   pure_sources,
+-  include_directories: include_directories('src'),
++  include_directories: [include_directories('src'), include_directories('.')],
+   dependencies: umbriel_pure_deps,
+ )
+ 
+@@ -845,6 +846,7 @@ core_sources = files(
+   'src/view/view_lifecycle.cpp',
+   'src/view/view_rules.cpp',
+   'src/view/view_state.cpp',
++  'src/view/view_ultrabolic.cpp',
+   'src/view/popup.cpp',
+   'src/layer/layer_surface.cpp',
+   'src/scene/surface_blur.cpp',
+@@ -867,6 +869,8 @@ core_sources = files(
+   'src/workspace/workspace.cpp',
+   'src/workspace/tab_presenter.cpp',
+   'src/workspace/scratchpad.cpp',
++  'src/layout/ultrabolic_overlay.cpp',
++  'src/layout/ultrabolic_widgets.cpp',
+   'src/cli/ipc_client.cpp',
+   'src/server/action_request.cpp',
+   'src/server/event_pacer.cpp',
+diff --git a/src/config/fields_layout.cpp b/src/config/fields_layout.cpp
+index eab5503..c9409eb 100644
+--- a/src/config/fields_layout.cpp
++++ b/src/config/fields_layout.cpp
+@@ -24,6 +24,7 @@ namespace umbriel {
+         {.name = "dwindle", .value = LayoutMode::Dwindle},
+         {.name = "master", .value = LayoutMode::Master},
+         {.name = "stacking", .value = LayoutMode::Stacking},
++        {.name = "ultrabolic", .value = LayoutMode::Ultrabolic},
+     };
+     return choices;
+   }
+diff --git a/src/config/keybind_parse.cpp b/src/config/keybind_parse.cpp
+index 3608701..9827bad 100644
+--- a/src/config/keybind_parse.cpp
++++ b/src/config/keybind_parse.cpp
+@@ -671,7 +671,7 @@ namespace umbriel {
+ 
+   std::optional<LayoutMode> layoutModeNamed(std::string_view name) {
+     for (const LayoutMode mode :
+-         {LayoutMode::Scrolling, LayoutMode::Dwindle, LayoutMode::Master, LayoutMode::Stacking}) {
++         {LayoutMode::Scrolling, LayoutMode::Dwindle, LayoutMode::Master, LayoutMode::Stacking, LayoutMode::Ultrabolic}) {
+       if (name == layoutModeName(mode)) {
+         return mode;
+       }
+@@ -689,6 +689,8 @@ namespace umbriel {
+       return "master";
+     case LayoutMode::Stacking:
+       return "stacking";
++    case LayoutMode::Ultrabolic:
++      return "ultrabolic";
+     }
+     return "scrolling";
+   }
+diff --git a/src/input/cursor.cpp b/src/input/cursor.cpp
+index b560aa1..b541394 100644
+--- a/src/input/cursor.cpp
++++ b/src/input/cursor.cpp
+@@ -7,6 +7,9 @@
+ #include "input/input_capture.h"
+ #include "input/seat.h"
+ #include "input/toplevel_drag.h"
++#include "layout/ultrabolic_widgets.h"
++#include "layout/ultrabolic_config.h"
++#include "layout/ultrabolic_field.h"
+ #include "input/xcursor_matcher.h"
+ #include "layer/layer_surface.h"
+ #include "layout/drop_target.h"
+@@ -64,6 +67,26 @@ namespace umbriel {
+       return surface != nullptr && wlr_xdg_popup_try_from_wlr_surface(wlr_surface_get_root_surface(surface)) != nullptr;
+     }
+ 
++    // Maps a point in the drawn content box of a field-scaled window back to
++    // the same point in its real content box.
++    void mapDrawnToRealContent(const View* view, double& x, double& y) {
++      if (view == nullptr) {
++        return;
++      }
++      const double scale = view->fieldScale();
++      if (scale >= 0.999 || scale <= 0.01) {
++        return;
++      }
++      const wlr_box realFull = view->fieldFullBox(false);
++      const wlr_box& content = view->presentedBox();
++      const double anchorX = realFull.x + realFull.width / 2.0;
++      const double anchorY = realFull.y + realFull.height / 2.0;
++      const double drawnContentX = anchorX + (content.x - anchorX) * scale;
++      const double drawnContentY = anchorY + (content.y - anchorY) * scale;
++      x = content.x + (x - drawnContentX) / scale;
++      y = content.y + (y - drawnContentY) / scale;
++    }
++
+     // The tab bar slot under a layout point on that output's active workspace. A bar is compositor-drawn, so the scene
+     // hit test never reports it: what the hit test did find wins when it sits above the bar. Windows, their popups, X11
+     // menus, and top or overlay panels do; background and bottom layer surfaces, a wallpaper, lie below it.
+@@ -1024,8 +1047,12 @@ namespace umbriel {
+ 
+   bool Cursor::isPassthrough() const { return std::holds_alternative<PassthroughGrab>(m_grab); }
+ 
+-  View* Cursor::grabbedView() const {
+-    if (const auto* grab = std::get_if<MoveGrab>(&m_grab)) {
++  View* Cursor::movingView() const {
++    const auto* grab = std::get_if<MoveGrab>(&m_grab);
++    return grab != nullptr && !grab->pending ? grab->view : nullptr;
++  }
++
++  View* Cursor::grabbedView() const {    if (const auto* grab = std::get_if<MoveGrab>(&m_grab)) {
+       return grab->view;
+     }
+     if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
+@@ -1130,6 +1157,9 @@ namespace umbriel {
+     m_grab = grab;
+     m_grabButton = button;
+     if (!grab.pending) {
++      // An immediate float drag takes the field grab here; the deferred path
++      // takes it in beginDrag once the threshold is crossed.
++      beginFieldDrag(std::get<MoveGrab>(m_grab));
+       view->enterDragPresentation();
+       std::get<MoveGrab>(m_grab).physics = view->beginDragPhysics(grab.offsetX, grab.offsetY);
+     }
+@@ -1246,6 +1276,9 @@ namespace umbriel {
+         .geometryWidth = geometry.width,
+         .geometryHeight = geometry.height,
+         .edges = edges,
++        .fieldScale = view->fieldScaled() ? view->fieldScale() : 1.0,
++        .startX = m_cursor->x,
++        .startY = m_cursor->y,
+     };
+     m_grabButton = button;
+     view->beginFloatingResize(edges);
+@@ -1379,9 +1412,19 @@ namespace umbriel {
+     if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
+       view->finishFloatingResize();
+     }
++    bool fieldDrag = false;
++    if (auto* move = std::get_if<MoveGrab>(&m_grab); move != nullptr && move->fieldActive) {
++      fieldDrag = true;
++      move->fieldActive = false;
++    }
+     m_toplevelDrag = false;
+     m_grab = PassthroughGrab{};
+     m_grabButton = 0;
++    // The override is released before the home presentation is restored, so
++    // the next frame samples the field at the dropped real box centre.
++    if (fieldDrag && view != nullptr) {
++      view->setFieldScaleOverride(std::nullopt, false);
++    }
+     if (restoreDragPresentation && view != nullptr) {
+       view->restoreHomePresentation();
+       // A drag abandoned outside its drop path (session lock mid-drag, the
+@@ -1391,6 +1434,10 @@ namespace umbriel {
+       if (view->floating()) {
+         view->settleFloatingDrop(view->layoutX(), view->layoutY());
+       }
++      if (fieldDrag) {
++        view->damageFieldBoxes();
++        m_server->ultrabolicWidgets().dragEnded(*view);
++      }
+     }
+     if (!liftedTabs.tabs.empty()) {
+       landTabGroup(*view, liftedTabs, /*closing=*/!view->mapped());
+@@ -2329,7 +2376,11 @@ namespace umbriel {
+ 
+     double sx = 0;
+     double sy = 0;
+-    if (!surfaceLocalCoordinates(m_server->scene(), point->surface, surfaceScale(point->surface), lx, ly, &sx, &sy)) {
++    View* touchView = isXdgPopupSurface(point->surface) ? nullptr : View::fromSurface(point->surface);
++    const double field = touchView != nullptr ? touchView->fieldScale() : 1.0;
++    const double touchScale =
++        field > 0.01 ? surfaceScale(point->surface) / field : surfaceScale(point->surface);
++    if (!surfaceLocalCoordinates(m_server->scene(), point->surface, touchScale, lx, ly, &sx, &sy)) {
+       kLog.warn(
+           "touch motion id={} could not map target surface {} at layout=({}, {})", event->touch_id,
+           static_cast<void*>(point->surface), lx, ly
+@@ -2468,8 +2519,11 @@ namespace umbriel {
+       // would turn compositor-driven window animation into apparent pointer travel and make small clicks look like
+       // client drags.
+       const double scale = surfaceScale(seat->pointer_state.focused_surface);
+-      const double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
+-      const double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
++      View* focusedView = View::fromSurface(seat->pointer_state.focused_surface);
++      const double field = focusedView != nullptr ? focusedView->fieldScale() : 1.0;
++      const double factor = field > 0.01 ? scale / field : scale;
++      const double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * factor);
++      const double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * factor);
+       wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
+       updateConstraintForSurface(seat->pointer_state.focused_surface);
+       return;
+@@ -2930,22 +2984,114 @@ namespace umbriel {
+     wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+   }
+ 
++  void Cursor::beginFieldDrag(MoveGrab& grab) {
++    View* view = grab.view;
++    if (view == nullptr || !view->fieldEligible()) {
++      return;
++    }
++    const double scale = view->fieldScale();
++    const wlr_box drawn = view->fieldFullBox(true);
++    if (scale <= 0.01 || drawn.width <= 0 || drawn.height <= 0) {
++      return;
++    }
++
++    // The grabbed point is on the drawn window, in unscaled full-box-local
++    // coordinates. The press point is the one that matters, not the pointer
++    // position that happened to cross the drag threshold.
++    grab.fieldActive = true;
++    grab.fieldScale = scale;
++    grab.fieldGrabX = (grab.startX - drawn.x) / scale;
++    grab.fieldGrabY = (grab.startY - drawn.y) / scale;
++    grab.fieldLastMsec = monotonicMsec();
++    view->setFieldScaleOverride(scale, false);
++  }
++
++  void Cursor::processFieldDrag(MoveGrab& grab, double& x, double& y) {
++    View* view = grab.view;
++    if (!grab.fieldActive || view == nullptr) {
++      return;
++    }
++    Output* output = view->currentOutput();
++    if (output == nullptr) {
++      return;
++    }
++    const wlr_box outputBox = output->layoutBox();
++    const wlr_box full = view->fieldFullBox(false);
++    if (outputBox.width <= 0 || full.width <= 0 || full.height <= 0) {
++      return;
++    }
++
++    // centre = pointer + a * s, where a is the hotspot's offset from the box
++    // centre. The field map can fold, so solve the exact root nearest the
++    // current scale and animate toward it.
++    const double a = full.width / 2.0 - grab.fieldGrabX;
++    const double target = ultrabolic::solveDragScale(
++        ultrabolicConfig().bands, m_cursor->x - outputBox.x, a, outputBox.width, grab.fieldScale
++    );
++
++    const uint32_t now = monotonicMsec();
++    const double dt = std::clamp(static_cast<double>(now - grab.fieldLastMsec) / 1000.0, 0.001, 0.05);
++    grab.fieldLastMsec = now;
++    constexpr double kMaxRate = 3.0; // scale units per second
++    double scale = grab.fieldScale;
++    const double maxStep = kMaxRate * dt;
++    if (std::abs(target - scale) > maxStep) {
++      scale += std::copysign(maxStep, target - scale);
++    } else {
++      scale = target;
++    }
++    scale = scale >= 0.999 ? 1.0 : std::max(scale, 0.02);
++    grab.fieldScale = scale;
++    view->setFieldScaleOverride(scale, false);
++
++    // Place the real box so the grabbed point returns under the pointer.
++    const double realFullX = m_cursor->x - grab.fieldGrabX * scale - full.width * (1.0 - scale) / 2.0;
++    const double realFullY = m_cursor->y - grab.fieldGrabY * scale - full.height * (1.0 - scale) / 2.0;
++    const int insetX = view->presentedBox().x - full.x;
++    const int insetY = view->presentedBox().y - full.y;
++    x = realFullX + insetX;
++    y = realFullY + insetY;
++
++    // Only the left/right screen edges are protected while the drawn box is
++    // scaled, and only when the cursor is still on this output horizontally.
++    if (scale < 0.999 && m_cursor->x >= outputBox.x && m_cursor->x <= outputBox.x + outputBox.width) {
++      const double clamped = ultrabolic::clampScaledX(
++          ultrabolicConfig().bands, realFullX, full.width, scale, outputBox.x, outputBox.width
++      );
++      if (clamped != realFullX) {
++        // Round toward the monitor so the integer content origin can never land
++        // one pixel back outside the clamp the float calculation chose.
++        const double candidate = clamped + insetX;
++        x = clamped > realFullX ? std::ceil(candidate) : std::floor(candidate);
++      }
++    }
++  }
++
+   void Cursor::processMove() {
+     auto* grab = std::get_if<MoveGrab>(&m_grab);
+     if (grab == nullptr || grab->view == nullptr) {
+       resetMode();
+       return;
+     }
+-    grab->view->setDragPosition(
+-        static_cast<int>(m_cursor->x - grab->offsetX), static_cast<int>(m_cursor->y - grab->offsetY),
+-        grab->stackingLayout
+-    );
++    double x = m_cursor->x - grab->offsetX;
++    double y = m_cursor->y - grab->offsetY;
++    processFieldDrag(*grab, x, y);
++    grab->view->setDragPosition(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)), grab->stackingLayout);
+     if (grab->physics) {
+       grab->view->moveDragPhysics(m_cursor->x - grab->lastX, m_cursor->y - grab->lastY);
+       grab->lastX = m_cursor->x;
+       grab->lastY = m_cursor->y;
+     }
+     presentGrabbedViewSpanning();
++    if (grab->fieldActive) {
++      // Damage after the final scale is applied: the layout and node-move
++      // damage can be computed with the previous scale and leave border strips
++      // stale at a screen edge.
++      grab->view->damageFieldBoxes();
++      if (const Output* output = grab->view->currentOutput(); output != nullptr) {
++        m_server->ultrabolicWidgets().dragTick(*grab->view, *output, grab->fieldWidgetSwitched);
++      }
++    }
+   }
+ 
+   void Cursor::presentGrabbedViewSpanning() {
+@@ -2987,6 +3133,7 @@ namespace umbriel {
+       }
+       grab.sourceWorkspace->layoutDetach(grab.view);
+     }
++    beginFieldDrag(grab);
+     grab.view->enterDragPresentation();
+     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
+     grab.lastX = m_cursor->x;
+@@ -3351,8 +3498,16 @@ namespace umbriel {
+       resetMode();
+       return;
+     }
+-    const double borderX = m_cursor->x - grab->offsetX;
+-    const double borderY = m_cursor->y - grab->offsetY;
++    double cursorX = m_cursor->x;
++    double cursorY = m_cursor->y;
++    if (grab->fieldScale > 0.01 && grab->fieldScale < 0.999) {
++      // The drawn edge must follow the pointer while the real box resizes, so
++      // pointer travel is divided by the field scale.
++      cursorX = grab->startX + (m_cursor->x - grab->startX) / grab->fieldScale;
++      cursorY = grab->startY + (m_cursor->y - grab->startY) / grab->fieldScale;
++    }
++    const double borderX = cursorX - grab->offsetX;
++    const double borderY = cursorY - grab->offsetY;
+     int newLeft = grab->geometryX;
+     int newRight = grab->geometryX + grab->geometryWidth;
+     int newTop = grab->geometryY;
+@@ -3450,7 +3605,10 @@ namespace umbriel {
+     const int x = view->layoutX() + geo.x;
+     const int y = view->layoutY() + geo.y;
+     const wlr_box box{.x = x, .y = y, .width = geo.width, .height = geo.height};
+-    return resizeEdgesForPoint(box, m_cursor->x, m_cursor->y);
++    double px = m_cursor->x;
++    double py = m_cursor->y;
++    mapDrawnToRealContent(view, px, py);
++    return resizeEdgesForPoint(box, px, py);
+   }
+ 
+   uint32_t Cursor::hoverResizeEdges(View* view) const {
+@@ -3465,14 +3623,17 @@ namespace umbriel {
+         return 0;
+       }
+       const wlr_box& geo = view->geometryBox();
++      double px = m_cursor->x;
++      double py = m_cursor->y;
++      mapDrawnToRealContent(view, px, py);
+       const double left = view->layoutX() + geo.x;
+       const double top = view->layoutY() + geo.y;
+       const double right = left + geo.width;
+       const double bottom = top + geo.height;
+-      const double distLeft = std::abs(m_cursor->x - left);
+-      const double distRight = std::abs(m_cursor->x - right);
+-      const double distTop = std::abs(m_cursor->y - top);
+-      const double distBottom = std::abs(m_cursor->y - bottom);
++      const double distLeft = std::abs(px - left);
++      const double distRight = std::abs(px - right);
++      const double distTop = std::abs(py - top);
++      const double distBottom = std::abs(py - bottom);
+       const double nearestH = std::min(distLeft, distRight);
+       const double nearestV = std::min(distTop, distBottom);
+       if (std::min(nearestH, nearestV) > kHoverSlop) {
+diff --git a/src/input/cursor.h b/src/input/cursor.h
+index 8ac46d4..694d309 100644
+--- a/src/input/cursor.h
++++ b/src/input/cursor.h
+@@ -77,6 +77,16 @@ namespace umbriel {
+       double lastY = 0;
+       // The view's drag physics took the grab; without it the drag makes no drag physics calls.
+       bool physics = false;
++      // Ultrabolic: the drawn-box-local grab point stays under the pointer and
++      // the field scale animates toward its equilibrium.
++      bool fieldActive = false;
++      double fieldGrabX = 0;
++      double fieldGrabY = 0;
++      double fieldScale = 1.0;
++      uint32_t fieldLastMsec = 0;
++      // The switch already fired once in this drag; do not spawn another
++      // widget if the first one exits before release.
++      bool fieldWidgetSwitched = false;
+       // A Mod-drag on a tab carries its whole group.
+       bool carryTabGroup = false;
+       LiftedTabGroup tabGroup;
+@@ -90,6 +100,11 @@ namespace umbriel {
+       int geometryWidth = 0;
+       int geometryHeight = 0;
+       uint32_t edges = 0;
++      // Field scaling at the grab: the real border follows the drawn edge, so
++      // pointer travel is divided by this scale while the grab is active.
++      double fieldScale = 1.0;
++      double startX = 0;
++      double startY = 0;
+     };
+     struct TiledResizeGrab {
+       View* view = nullptr;
+@@ -174,6 +189,10 @@ namespace umbriel {
+     bool canCaptureInput() const;
+     void setInputCaptured(bool captured);
+     View* grabbedView() const;
++    // The window an interactive move is carrying right now, or null for a
++    // press that has not passed the drag threshold and for resize grabs. The
++    // ultrabolic overlay reads this to draw the row highlight.
++    View* movingView() const;
+     // True while `view` is under an interactive move and spans outputs
+     // unclipped. Layout code must not re-clip it during the drag.
+     bool isDraggingView(const View* view) const;
+@@ -330,6 +349,11 @@ namespace umbriel {
+     // Take the window out of the layout and into the drag presentation, once
+     // the pointer has committed to the drag.
+     void beginDrag(MoveGrab& grab);
++    // Records the drawn grab point and starts the per-view scale override.
++    void beginFieldDrag(MoveGrab& grab);
++    // Keeps the drawn hotspot under the pointer and clamps the drawn box to
++    // the left/right monitor edges. Returns the real content origin to place.
++    void processFieldDrag(MoveGrab& grab, double& x, double& y);
+     void updateDropTarget();
+     void updateDropZonePreview();
+     void clearDropZonePreview();
+diff --git a/src/layout/layout.cpp b/src/layout/layout.cpp
+index 3a1ecbb..17b29cd 100644
+--- a/src/layout/layout.cpp
++++ b/src/layout/layout.cpp
+@@ -218,6 +218,10 @@ namespace umbriel {
+       return std::make_unique<MasterStackLayout>();
+     case LayoutMode::Scrolling:
+       return std::make_unique<ScrollingLayout>();
++    case LayoutMode::Ultrabolic:
++      // Ultrabolic shares the scrolling layout; its differences are the field
++      // struts and floating-window scaling, not the tiling algorithm.
++      return std::make_unique<ScrollingLayout>();
+     case LayoutMode::Stacking:
+       return std::make_unique<StackingLayout>();
+     }
+diff --git a/src/layout/layout.h b/src/layout/layout.h
+index 69d5e14..d729c43 100644
+--- a/src/layout/layout.h
++++ b/src/layout/layout.h
+@@ -23,8 +23,15 @@ namespace umbriel {
+     Dwindle,
+     Master,
+     Stacking,
++    Ultrabolic,
+   };
+ 
++  // Ultrabolic reuses the scrolling layout, confined to the focus band, and
++  // adds the scale field for floating windows.
++  constexpr bool isScrollingMode(LayoutMode mode) {
++    return mode == LayoutMode::Scrolling || mode == LayoutMode::Ultrabolic;
++  }
++
+   enum class ScrollingDirection {
+     Horizontal,
+     Vertical,
+diff --git a/src/layout/ultrabolic_config.cpp b/src/layout/ultrabolic_config.cpp
+new file mode 100644
+index 0000000..52e20ed
+--- /dev/null
++++ b/src/layout/ultrabolic_config.cpp
+@@ -0,0 +1,395 @@
++#include "layout/ultrabolic_config.h"
++
++#include "core/log.h"
++
++#include <algorithm>
++#include <array>
++#include <cctype>
++#include <chrono>
++#include <cstdlib>
++#include <filesystem>
++#include <format>
++#include <regex>
++#include <string_view>
++#include <toml++/toml.hpp>
++
++namespace umbriel {
++
++  namespace {
++
++    constexpr Logger kLog("ultrabolic");
++
++    std::filesystem::path xdgConfigHome() {
++      if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] != '\0') {
++        return xdg;
++      }
++      if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
++        return std::filesystem::path(home) / ".config";
++      }
++      return {};
++    }
++
++    std::filesystem::path sharedPath() {
++      const auto xdg = xdgConfigHome();
++      return xdg.empty() ? std::filesystem::path{} : xdg / "ultrabolic" / "config.toml";
++    }
++
++    std::filesystem::path resolvePath() {
++      const auto xdg = xdgConfigHome();
++      if (xdg.empty()) {
++        return {};
++      }
++
++      std::error_code error;
++      const auto local = xdg / "umbriel" / "ultrabolic.toml";
++      if (std::filesystem::is_regular_file(local, error)) {
++        return local;
++      }
++      const auto shared = sharedPath();
++      if (std::filesystem::is_regular_file(shared, error)) {
++        return shared;
++      }
++      return {};
++    }
++
++    template <typename T> void read(const toml::table& table, std::string_view key, T& target) {
++      if (const auto value = table[key].value<T>()) {
++        target = *value;
++      }
++    }
++
++    void
++    warnUnknown(const toml::table& table, std::string_view section, std::initializer_list<std::string_view> known) {
++      for (const auto& [key, value] : table) {
++        if (std::find(known.begin(), known.end(), key.str()) == known.end()) {
++          kLog.warn("[{}] unknown key '{}' ignored", section, key.str());
++        }
++      }
++    }
++
++    int hexDigit(char c) {
++      if (c >= '0' && c <= '9') {
++        return c - '0';
++      }
++      if (c >= 'a' && c <= 'f') {
++        return c - 'a' + 10;
++      }
++      if (c >= 'A' && c <= 'F') {
++        return c - 'A' + 10;
++      }
++      return -1;
++    }
++
++    // #rgb, #rrggbb, or #aarrggbb. The optional alpha is accepted for
++    // compatibility but ignored here: each caller takes opacity from its own
++    // alpha key, so two alphas never multiply silently.
++    std::optional<UltrabolicColor> parseColor(std::string_view text) {
++      if (text.empty() || text.front() != '#') {
++        if (text == "white") {
++          return UltrabolicColor{1.0, 1.0, 1.0};
++        }
++        if (text == "black") {
++          return UltrabolicColor{0.0, 0.0, 0.0};
++        }
++        return std::nullopt;
++      }
++      text.remove_prefix(1);
++      const auto component = [&](size_t offset, size_t length, int& out) {
++        int value = 0;
++        for (size_t i = 0; i < length; ++i) {
++          const int digit = hexDigit(text[offset + i]);
++          if (digit < 0) {
++            return false;
++          }
++          value = value * 16 + digit;
++        }
++        out = value;
++        return true;
++      };
++
++      std::array<int, 3> rgb{};
++      size_t offset = 0;
++      if (text.size() == 3 || text.size() == 4) {
++        for (size_t i = 0; i < 3; ++i) {
++          const int digit = hexDigit(text[i]);
++          if (digit < 0) {
++            return std::nullopt;
++          }
++          rgb[static_cast<size_t>(i)] = digit * 17;
++        }
++      } else if (text.size() == 6 || text.size() == 8) {
++        // 8 digits are #aarrggbb; the two leading alpha digits are skipped.
++        if (text.size() == 8) {
++          offset = 2;
++        }
++        for (size_t i = 0; i < 3; ++i) {
++          if (!component(offset + i * 2, 2, rgb[i])) {
++            return std::nullopt;
++          }
++        }
++      } else {
++        return std::nullopt;
++      }
++      return UltrabolicColor{
++          .r = rgb[0] / 255.0,
++          .g = rgb[1] / 255.0,
++          .b = rgb[2] / 255.0,
++      };
++    }
++
++    void readColor(const toml::table& table, std::string_view key, UltrabolicColor& target) {
++      if (const auto value = table[key].value<std::string>()) {
++        if (const auto color = parseColor(*value)) {
++          target = *color;
++        } else {
++          kLog.warn("{}: invalid colour '{}'", key, *value);
++        }
++      }
++    }
++
++    int readGridMode(const toml::table& table) {
++      if (const auto value = table["mode"].value<std::string>()) {
++        std::string mode = *value;
++        std::ranges::transform(mode, mode.begin(), [](unsigned char c) { return std::tolower(c); });
++        if (mode == "none") {
++          return 0;
++        }
++        if (mode == "grid") {
++          return 1;
++        }
++        if (mode == "highlight") {
++          return 2;
++        }
++        kLog.warn("grid.mode: unknown value '{}'", *value);
++      } else if (const auto value = table["mode"].value<int64_t>()) {
++        return static_cast<int>(std::clamp<int64_t>(*value, 0, 2));
++      }
++      return 2;
++    }
++
++    bool validRegexes(const UltrabolicWidgetRule& rule) {
++      for (const std::string* pattern : {&rule.appId, &rule.title, &rule.process}) {
++        if (pattern->empty()) {
++          continue;
++        }
++        try {
++          const std::regex test(*pattern, std::regex::icase);
++        } catch (const std::regex_error&) {
++          return false;
++        }
++      }
++      return true;
++    }
++
++    void readWidgetRules(const toml::table& widgets, UltrabolicConfig& config) {
++      const toml::array* rules = widgets["rules"].as_array();
++      if (rules == nullptr) {
++        return;
++      }
++      config.widgetRules.clear();
++      for (const auto& node : *rules) {
++        const toml::table* rule = node.as_table();
++        if (rule == nullptr) {
++          continue;
++        }
++        warnUnknown(
++            *rule, "widgets.rules", {"match_app_id", "match_title", "match_process", "widget", "width", "height"}
++        );
++        UltrabolicWidgetRule parsed;
++        read(*rule, "match_app_id", parsed.appId);
++        read(*rule, "match_title", parsed.title);
++        read(*rule, "match_process", parsed.process);
++        read(*rule, "widget", parsed.command);
++        read(*rule, "width", parsed.width);
++        read(*rule, "height", parsed.height);
++        if (!validRegexes(parsed)) {
++          kLog.warn("widgets.rules: invalid regex ignored");
++          continue;
++        }
++        if (!parsed.command.empty()) {
++          config.widgetRules.push_back(std::move(parsed));
++        } else {
++          kLog.warn("widgets.rules: entry without a widget command ignored");
++        }
++      }
++    }
++
++    UltrabolicConfig parse(const std::filesystem::path& path) {
++      UltrabolicConfig config;
++
++      if (path.empty()) {
++        return config;
++      }
++
++      try {
++        const toml::table table = toml::parse_file(path.string());
++        warnUnknown(table, "top level", {"field", "grid", "layout", "widgets"});
++
++        if (const toml::table* field = table["field"].as_table()) {
++          warnUnknown(*field, "field", {"band_left", "band_center", "band_right", "edge_scale", "enabled"});
++          read(*field, "band_left", config.bands.left);
++          read(*field, "band_center", config.bands.center);
++          read(*field, "band_right", config.bands.right);
++          read(*field, "edge_scale", config.bands.edge);
++          read(*field, "enabled", config.enabled);
++        }
++
++        if (const toml::table* grid = table["grid"].as_table()) {
++          warnUnknown(
++              *grid, "grid",
++              {"mode", "color", "alpha", "thickness", "highlight_color", "highlight_alpha", "highlight_thickness"}
++          );
++          config.gridMode = readGridMode(*grid);
++          readColor(*grid, "color", config.gridColor);
++          read(*grid, "alpha", config.gridAlpha);
++          read(*grid, "thickness", config.gridThickness);
++          readColor(*grid, "highlight_color", config.highlightColor);
++          read(*grid, "highlight_alpha", config.highlightAlpha);
++          read(*grid, "highlight_thickness", config.highlightThickness);
++        }
++
++        if (const toml::table* layout = table["layout"].as_table()) {
++          warnUnknown(*layout, "layout", {"tiled_scope"});
++          if (const auto scope = layout->get("tiled_scope")->value<std::string>()) {
++            if (*scope == "focus") {
++              config.tiledScopeFocus = true;
++            } else if (*scope == "full") {
++              config.tiledScopeFocus = false;
++            } else {
++              kLog.warn("layout.tiled_scope: unknown value '{}'", *scope);
++            }
++          }
++        }
++
++        if (const toml::table* widgets = table["widgets"].as_table()) {
++          warnUnknown(*widgets, "widgets", {"enabled", "edge_threshold", "rules"});
++          read(*widgets, "enabled", config.widgetEnabled);
++          read(*widgets, "edge_threshold", config.widgetEdgeThreshold);
++          readWidgetRules(*widgets, config);
++        }
++      } catch (const toml::parse_error& error) {
++        kLog.warn("{}: {}", path.string(), error.description());
++      } catch (const std::exception& error) {
++        kLog.warn("{}: {}", path.string(), error.what());
++      }
++
++      config.bands.left = std::max(0.0, config.bands.left);
++      config.bands.center = std::max(0.0, config.bands.center);
++      config.bands.right = std::max(0.0, config.bands.right);
++      config.bands.edge = std::clamp(config.bands.edge, 0.02, 1.0);
++      config.gridMode = std::clamp(config.gridMode, 0, 2);
++      config.gridAlpha = std::clamp(config.gridAlpha, 0.0, 1.0);
++      config.highlightAlpha = std::clamp(config.highlightAlpha, 0.0, 1.0);
++      config.gridThickness = std::clamp(config.gridThickness, 0.25, 32.0);
++      config.highlightThickness = std::clamp(config.highlightThickness, 0.25, 32.0);
++      config.widgetEdgeThreshold = std::max(0.0, config.widgetEdgeThreshold);
++      return config;
++    }
++
++    struct State {
++      UltrabolicConfig config;
++      std::filesystem::path path;
++      std::filesystem::file_time_type time{};
++      uint64_t generation = 0;
++      bool valid = false;
++      bool runtimeEnabled = true;
++      bool fileEnabled = true;
++      // The overlay asks for the config from its frame path; polling the file
++      // every frame is wasted work. Hot reload stays under a quarter second.
++      std::chrono::steady_clock::time_point nextCheck{};
++    };
++
++    constexpr auto kCheckInterval = std::chrono::milliseconds(250);
++
++    State& state() {
++      static State instance;
++      return instance;
++    }
++
++    // Reads the file, bumping the generation only when the result differs.
++    bool reload(State& s) {
++      const auto path = resolvePath();
++      std::error_code error;
++      const auto time =
++          path.empty() ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(path, error);
++
++      UltrabolicConfig next = parse(path);
++      s.fileEnabled = next.enabled;
++      next.enabled = next.enabled && s.runtimeEnabled;
++
++      const bool changed = !s.valid || path != s.path || next != s.config;
++      if (changed) {
++        s.config = std::move(next);
++        s.path = path;
++        s.time = time;
++        s.valid = true;
++        ++s.generation;
++        if (!path.empty()) {
++          kLog.info("config {}", path.string());
++        }
++      }
++      return changed;
++    }
++
++  } // namespace
++
++  const UltrabolicConfig& ultrabolicConfig() {
++    State& s = state();
++    const auto now = std::chrono::steady_clock::now();
++    if (s.valid && now < s.nextCheck) {
++      return s.config;
++    }
++    s.nextCheck = now + kCheckInterval;
++    if (s.valid) {
++      const auto path = resolvePath();
++      std::error_code error;
++      const auto time =
++          path.empty() ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(path, error);
++      if (path != s.path || (!error && time != s.time)) {
++        reload(s);
++      }
++    } else {
++      reload(s);
++    }
++    return s.config;
++  }
++
++  const UltrabolicBands& ultrabolicBands() { return ultrabolicConfig().bands; }
++
++  const std::string& ultrabolicConfigPath() {
++    static std::string path;
++    const std::string next = resolvePath().string();
++    if (next != path) {
++      path = next;
++    }
++    return path;
++  }
++
++  uint64_t ultrabolicConfigGeneration() {
++    (void)ultrabolicConfig();
++    return state().generation;
++  }
++
++  bool ultrabolicReloadConfig() {
++    State& s = state();
++    s.nextCheck = {};
++    return reload(s);
++  }
++
++  void setUltrabolicEnabled(bool enabled) {
++    State& s = state();
++    (void)ultrabolicConfig();
++    s.runtimeEnabled = enabled;
++    const bool next = s.fileEnabled && enabled;
++    if (s.config.enabled != next) {
++      s.config.enabled = next;
++      ++s.generation;
++    }
++  }
++
++  bool ultrabolicEnabled() {
++    (void)ultrabolicConfig();
++    return state().config.enabled;
++  }
++
++} // namespace umbriel
+diff --git a/src/layout/ultrabolic_config.h b/src/layout/ultrabolic_config.h
+new file mode 100644
+index 0000000..af1c14a
+--- /dev/null
++++ b/src/layout/ultrabolic_config.h
+@@ -0,0 +1,90 @@
++#pragma once
++
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace umbriel {
++
++  // A colour from the config file. Only the RGB components are used; opacity
++  // comes from the matching alpha key.
++  struct UltrabolicColor {
++    double r = 1.0;
++    double g = 1.0;
++    double b = 1.0;
++    bool operator==(const UltrabolicColor&) const = default;
++  };
++
++  // Field geometry shared with the other ultrabolic implementations. Sizes are
++  // fractions of the monitor width and are normalised by the caller.
++  struct UltrabolicBands {
++    double left = 0.0;
++    double center = 2.0 / 3.0;
++    double right = 1.0 / 3.0;
++    double edge = 1.0 / 9.0;
++    bool operator==(const UltrabolicBands&) const = default;
++  };
++
++  // One switch-to-widget rule. The first matching rule wins.
++  struct UltrabolicWidgetRule {
++    std::string appId;
++    std::string title;
++    std::string process;
++    std::string command;
++    int width = 0;
++    int height = 0;
++    bool operator==(const UltrabolicWidgetRule&) const = default;
++  };
++
++  struct UltrabolicConfig {
++    UltrabolicBands bands;
++
++    // Runtime field switch. `on`/`off` from the command socket flips this; the
++    // file's `enabled` key is the startup value.
++    bool enabled = true;
++
++    // 0 = none, 1 = grid, 2 = grid + drag highlight.
++    int gridMode = 2;
++    UltrabolicColor gridColor{};
++    double gridAlpha = 0.105;
++    double gridThickness = 2.25;
++    UltrabolicColor highlightColor{1.0, 0.7058823529411765, 0.32941176470588235};
++    double highlightAlpha = 0.55;
++    double highlightThickness = 2.6;
++
++    // Tiled layouts stay inside the centre band when true (the port's default),
++    // or use the whole monitor when false.
++    bool tiledScopeFocus = false;
++
++    // Switch-to-widget.
++    bool widgetEnabled = false;
++    double widgetEdgeThreshold = 24.0;
++    std::vector<UltrabolicWidgetRule> widgetRules;
++
++    bool operator==(const UltrabolicConfig&) const = default;
++  };
++
++  // The active configuration. Re-read when the file mtime changes.
++  const UltrabolicConfig& ultrabolicConfig();
++
++  // The bands the field uses; kept as a separate accessor because the layout
++  // only needs this slice of the configuration.
++  const UltrabolicBands& ultrabolicBands();
++
++  // The active file, or empty when only the built-in defaults apply.
++  const std::string& ultrabolicConfigPath();
++
++  // Bumped whenever parsing produces a different configuration. Overlay and
++  // chrome caches compare it.
++  uint64_t ultrabolicConfigGeneration();
++
++  // Force a re-read even when the mtime is unchanged. Returns true when the
++  // parsed configuration changed.
++  bool ultrabolicReloadConfig();
++
++  // Runtime field switch. Does not write the config file.
++  void setUltrabolicEnabled(bool enabled);
++  bool ultrabolicEnabled();
++
++} // namespace umbriel
+diff --git a/src/layout/ultrabolic_field.h b/src/layout/ultrabolic_field.h
+new file mode 100644
+index 0000000..48b43a5
+--- /dev/null
++++ b/src/layout/ultrabolic_field.h
+@@ -0,0 +1,157 @@
++#pragma once
++
++#include "layout/ultrabolic_config.h"
++
++#include <algorithm>
++#include <cmath>
++
++namespace umbriel::ultrabolic {
++
++  // Band widths in logical pixels for one monitor. The fractions are
++  // normalised, so they do not have to sum to one.
++  struct BandsPx {
++    double left = 0.0;
++    double center = 0.0;
++    double right = 0.0;
++    bool operator==(const BandsPx&) const = default;
++  };
++
++  inline BandsPx bandsPx(const UltrabolicBands& shape, double width) {
++    const double left = std::max(0.0, shape.left);
++    const double right = std::max(0.0, shape.right);
++    const double center = std::max(0.0, shape.center);
++    const double total = left + center + right;
++    if (total <= 1e-9 || width <= 0.0) {
++      return {0.0, std::max(0.0, width), 0.0};
++    }
++    return {width * left / total, width * center / total, width * right / total};
++  }
++
++  // Horizon ease: flat at the focus boundary, unit slope at the monitor edge.
++  // p(0) = 0, p(0.5) = 0.5, p(1) = 1.
++  inline double exponent(double u) { return 4.0 * u * u - 5.0 * u * u * u + 2.0 * u * u * u * u; }
++
++  inline double clampedEdge(const UltrabolicBands& shape) { return std::clamp(shape.edge, 0.02, 1.0); }
++
++  // Scale at a monitor-local x. u is the normalised distance outside the
++  // centre band on the side that x falls in.
++  inline double scaleAt(const UltrabolicBands& shape, double x, double width) {
++    const BandsPx bands = bandsPx(shape, width);
++    const double edge = clampedEdge(shape);
++
++    if (bands.left > 0.0 && x < bands.left) {
++      const double u = std::clamp((bands.left - x) / bands.left, 0.0, 1.0);
++      return std::pow(edge, exponent(u));
++    }
++    const double focusEnd = bands.left + bands.center;
++    if (bands.right > 0.0 && x > focusEnd) {
++      const double u = std::clamp((x - focusEnd) / bands.right, 0.0, 1.0);
++      return std::pow(edge, exponent(u));
++    }
++    return 1.0;
++  }
++
++  inline double minScale(const UltrabolicBands& shape, double width) {
++    const BandsPx bands = bandsPx(shape, width);
++    if (bands.left <= 0.0 && bands.right <= 0.0) {
++      return 1.0;
++    }
++    return std::min(1.0, clampedEdge(shape));
++  }
++
++  inline double maxScale(const UltrabolicBands& shape, double width) {
++    const BandsPx bands = bandsPx(shape, width);
++    if (bands.left <= 0.0 && bands.right <= 0.0) {
++      return 1.0;
++    }
++    return std::max(1.0, clampedEdge(shape));
++  }
++
++  // Exact equilibrium for a drag whose drawn hotspot is `a` box units from the
++  // box centre: centre = anchor + a * s and s = scaleAt(centre). The map can
++  // fold, so bracket every root and pick the one nearest `previous`.
++  inline double solveDragScale(
++      const UltrabolicBands& shape, double anchorLocalX, double a, double width, double previous
++  ) {
++    const double edge = clampedEdge(shape);
++    const double low = std::min(1.0, edge);
++    const double high = std::max(1.0, edge);
++    if (high - low < 1e-9) {
++      return 1.0;
++    }
++
++    const auto error = [&](double s) { return scaleAt(shape, anchorLocalX + a * s, width) - s; };
++
++    const double start = std::clamp(previous, low, high);
++    double best = start;
++    double bestError = std::abs(error(start));
++    double root = -1.0;
++    double rootDistance = 1e9;
++
++    constexpr int kSamples = 48;
++    double previousS = low;
++    double previousError = error(low);
++    for (int i = 1; i <= kSamples; ++i) {
++      const double s = low + (high - low) * i / kSamples;
++      const double value = error(s);
++      if (std::abs(value) < bestError) {
++        best = s;
++        bestError = std::abs(value);
++      }
++      if ((previousError <= 0.0 && value >= 0.0) || (previousError >= 0.0 && value <= 0.0)) {
++        double left = previousS;
++        double right = s;
++        double leftError = previousError;
++        for (int step = 0; step < 40; ++step) {
++          const double middle = (left + right) / 2.0;
++          const double middleError = error(middle);
++          if ((leftError <= 0.0 && middleError <= 0.0) || (leftError >= 0.0 && middleError >= 0.0)) {
++            left = middle;
++            leftError = middleError;
++          } else {
++            right = middle;
++          }
++        }
++        const double candidate = (left + right) / 2.0;
++        const double distance = std::abs(candidate - start);
++        if (distance < rootDistance) {
++          root = candidate;
++          rootDistance = distance;
++        }
++      }
++      previousS = s;
++      previousError = value;
++    }
++
++    return root >= 0.0 ? root : best;
++  }
++
++  // Horizontal clamp for a dragged real box of width `fullWidth` and drawn
++  // width `fullWidth * scale`. Only sides with a non-zero stash band are
++  // restricted. Returns the clamped real x.
++  inline double clampScaledX(
++      const UltrabolicBands& shape, double realX, double fullWidth, double scale, double monitorX,
++      double monitorWidth
++  ) {
++    const BandsPx bands = bandsPx(shape, monitorWidth);
++    const bool clampLeft = bands.left > 0.5;
++    const bool clampRight = bands.right > 0.5;
++    if (!clampLeft && !clampRight) {
++      return realX;
++    }
++
++    const double visualWidth = fullWidth * scale;
++    const double offset = (fullWidth - visualWidth) / 2.0;
++    const double minX = monitorX - offset;
++    const double maxX = monitorX + monitorWidth - offset - visualWidth;
++
++    if (clampLeft && clampRight) {
++      return maxX < minX ? (minX + maxX) / 2.0 : std::clamp(realX, minX, maxX);
++    }
++    if (clampLeft) {
++      return std::max(realX, minX);
++    }
++    return std::min(realX, maxX);
++  }
++
++} // namespace umbriel::ultrabolic
+diff --git a/src/layout/ultrabolic_overlay.cpp b/src/layout/ultrabolic_overlay.cpp
+new file mode 100644
+index 0000000..2f51985
+--- /dev/null
++++ b/src/layout/ultrabolic_overlay.cpp
+@@ -0,0 +1,450 @@
++#include "layout/ultrabolic_overlay.h"
++
++#include "input/cursor.h"
++#include "layout/layout.h"
++#include "layout/ultrabolic_config.h"
++#include "layout/ultrabolic_field.h"
++#include "output/output.h"
++#include "scene/cairo_buffer.h"
++#include "server/server.h"
++#include "view/view.h"
++#include "workspace/workspace.h"
++
++// clang-format off
++#include <cairo/cairo.h>
++#include <algorithm>
++#include <cmath>
++#include <vector>
++#include "wlr.h"
++// clang-format on
++
++namespace umbriel {
++
++  namespace {
++
++
++    // One lattice cell in logical pixels. Both the vertical metric and the row
++    // spacing use CELL * s, which is what keeps cells square.
++    constexpr double kCell = 100.0;
++    // Row curves are sampled at this logical x interval. 4 px is smooth at any
++    // output width; the practical maximum is 16.
++    constexpr double kRowStep = 4.0;
++
++    bool rejectInput(wlr_scene_buffer* /*buffer*/, double* /*sx*/, double* /*sy*/) { return false; }
++
++    // A(x) = integral of dx / s(x). Verticals are its multiples of kCell.
++    void strokeVerticals(cairo_t* cr, const UltrabolicBands& bands, double width, double height) {
++      const int samples = std::max(1, static_cast<int>(std::ceil(width)));
++      std::vector<double> integral(static_cast<size_t>(samples) + 1, 0.0);
++      for (int x = 0; x < samples; ++x) {
++        integral[static_cast<size_t>(x) + 1] =
++            integral[static_cast<size_t>(x)] + 1.0 / std::max(1e-3, ultrabolic::scaleAt(bands, x + 0.5, width));
++      }
++
++      const ultrabolic::BandsPx px = ultrabolic::bandsPx(bands, width);
++      const double focusCentre = px.left + px.center / 2.0;
++      const double anchor =
++          integral[static_cast<size_t>(std::clamp(static_cast<int>(std::lround(focusCentre)), 0, samples))];
++
++      const double minA = integral[0] - anchor;
++      const double maxA = integral[static_cast<size_t>(samples)] - anchor;
++      for (long long k = static_cast<long long>(std::ceil(minA / kCell)); k * kCell <= maxA; ++k) {
++        const double target = k * kCell + anchor;
++        int low = 0;
++        int high = samples;
++        while (high - low > 1) {
++          const int middle = (low + high) / 2;
++          if (integral[static_cast<size_t>(middle)] < target) {
++            low = middle;
++          } else {
++            high = middle;
++          }
++        }
++        const double span = integral[static_cast<size_t>(high)] - integral[static_cast<size_t>(low)];
++        const double x = span > 0.0 ? low + (target - integral[static_cast<size_t>(low)]) / span : low;
++        cairo_move_to(cr, x, 0.0);
++        cairo_line_to(cr, x, height);
++      }
++      cairo_stroke(cr);
++    }
++
++    void strokeRow(
++        cairo_t* cr, const UltrabolicBands& bands, int row, double width, double height, double shift = 0.0
++    ) {
++      for (double x = 0.0; x <= width; x += kRowStep) {
++        const double y = height / 2.0 + row * kCell * ultrabolic::scaleAt(bands, x, width) - shift;
++        if (x == 0.0) {
++          cairo_move_to(cr, x, y);
++        } else {
++          cairo_line_to(cr, x, y);
++        }
++      }
++      if (std::fmod(width, kRowStep) != 0.0) {
++        const double y = height / 2.0 + row * kCell * ultrabolic::scaleAt(bands, width, width) - shift;
++        cairo_line_to(cr, width, y);
++      }
++      cairo_stroke(cr);
++    }
++
++    void strokeRows(
++        cairo_t* cr, const UltrabolicBands& bands, int first, int last, double width, double height,
++        double shift = 0.0
++    ) {
++      for (int row = first; row <= last; ++row) {
++        strokeRow(cr, bands, row, width, height, shift);
++      }
++    }
++
++    struct Canvas {
++      cairo_surface_t* surface = nullptr;
++      cairo_t* cr = nullptr;
++      int deviceWidth = 0;
++      int deviceHeight = 0;
++
++      ~Canvas() {
++        if (cr != nullptr) {
++          cairo_destroy(cr);
++        }
++        if (surface != nullptr) {
++          cairo_surface_destroy(surface);
++        }
++      }
++    };
++
++    bool beginCanvas(Canvas& canvas, int deviceWidth, int deviceHeight, double logicalWidth, double logicalHeight) {
++      if (deviceWidth <= 0 || deviceHeight <= 0 || logicalWidth <= 0.0 || logicalHeight <= 0.0) {
++        return false;
++      }
++      canvas.deviceWidth = deviceWidth;
++      canvas.deviceHeight = deviceHeight;
++      canvas.surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, deviceWidth, deviceHeight);
++      if (cairo_surface_status(canvas.surface) != CAIRO_STATUS_SUCCESS) {
++        return false;
++      }
++      canvas.cr = cairo_create(canvas.surface);
++      if (cairo_status(canvas.cr) != CAIRO_STATUS_SUCCESS) {
++        return false;
++      }
++      cairo_scale(canvas.cr, static_cast<double>(deviceWidth) / logicalWidth, static_cast<double>(deviceHeight) / logicalHeight);
++      return true;
++    }
++
++    void setSource(cairo_t* cr, const UltrabolicColor& color, double alpha) {
++      cairo_set_source_rgba(cr, color.r, color.g, color.b, std::clamp(alpha, 0.0, 1.0));
++    }
++
++  } // namespace
++
++  UltrabolicOverlay::UltrabolicOverlay(Server& server, wlr_scene_tree* tree) : m_server(server), m_tree(tree) {}
++
++  UltrabolicOverlay::~UltrabolicOverlay() {
++    for (auto& [output, layer] : m_layers) {
++      if (layer.grid != nullptr) {
++        wlr_scene_node_destroy(&layer.grid->node);
++      }
++      if (layer.highlight != nullptr) {
++        wlr_scene_node_destroy(&layer.highlight->node);
++      }
++    }
++  }
++
++  UltrabolicOverlay::Layer& UltrabolicOverlay::layerFor(Output& output) { return m_layers[&output]; }
++
++  void UltrabolicOverlay::clearNode(wlr_scene_buffer*& node, bool& shown) {
++    if (node == nullptr) {
++      return;
++    }
++    wlr_scene_buffer_set_buffer(node, nullptr);
++    shown = false;
++  }
++
++  void UltrabolicOverlay::updateGrid(Output& output, Layer& layer) {
++    const UltrabolicConfig& config = ultrabolicConfig();
++    const wlr_box box = output.layoutBox();
++    const float scale = output.wlr()->scale > 0.0F ? output.wlr()->scale : 1.0F;
++    const int deviceWidth = std::max(1, static_cast<int>(std::lround(box.width * scale)));
++    const int deviceHeight = std::max(1, static_cast<int>(std::lround(box.height * scale)));
++
++    Canvas canvas;
++    if (!beginCanvas(canvas, deviceWidth, deviceHeight, box.width, box.height)) {
++      clearNode(layer.grid, layer.gridShown);
++      return;
++    }
++
++    const double deviceScale = static_cast<double>(deviceWidth) / std::max(1, box.width);
++    const UltrabolicBands& bands = config.bands;
++
++    cairo_set_line_width(canvas.cr, std::max(0.1, config.gridThickness / deviceScale));
++    setSource(canvas.cr, config.gridColor, config.gridAlpha);
++    strokeVerticals(canvas.cr, bands, box.width, box.height);
++
++    const int maxRow = static_cast<int>(
++        std::ceil((box.height / 2.0) / (kCell * std::max(ultrabolic::minScale(bands, box.width), 1e-3)))
++    );
++    strokeRows(canvas.cr, bands, -maxRow, maxRow, box.width, box.height);
++
++    wlr_buffer* buffer = createCairoBuffer(canvas.surface);
++    canvas.surface = nullptr; // ownership moved into the scene buffer
++    if (buffer == nullptr) {
++      clearNode(layer.grid, layer.gridShown);
++      return;
++    }
++
++    if (layer.grid == nullptr) {
++      layer.grid = wlr_scene_buffer_create(m_tree, buffer);
++      if (layer.grid == nullptr) {
++        wlr_buffer_drop(buffer);
++        return;
++      }
++      layer.grid->point_accepts_input = rejectInput;
++    } else {
++      wlr_scene_buffer_set_buffer(layer.grid, buffer);
++    }
++    wlr_buffer_drop(buffer); // the scene holds the lock
++    wlr_scene_buffer_set_dest_size(layer.grid, box.width, box.height);
++    wlr_scene_node_set_position(&layer.grid->node, box.x, box.y);
++    layer.gridShown = true;
++  }
++
++  void UltrabolicOverlay::updateHighlight(Output& output, Layer& layer, int row, int span) {
++    const UltrabolicConfig& config = ultrabolicConfig();
++    const wlr_box box = output.layoutBox();
++    if (box.width <= 0 || box.height <= 0) {
++      clearNode(layer.highlight, layer.highlightShown);
++      return;
++    }
++
++    // The rows live in a rectangle in (k, s) space. y = H/2 + k*CELL*s is
++    // linear in each, so the bounding band is the box over the four corners,
++    // not just the s = 1 edge.
++    const double sMin = ultrabolic::minScale(config.bands, box.width);
++    const double sMax = ultrabolic::maxScale(config.bands, box.width);
++    const double centre = box.height / 2.0;
++    const double minK = row - span;
++    const double maxK = row + span;
++    const double corners[] = {
++        centre + minK * kCell * sMin,
++        centre + minK * kCell * sMax,
++        centre + maxK * kCell * sMin,
++        centre + maxK * kCell * sMax,
++    };
++    double top = corners[0];
++    double bottom = corners[0];
++    for (const double y : corners) {
++      top = std::min(top, y);
++      bottom = std::max(bottom, y);
++    }
++    constexpr double kBandMargin = 4.0;
++    top = std::max(0.0, std::floor(top - kBandMargin));
++    bottom = std::min(static_cast<double>(box.height), std::ceil(bottom + kBandMargin));
++    if (bottom - top < 1.0) {
++      clearNode(layer.highlight, layer.highlightShown);
++      return;
++    }
++    const int bandTop = static_cast<int>(std::lround(top));
++    const int bandHeight = std::max(1, static_cast<int>(std::lround(bottom - top)));
++
++    const float outputScale = output.wlr()->scale > 0.0F ? output.wlr()->scale : 1.0F;
++    const int deviceWidth = std::max(1, static_cast<int>(std::lround(box.width * outputScale)));
++    const int deviceHeight = std::max(1, static_cast<int>(std::lround(bandHeight * outputScale)));
++
++    Canvas canvas;
++    if (!beginCanvas(canvas, deviceWidth, deviceHeight, box.width, bandHeight)) {
++      clearNode(layer.highlight, layer.highlightShown);
++      return;
++    }
++
++    const double deviceScale = static_cast<double>(deviceWidth) / std::max(1, box.width);
++    cairo_set_line_width(canvas.cr, std::max(0.1, config.highlightThickness / deviceScale));
++    setSource(canvas.cr, config.highlightColor, config.highlightAlpha);
++    strokeRows(canvas.cr, config.bands, row - span, row + span, box.width, box.height, bandTop);
++
++    wlr_buffer* buffer = createCairoBuffer(canvas.surface);
++    canvas.surface = nullptr;
++    if (buffer == nullptr) {
++      clearNode(layer.highlight, layer.highlightShown);
++      return;
++    }
++
++    if (layer.highlight == nullptr) {
++      layer.highlight = wlr_scene_buffer_create(m_tree, buffer);
++      if (layer.highlight == nullptr) {
++        wlr_buffer_drop(buffer);
++        return;
++      }
++      layer.highlight->point_accepts_input = rejectInput;
++    } else {
++      wlr_scene_buffer_set_buffer(layer.highlight, buffer);
++    }
++    wlr_buffer_drop(buffer);
++    wlr_scene_buffer_set_dest_size(layer.highlight, box.width, bandHeight);
++    wlr_scene_node_set_position(&layer.highlight->node, box.x, box.y + bandTop);
++    layer.highlightShown = true;
++  }
++
++  void UltrabolicOverlay::refreshOutput(Output& output) {
++    Layer& layer = layerFor(output);
++    const UltrabolicConfig& config = ultrabolicConfig();
++    const Workspace* workspace =
++        output.workspaceGroup() != nullptr ? output.workspaceGroup()->active() : nullptr;
++    const int layoutMode = workspace != nullptr ? static_cast<int>(workspace->layoutMode()) : -1;
++    layer.workspace = workspace;
++    layer.layoutMode = layoutMode;
++    layer.fullscreen = output.hasFullscreenView();
++    layer.modeKnown = true;
++    const bool modeActive = workspace != nullptr && workspace->layoutMode() == LayoutMode::Ultrabolic;
++
++    // A fullscreen view covers the field; skip the full-monitor alpha pass.
++    if (!config.enabled || config.gridMode == 0 || !modeActive || !output.desktopEnabled() || layer.fullscreen) {
++      clearNode(layer.grid, layer.gridShown);
++      clearNode(layer.highlight, layer.highlightShown);
++      layer.gridKey = {};
++      layer.highlightKey = {};
++      return;
++    }
++
++    const wlr_box box = output.layoutBox();
++    if (box.width <= 0 || box.height <= 0) {
++      clearNode(layer.grid, layer.gridShown);
++      clearNode(layer.highlight, layer.highlightShown);
++      return;
++    }
++
++    const float scale = output.wlr()->scale > 0.0F ? output.wlr()->scale : 1.0F;
++    const GridKey key{
++        .generation = ultrabolicConfigGeneration(),
++        .logicalWidth = box.width,
++        .logicalHeight = box.height,
++        .deviceWidth = std::max(1, static_cast<int>(std::lround(box.width * scale))),
++        .deviceHeight = std::max(1, static_cast<int>(std::lround(box.height * scale))),
++    };
++    if (!layer.gridShown || !(key == layer.gridKey)) {
++      layer.gridKey = key;
++      updateGrid(output, layer);
++    } else if (layer.grid != nullptr) {
++      wlr_scene_node_set_position(&layer.grid->node, box.x, box.y);
++      wlr_scene_buffer_set_dest_size(layer.grid, box.width, box.height);
++    }
++  }
++
++  void UltrabolicOverlay::refreshAll() {
++    for (const auto& output : m_server.outputs()) {
++      refreshOutput(*output);
++    }
++  }
++
++  void UltrabolicOverlay::invalidate() {
++    for (auto& [output, layer] : m_layers) {
++      layer.gridKey = {};
++      layer.highlightKey = {};
++    }
++    refreshAll();
++  }
++
++  void UltrabolicOverlay::forgetOutput(Output* output) {
++    auto it = m_layers.find(output);
++    if (it == m_layers.end()) {
++      return;
++    }
++    Layer& layer = it->second;
++    if (layer.grid != nullptr) {
++      wlr_scene_node_destroy(&layer.grid->node);
++    }
++    if (layer.highlight != nullptr) {
++      wlr_scene_node_destroy(&layer.highlight->node);
++    }
++    m_layers.erase(it);
++  }
++
++  void UltrabolicOverlay::updateHighlights() {
++    const UltrabolicConfig& config = ultrabolicConfig();
++    if (!config.enabled) {
++      for (auto& [output, layer] : m_layers) {
++        clearNode(layer.highlight, layer.highlightShown);
++        clearNode(layer.grid, layer.gridShown);
++        layer.highlightKey = {};
++        layer.gridKey = {};
++      }
++      return;
++    }
++    if (config.gridMode != 2) {
++      for (auto& [output, layer] : m_layers) {
++        clearNode(layer.highlight, layer.highlightShown);
++        layer.highlightKey = {};
++        Output& out = *const_cast<Output*>(output);
++        const Workspace* workspace = out.workspaceGroup() != nullptr ? out.workspaceGroup()->active() : nullptr;
++        const int layoutMode = workspace != nullptr ? static_cast<int>(workspace->layoutMode()) : -1;
++        if (!layer.modeKnown || layer.workspace != workspace || layer.layoutMode != layoutMode
++            || layer.fullscreen != out.hasFullscreenView()) {
++          refreshOutput(out);
++        }
++      }
++      return;
++    }
++
++    Cursor* cursor = m_server.cursor();
++    View* dragged = cursor != nullptr ? cursor->movingView() : nullptr;
++    if (dragged != nullptr && (!dragged->floating() || dragged->layoutFullscreen())) {
++      dragged = nullptr;
++    }
++
++    for (auto& [output, layer] : m_layers) {
++      Output& out = *const_cast<Output*>(output);
++      const Workspace* workspace = out.workspaceGroup() != nullptr ? out.workspaceGroup()->active() : nullptr;
++      const int layoutMode = workspace != nullptr ? static_cast<int>(workspace->layoutMode()) : -1;
++      if (!out.desktopEnabled() || workspace == nullptr || workspace->layoutMode() != LayoutMode::Ultrabolic) {
++        clearNode(layer.highlight, layer.highlightShown);
++        layer.highlightKey = {};
++        clearNode(layer.grid, layer.gridShown);
++        layer.gridKey = {};
++        continue;
++      }
++      // A workspace or layout-mode switch does not arrange layers, so rebuild
++      // only when that identity changes; a static frame does no grid work.
++      if (!layer.modeKnown || layer.workspace != workspace || layer.layoutMode != layoutMode
++          || layer.fullscreen != out.hasFullscreenView()) {
++        refreshOutput(out);
++      }
++
++      if (dragged == nullptr) {
++        clearNode(layer.highlight, layer.highlightShown);
++        layer.highlightKey = {};
++        continue;
++      }
++
++      const wlr_box box = out.layoutBox();
++      const wlr_box& presented = dragged->presentedBox();
++      const double centreX = dragged->layoutX() + presented.width / 2.0;
++      const double centreY = dragged->layoutY() + presented.height / 2.0;
++      if (centreX < box.x || centreX > box.x + box.width || centreY < box.y || centreY > box.y + box.height) {
++        clearNode(layer.highlight, layer.highlightShown);
++        layer.highlightKey = {};
++        continue;
++      }
++
++      const double localX = centreX - box.x;
++      const double localY = centreY - box.y;
++      const double s = ultrabolic::scaleAt(config.bands, localX, box.width);
++      const int row = static_cast<int>(std::lround((localY - box.height / 2.0) / (kCell * std::max(s, 1e-3))));
++      const int span = std::max(0, static_cast<int>(std::lround(presented.height / (2.0 * kCell))));
++
++      const float outputScale = out.wlr()->scale > 0.0F ? out.wlr()->scale : 1.0F;
++      const HighlightKey key{
++          .generation = ultrabolicConfigGeneration(),
++          .outputX = box.x,
++          .outputY = box.y,
++          .logicalWidth = box.width,
++          .logicalHeight = box.height,
++          .deviceWidth = std::max(1, static_cast<int>(std::lround(box.width * outputScale))),
++          .deviceHeight = std::max(1, static_cast<int>(std::lround(box.height * outputScale))),
++          .row = row,
++          .span = span,
++      };
++      if (!layer.highlightShown || !(key == layer.highlightKey)) {
++        layer.highlightKey = key;
++        updateHighlight(out, layer, row, span);
++      }
++    }
++  }
++
++} // namespace umbriel
+diff --git a/src/layout/ultrabolic_overlay.h b/src/layout/ultrabolic_overlay.h
+new file mode 100644
+index 0000000..557693a
+--- /dev/null
++++ b/src/layout/ultrabolic_overlay.h
+@@ -0,0 +1,88 @@
++#pragma once
++
++#include <cstdint>
++#include <unordered_map>
++
++struct wlr_scene_buffer;
++struct wlr_scene_tree;
++
++namespace umbriel {
++
++  class Output;
++  class Server;
++  class View;
++  class Workspace;
++
++  // Draws the ultrabolic field behind the workspace windows: one grid texture
++  // per output, plus the drag-highlight rows. Both are cached and rebuilt only
++  // when the output geometry, the field parameters, or the highlighted row set
++  // change.
++  class UltrabolicOverlay {
++  public:
++    UltrabolicOverlay(Server& server, wlr_scene_tree* tree);
++    ~UltrabolicOverlay();
++
++    UltrabolicOverlay(const UltrabolicOverlay&) = delete;
++    UltrabolicOverlay& operator=(const UltrabolicOverlay&) = delete;
++
++    // Rebuild every output's layer from the current configuration.
++    void refreshAll();
++    // Position and, when needed, rebuild one output's grid.
++    void refreshOutput(Output& output);
++    // Drop caches so the next refresh rebuilds. Call after a config reload.
++    void invalidate();
++    // The output was configured away; free its nodes before the pointer dies.
++    void forgetOutput(Output* output);
++    // Recompute the highlighted row band. Reads the cursor's move grab.
++    void updateHighlights();
++
++  private:
++    struct GridKey {
++      uint64_t generation = 0;
++      int logicalWidth = 0;
++      int logicalHeight = 0;
++      int deviceWidth = 0;
++      int deviceHeight = 0;
++      bool operator==(const GridKey&) const = default;
++    };
++
++    struct HighlightKey {
++      uint64_t generation = 0;
++      int outputX = 0;
++      int outputY = 0;
++      int logicalWidth = 0;
++      int logicalHeight = 0;
++      int deviceWidth = 0;
++      int deviceHeight = 0;
++      int row = 0;
++      int span = 0;
++      bool operator==(const HighlightKey&) const = default;
++    };
++
++    struct Layer {
++      wlr_scene_buffer* grid = nullptr;
++      wlr_scene_buffer* highlight = nullptr;
++      GridKey gridKey;
++      HighlightKey highlightKey;
++      bool gridShown = false;
++      bool highlightShown = false;
++      // The active workspace and mode the layer was last built for. A frame
++      // pass only refreshes the grid when this changes.
++      const Workspace* workspace = nullptr;
++      int layoutMode = -1;
++      bool fullscreen = false;
++      bool modeKnown = false;
++    };
++
++    Layer& layerFor(Output& output);
++    // Rebuilds one cached texture; null when the field draws nothing.
++    void updateGrid(Output& output, Layer& layer);
++    void updateHighlight(Output& output, Layer& layer, int row, int span);
++    static void clearNode(wlr_scene_buffer*& node, bool& shown);
++
++    Server& m_server;
++    wlr_scene_tree* m_tree = nullptr;
++    std::unordered_map<const Output*, Layer> m_layers;
++  };
++
++} // namespace umbriel
+diff --git a/src/layout/ultrabolic_widgets.cpp b/src/layout/ultrabolic_widgets.cpp
+new file mode 100644
+index 0000000..dca443d
+--- /dev/null
++++ b/src/layout/ultrabolic_widgets.cpp
+@@ -0,0 +1,463 @@
++#include "layout/ultrabolic_widgets.h"
++
++#include "core/log.h"
++#include "input/event_time.h"
++#include "layout/layout.h"
++#include "layout/ultrabolic_field.h"
++#include "output/output.h"
++#include "server/focus.h"
++#include "server/server.h"
++#include "view/view.h"
++#include "workspace/workspace.h"
++
++// clang-format off
++#include <algorithm>
++#include <cmath>
++#include <fstream>
++#include <regex>
++#include "wlr.h"
++// clang-format on
++
++namespace umbriel {
++
++  namespace {
++    constexpr int kDefaultWidth = 320;
++    constexpr int kDefaultHeight = 200;
++    constexpr uint64_t kLaunchTimeoutMsec = 4000;
++    constexpr uint32_t kTickIntervalMsec = 50;
++    constexpr Logger kLog("ultrabolic-widgets");
++
++    bool matches(std::string_view pattern, const char* text) {
++      if (pattern.empty()) {
++        return true;
++      }
++      if (text == nullptr) {
++        return false;
++      }
++      try {
++        return std::regex_search(text, std::regex(std::string(pattern), std::regex::icase));
++      } catch (const std::regex_error&) {
++        return false;
++      }
++    }
++
++    // The process name is the kernel's `comm`, the same short name tools such as
++    // pkill use by default. It comes from the client's PID, not from the app_id,
++    // so it also covers clients that set no app_id.
++    std::string processName(const View& view) {
++      const pid_t pid = view.pid();
++      if (pid <= 0) {
++        return {};
++      }
++      std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
++      std::string name;
++      if (comm && std::getline(comm, name)) {
++        return name;
++      }
++      return {};
++    }
++  } // namespace
++
++  UltrabolicWidgets::UltrabolicWidgets(Server& server) : m_server(server) {}
++
++  UltrabolicWidgets::~UltrabolicWidgets() = default;
++
++  bool UltrabolicWidgets::isWidget(const View* widget) { return slotForWidget(widget) != nullptr; }
++
++  const UltrabolicWidgetRule* UltrabolicWidgets::matchRule(const View& view) const {
++    const UltrabolicConfig& config = ultrabolicConfig();
++    if (!config.widgetEnabled) {
++      return nullptr;
++    }
++    for (const UltrabolicWidgetRule& rule : config.widgetRules) {
++      if (!matches(rule.appId, view.appId()) || !matches(rule.title, view.title())) {
++        continue;
++      }
++      if (!rule.process.empty() && !matches(rule.process, processName(view).c_str())) {
++        continue;
++      }
++      return &rule;
++    }
++    return nullptr;
++  }
++
++  UltrabolicWidgets::Slot* UltrabolicWidgets::slotForOriginal(const View* original) {
++    for (Slot& slot : m_slots) {
++      if (slot.original == original) {
++        return &slot;
++      }
++    }
++    return nullptr;
++  }
++
++  UltrabolicWidgets::Slot* UltrabolicWidgets::slotForWidget(const View* widget) {
++    for (Slot& slot : m_slots) {
++      if (slot.widget == widget) {
++        return &slot;
++      }
++    }
++    return nullptr;
++  }
++
++  void UltrabolicWidgets::beginLaunch(View& original, const UltrabolicWidgetRule& rule, bool atRight, int centreY) {
++    Pending pending{
++        .original = &original,
++        .command = rule.command,
++        .width = rule.width,
++        .height = rule.height,
++        .centreY = centreY,
++        .atRight = atRight,
++        .deadlineMsec = monotonicMsec() + kLaunchTimeoutMsec,
++        .known = {},
++    };
++    for (const auto& entry : m_server.registry().all()) {
++      pending.known.push_back(entry.get());
++    }
++    m_pending = std::move(pending);
++    // The widget is a separate process. Tell it which client it stands in for
++    // so a live widget can show that process instead of a canned card.
++    std::string command = rule.command;
++    if (const pid_t pid = original.pid(); pid > 0) {
++      command = "ULTRABOLIC_WIDGET_PID=" + std::to_string(pid) + " " + command;
++    }
++    m_server.spawn(command.c_str(), "ultrabolic widget");
++  }
++
++  void UltrabolicWidgets::pinWidget(View& widget, const Output& output, bool atRight, int centreY) {
++    const auto size = widget.floatingSize();
++    const int width = size[0] > 0 ? size[0] : kDefaultWidth;
++    const int height = size[1] > 0 ? size[1] : kDefaultHeight;
++    const wlr_box box = output.layoutBox();
++    if (box.width <= 0 || box.height <= 0) {
++      return;
++    }
++    // The widget is wider than the window it replaces, so its centre cannot be
++    // reused. Pin the drawn outer edge to the monitor edge; the scale depends
++    // on the centre, so settle the fixed point a few times.
++    const double edge = atRight ? static_cast<double>(box.x + box.width) : static_cast<double>(box.x);
++    double centre = atRight ? edge - width / 2.0 : edge + width / 2.0;
++    for (int iteration = 0; iteration < 8; ++iteration) {
++      const double scale = ultrabolic::scaleAt(ultrabolicConfig().bands, centre - box.x, box.width);
++      centre = atRight ? edge - width * scale / 2.0 : edge + width * scale / 2.0;
++    }
++    widget.setPosition(
++        static_cast<int>(std::lround(centre - width / 2.0)), static_cast<int>(std::lround(centreY - height / 2.0))
++    );
++  }
++
++  void UltrabolicWidgets::finishLaunch(Pending& pending, View& widget) {
++    if (pending.original == nullptr || !pending.original->mapped()) {
++      widget.requestClose();
++      m_pending.reset();
++      return;
++    }
++
++    if (widget.tiled()) {
++      widget.setFloating(true, false);
++    }
++
++    const int width = pending.width > 0 ? pending.width : kDefaultWidth;
++    const int height = pending.height > 0 ? pending.height : kDefaultHeight;
++    kLog.info(
++        "widget up for {} side={} centreY={} size={}x{}", pending.original->appId(), pending.atRight ? "right" : "left",
++        pending.centreY, width, height
++    );
++
++    widget.requestFloatingSize(width, height);
++    if (const Output* output = pending.original->currentOutput(); output != nullptr) {
++      pinWidget(widget, *output, pending.atRight, pending.centreY);
++    } else {
++      widget.setPosition(0, pending.centreY - height / 2);
++    }
++    widget.raiseToTop();
++
++    pending.original->setWidgetHidden(true);
++    const auto widgetSize = widget.floatingSize();
++    m_slots.push_back(
++        Slot{
++            .original = pending.original,
++            .widget = &widget,
++            .atRight = pending.atRight,
++            .centreY = pending.centreY,
++            .lastWidth = widgetSize[0],
++            .lastHeight = widgetSize[1],
++        }
++    );
++    m_pending.reset();
++
++    m_server.focusView(&widget, FocusReason::Startup);
++  }
++
++  void UltrabolicWidgets::restoreAtWidget(View& original, const View& widget) {
++    const auto widgetSize = widget.floatingSize();
++    const auto originalSize = original.floatingSize();
++    if (widgetSize[0] <= 0 || widgetSize[1] <= 0 || originalSize[0] <= 0 || originalSize[1] <= 0) {
++      return;
++    }
++    // Restore where the user left the card, not where the terminal was parked before the switch.
++    original.setPosition(
++        widget.layoutX() + widgetSize[0] / 2 - originalSize[0] / 2,
++        widget.layoutY() + widgetSize[1] / 2 - originalSize[1] / 2
++    );
++  }
++
++  void UltrabolicWidgets::suppress(View* original) {
++    if (original != nullptr && std::ranges::find(m_suppressed, original) == m_suppressed.end()) {
++      m_suppressed.push_back(original);
++    }
++  }
++
++  void UltrabolicWidgets::restore(Slot& slot) {
++    View* original = slot.original;
++    View* widget = slot.widget;
++    if (original != nullptr && original->mapped()) {
++      if (widget != nullptr) {
++        restoreAtWidget(*original, *widget);
++      }
++      original->setWidgetHidden(false);
++      m_server.focusView(original, FocusReason::Startup);
++      // Do not immediately switch the same window again. Re-arm once it has left the stash edge.
++      suppress(original);
++    }
++    if (widget != nullptr && widget->mapped()) {
++      widget->requestClose();
++    }
++  }
++
++  void UltrabolicWidgets::restoreAll() {
++    for (Slot& slot : m_slots) {
++      restore(slot);
++    }
++    m_slots.clear();
++    m_restoreFocus = nullptr;
++  }
++
++  void UltrabolicWidgets::dragTick(View& view, const Output& output, bool& switched) {
++    if (switched) {
++      return;
++    }
++    const UltrabolicConfig& config = ultrabolicConfig();
++    if (!config.widgetEnabled || config.widgetRules.empty()) {
++      return;
++    }
++    if (!view.floating() || view.widgetHidden() || view.layoutFullscreen()) {
++      return;
++    }
++    if (isWidget(&view)) {
++      return;
++    }
++    if (slotForOriginal(&view) != nullptr) {
++      return;
++    }
++    if (m_pending && m_pending->original == &view) {
++      return;
++    }
++
++    const UltrabolicWidgetRule* rule = matchRule(view);
++    if (rule == nullptr) {
++      return;
++    }
++
++    const wlr_box box = output.layoutBox();
++    const wlr_box drawn = view.fieldFullBox(true);
++    const ultrabolic::BandsPx bands = ultrabolic::bandsPx(config.bands, box.width);
++    const double tolerance = config.widgetEdgeThreshold;
++
++    const bool atLeft = bands.left > 0.5 && drawn.x <= box.x + tolerance;
++    const bool atRight = bands.right > 0.5 && drawn.x + drawn.width >= box.x + box.width - tolerance;
++    const bool atEdge = atLeft || atRight;
++    if (const auto suppressed = std::ranges::find(m_suppressed, &view); suppressed != m_suppressed.end()) {
++      if (atEdge) {
++        return;
++      }
++      m_suppressed.erase(suppressed);
++    }
++    if (!atEdge) {
++      return;
++    }
++    // The switch is deliberate: the window must still be on the monitor.
++    if (drawn.x + drawn.width <= box.x || drawn.x >= box.x + box.width) {
++      return;
++    }
++
++    kLog.info(
++        "switch app={} drawn={}x{}+{}+{} scale={:.3f} box={}x{}", view.appId() != nullptr ? view.appId() : "?",
++        drawn.width, drawn.height, drawn.x, drawn.y, view.fieldScale(), box.width, box.height
++    );
++    switched = true;
++    beginLaunch(view, *rule, atRight, drawn.y + drawn.height / 2);
++  }
++
++  void UltrabolicWidgets::dragEnded(View& view) {
++    // The switch may have fired mid-drag, before the original settled into the stash margin. Re-pin the widget to the
++    // edge with the original's final vertical centre so it does not drift after the drop.
++    if (Slot* originalSlot = slotForOriginal(&view); originalSlot != nullptr) {
++      View* widget = originalSlot->widget;
++      if (widget != nullptr && widget->mapped()) {
++        if (const Output* output = view.currentOutput(); output != nullptr) {
++          const int centreY = view.layoutTargetY() + view.presentedBox().height / 2;
++          originalSlot->centreY = centreY;
++          pinWidget(*widget, *output, originalSlot->atRight, centreY);
++        }
++      }
++      return;
++    }
++
++    Slot* slot = slotForWidget(&view);
++    if (slot == nullptr) {
++      return;
++    }
++    const Output* output = view.currentOutput();
++    if (output == nullptr) {
++      return;
++    }
++    const wlr_box box = output->layoutBox();
++    const wlr_box drawn = view.fieldFullBox(true);
++    const UltrabolicConfig& config = ultrabolicConfig();
++    const ultrabolic::BandsPx bands = ultrabolic::bandsPx(config.bands, box.width);
++    bool unstashed = false;
++    if (slot->atRight && bands.right > 0.5) {
++      // The right stash starts at the focus boundary. Restore as soon as any part of the drawn card leaves the stash.
++      const double focusEnd = box.x + box.width - bands.right;
++      unstashed = drawn.x < focusEnd;
++    } else if (!slot->atRight && bands.left > 0.5) {
++      const double focusStart = box.x + bands.left;
++      unstashed = drawn.x + drawn.width > focusStart;
++    } else {
++      const double centreX = drawn.x + drawn.width / 2.0 - box.x;
++      unstashed = ultrabolic::scaleAt(config.bands, centreX, box.width) >= 0.999;
++    }
++    if (unstashed) {
++      restore(*slot);
++      const auto it =
++          std::find_if(m_slots.begin(), m_slots.end(), [slot](const Slot& entry) { return &entry == slot; });
++      if (it != m_slots.end()) {
++        m_slots.erase(it);
++      }
++    }
++  }
++
++  void UltrabolicWidgets::viewPresentedSize(View& view, int width, int height) {
++    Slot* slot = slotForWidget(&view);
++    if (slot == nullptr || (slot->lastWidth == width && slot->lastHeight == height)) {
++      return;
++    }
++    slot->lastWidth = width;
++    slot->lastHeight = height;
++    if (const Output* output = view.currentOutput(); output != nullptr) {
++      pinWidget(view, *output, slot->atRight, slot->centreY);
++    }
++  }
++
++  void UltrabolicWidgets::forgetView(View* view) {
++    if (m_pending && m_pending->original == view) {
++      m_pending.reset();
++    }
++    if (m_restoreFocus == view) {
++      m_restoreFocus = nullptr;
++    }
++    std::erase(m_suppressed, view);
++    if (Slot* asOriginal = slotForOriginal(view); asOriginal != nullptr) {
++      if (asOriginal->widget != nullptr && asOriginal->widget->mapped()) {
++        asOriginal->widget->requestClose();
++      }
++      const auto it = std::find_if(m_slots.begin(), m_slots.end(), [asOriginal](const Slot& entry) {
++        return &entry == asOriginal;
++      });
++      if (it != m_slots.end()) {
++        m_slots.erase(it);
++      }
++      return;
++    }
++    if (Slot* asWidget = slotForWidget(view); asWidget != nullptr) {
++      if (asWidget->original != nullptr && asWidget->original->mapped()) {
++        // Only hand focus back when the widget owned it; a widget closing in the background must not steal it from
++        // whatever the user is using.
++        const bool hadFocus = view->workspace() != nullptr && view->workspace()->focusedView() == view;
++        restoreAtWidget(*asWidget->original, *view);
++        asWidget->original->setWidgetHidden(false);
++        suppress(asWidget->original);
++        // The widget process exited or was closed: put the user back in the window it replaced. Focusing from the
++        // view destructor would touch the registry while it is being torn down, so defer it to the next tick.
++        if (hadFocus) {
++          m_restoreFocus = asWidget->original;
++        }
++      }
++      const auto it =
++          std::find_if(m_slots.begin(), m_slots.end(), [asWidget](const Slot& entry) { return &entry == asWidget; });
++      if (it != m_slots.end()) {
++        m_slots.erase(it);
++      }
++    }
++  }
++
++  void UltrabolicWidgets::tick() {
++    const uint32_t now = monotonicMsec();
++    if (now - m_lastTickMsec < kTickIntervalMsec) {
++      return;
++    }
++    m_lastTickMsec = now;
++
++    const UltrabolicConfig& config = ultrabolicConfig();
++    // A changed rule list (or disabling the feature) restores first, then a later drag re-evaluates it. The edge
++    // threshold only affects new triggers, so changing it leaves an existing slot alone.
++    const bool rulesChanged =
++        !m_rulesValid || m_lastRules != config.widgetRules || (m_lastEnabled && !config.widgetEnabled);
++    if (rulesChanged) {
++      m_rulesValid = true;
++      m_lastEnabled = config.widgetEnabled;
++      m_lastRules = config.widgetRules;
++      m_pending.reset();
++      restoreAll();
++    } else {
++      m_lastEnabled = config.widgetEnabled;
++    }
++
++    if (m_pending) {
++      if (now > m_pending->deadlineMsec || m_pending->original == nullptr || !m_pending->original->mapped()) {
++        m_pending.reset();
++      } else {
++        for (const auto& entry : m_server.registry().all()) {
++          View* candidate = entry.get();
++          if (candidate == nullptr
++              || candidate == m_pending->original
++              || !candidate->mapped()
++              || candidate->attached()) {
++            continue;
++          }
++          if (std::ranges::find(m_pending->known, candidate) != m_pending->known.end()) {
++            continue;
++          }
++          finishLaunch(*m_pending, *candidate);
++          break;
++        }
++      }
++    }
++
++    // A widget that closed itself or was killed restores its original from the view destructor; focus it once the
++    // registry is whole again.
++    if (m_restoreFocus != nullptr) {
++      View* original = m_restoreFocus;
++      m_restoreFocus = nullptr;
++      if (original->mapped() && !original->widgetHidden()) {
++        m_server.focusView(original, FocusReason::Startup);
++      }
++    }
++
++    for (size_t index = 0; index < m_slots.size();) {
++      Slot& slot = m_slots[index];
++      const bool originalAlive = slot.original != nullptr
++          && slot.original->mapped()
++          && slot.original->floating()
++          && !slot.original->currentFullscreen();
++      const bool widgetAlive = slot.widget != nullptr && slot.widget->mapped() && !slot.widget->tiled();
++      if (originalAlive && widgetAlive) {
++        ++index;
++        continue;
++      }
++      restore(slot);
++      m_slots.erase(m_slots.begin() + static_cast<std::ptrdiff_t>(index));
++    }
++  }
++
++} // namespace umbriel
+diff --git a/src/layout/ultrabolic_widgets.h b/src/layout/ultrabolic_widgets.h
+new file mode 100644
+index 0000000..3f1560f
+--- /dev/null
++++ b/src/layout/ultrabolic_widgets.h
+@@ -0,0 +1,92 @@
++#pragma once
++
++#include "layout/ultrabolic_config.h"
++
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace umbriel {
++
++  class Output;
++  class Server;
++  class View;
++
++  // Switch-to-widget mechanic (requirements section 12).
++  //
++  // A floating window dragged to the outer edge of a stash may be replaced by a
++  // standalone widget program. The original client stays mapped and keeps its
++  // geometry; only its rendering, input and focus participation are suppressed.
++  // The widget is an ordinary window placed in the same slot, so the field scales
++  // it exactly like the window it replaced.
++  class UltrabolicWidgets {
++  public:
++    explicit UltrabolicWidgets(Server& server);
++    ~UltrabolicWidgets();
++
++    UltrabolicWidgets(const UltrabolicWidgets&) = delete;
++    UltrabolicWidgets& operator=(const UltrabolicWidgets&) = delete;
++
++    // Per-frame supervision: finishes a pending launch, notices a widget that
++    // exited, and re-evaluates rules after a config reload.
++    void tick();
++    // Called while a floating window is dragged and the drawn box reaches a
++    // stash edge.
++    void dragTick(View& view, const Output& output, bool& switched);
++    // A drag ended. Restores the original when the dragged view is a widget
++    // returned to the focus band.
++    void dragEnded(View& view);
++    // A view is being destroyed.
++    void forgetView(View* view);
++    // A widget's presented size changed (including the hover expansion). Keep
++    // the drawn box pinned to the stash edge.
++    void viewPresentedSize(View& view, int width, int height);
++    // Restore every hidden original and dismiss every widget.
++    void restoreAll();
++    // True while `widget` stands in for another window.
++    bool isWidget(const View* widget);
++
++  private:
++    struct Slot {
++      View* original = nullptr;
++      View* widget = nullptr;
++      bool atRight = false;
++      int centreY = 0;
++      int lastWidth = 0;
++      int lastHeight = 0;
++    };
++
++    struct Pending {
++      View* original = nullptr;
++      std::string command;
++      int width = 0;
++      int height = 0;
++      int centreY = 0;
++      bool atRight = false;
++      uint64_t deadlineMsec = 0;
++      std::vector<const View*> known;
++    };
++
++    const UltrabolicWidgetRule* matchRule(const View& view) const;
++    void beginLaunch(View& original, const UltrabolicWidgetRule& rule, bool atRight, int centreY);
++    void finishLaunch(Pending& pending, View& widget);
++    void pinWidget(View& widget, const Output& output, bool atRight, int centreY);
++    void restoreAtWidget(View& original, const View& widget);
++    void suppress(View* original);
++    void restore(Slot& slot);
++    Slot* slotForOriginal(const View* original);
++    Slot* slotForWidget(const View* widget);
++
++    Server& m_server;
++    std::vector<Slot> m_slots;
++    std::optional<Pending> m_pending;
++    View* m_restoreFocus = nullptr;
++    std::vector<View*> m_suppressed;
++    bool m_rulesValid = false;
++    bool m_lastEnabled = false;
++    std::vector<UltrabolicWidgetRule> m_lastRules;
++    uint32_t m_lastTickMsec = 0;
++  };
++
++} // namespace umbriel
+diff --git a/src/output/output.cpp b/src/output/output.cpp
+index ce9e82e..080659f 100644
+--- a/src/output/output.cpp
++++ b/src/output/output.cpp
+@@ -7,6 +7,8 @@
+ #include "input/cursor.h"
+ #include "input/seat.h"
+ #include "layer/layer_surface.h"
++#include "layout/ultrabolic_widgets.h"
++#include "layout/ultrabolic_overlay.h"
+ #include "lock/session_lock.h"
+ #include "output/colorimetry.h"
+ #include "output/cursor_plane_pace.h"
+@@ -1540,6 +1542,9 @@ namespace umbriel {
+   }
+ 
+   Output::~Output() {
++    if (m_server->ultrabolicOverlayReady()) {
++      m_server->ultrabolicOverlay().forgetOutput(this);
++    }
+     if (m_backgroundPopupUpdate.link.next != nullptr) {
+       wl_list_remove(&m_backgroundPopupUpdate.link);
+       m_backgroundPopupUpdate.link.next = nullptr;
+@@ -1704,6 +1709,7 @@ namespace umbriel {
+     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+       scratchpad->refreshOutputGeometry(this);
+     }
++    m_server->ultrabolicOverlay().refreshOutput(*this);
+ 
+     // Layer geometry and the usable area settle here.
+     m_server->scheduleIpcLayersEvent();
+@@ -2043,6 +2049,8 @@ namespace umbriel {
+     m_handlingFrame = true;
+ 
+     flushDirty();
++    m_server->ultrabolicOverlay().updateHighlights();
++    m_server->ultrabolicWidgets().tick();
+     if (m_hasDeferredMode) {
+       m_hasDeferredMode = false;
+       applyMode(m_deferredWidth, m_deferredHeight, m_deferredRefresh);
+diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
+index 1c4d9f1..762e779 100644
+--- a/src/scene/surface_blur.cpp
++++ b/src/scene/surface_blur.cpp
+@@ -46,16 +46,40 @@ namespace umbriel {
+   void SurfaceBlur::update(
+       wlr_scene_tree* parent, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& surfaceBox,
+       fx_corner_radii corners, const wlr_box* clipBox, const SurfaceBlurOptions& options, float surfaceOpacity,
+-      wlr_scene_buffer* maskSource
++      wlr_scene_buffer* maskSource, double zoom, int originX, int originY
+   ) {
+     const Config::Appearance::Blur& cfg = config().appearance.blur;
+-    wlr_box drawBox = nodeBox;
+-    if (clipBox != nullptr
+-        && (!wlr_box_intersection(&drawBox, &nodeBox, clipBox) || drawBox.width <= 0 || drawBox.height <= 0)) {
+-      if (m_node != nullptr) {
+-        wlr_scene_node_set_enabled(&m_node->node, false);
++    // The field scale shrinks the node box about the content origin and moves
++    // it to the drawn position; the corner radii follow the box.
++    const auto scaledLength = [zoom](int value) {
++      return value > 0 ? std::max(1, static_cast<int>(std::lround(value * zoom))) : 0;
++    };
++    wlr_box drawBox{
++        .x = originX + static_cast<int>(std::lround(nodeBox.x * zoom)),
++        .y = originY + static_cast<int>(std::lround(nodeBox.y * zoom)),
++        .width = std::max(1, static_cast<int>(std::lround(nodeBox.width * zoom))),
++        .height = std::max(1, static_cast<int>(std::lround(nodeBox.height * zoom))),
++    };
++    wlr_box scaledClip{};
++    if (clipBox != nullptr) {
++      scaledClip = {
++          .x = originX + static_cast<int>(std::lround(clipBox->x * zoom)),
++          .y = originY + static_cast<int>(std::lround(clipBox->y * zoom)),
++          .width = std::max(1, static_cast<int>(std::lround(clipBox->width * zoom))),
++          .height = std::max(1, static_cast<int>(std::lround(clipBox->height * zoom))),
++      };
++      if (!wlr_box_intersection(&drawBox, &drawBox, &scaledClip) || drawBox.width <= 0 || drawBox.height <= 0) {
++        if (m_node != nullptr) {
++          wlr_scene_node_set_enabled(&m_node->node, false);
++        }
++        return;
+       }
+-      return;
++    }
++    if (zoom != 1.0) {
++      corners = corner_radii_new(
++          scaledLength(corners.top_left), scaledLength(corners.top_right), scaledLength(corners.bottom_right),
++          scaledLength(corners.bottom_left)
++      );
+     }
+     // A compositor opacity below 1 makes even a client-declared opaque surface
+     // reveal the backdrop, so it also requires a blur node. Its opacity does
+diff --git a/src/scene/surface_blur.h b/src/scene/surface_blur.h
+index d905920..37cce2b 100644
+--- a/src/scene/surface_blur.h
++++ b/src/scene/surface_blur.h
+@@ -32,7 +32,8 @@ namespace umbriel {
+     void update(
+         wlr_scene_tree* parent, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& surfaceBox,
+         fx_corner_radii corners, const wlr_box* clipBox = nullptr, const SurfaceBlurOptions& options = {},
+-        float surfaceOpacity = 1.0F, wlr_scene_buffer* maskSource = nullptr
++        float surfaceOpacity = 1.0F, wlr_scene_buffer* maskSource = nullptr, double zoom = 1.0, int originX = 0,
++        int originY = 0
+     );
+     // Opacity of the blur effect itself. Keep this independent from surface
+     // opacity so compositor opacity matches equivalent client alpha.
+diff --git a/src/scene/surface_shadow.cpp b/src/scene/surface_shadow.cpp
+index dfa21ba..5fefdce 100644
+--- a/src/scene/surface_shadow.cpp
++++ b/src/scene/surface_shadow.cpp
+@@ -3,6 +3,7 @@
+ #include "config/config.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ extern "C" {
+ #include <umbrielfx/render/effect.h>
+ }
+@@ -14,16 +15,25 @@ extern "C" {
+ namespace umbriel {
+ 
+   void SurfaceShadow::update(
+-      wlr_scene_tree* parent, int contentWidth, int contentHeight, int borderTotal, int cornerRadius, int topExtension
++      wlr_scene_tree* parent, int contentWidth, int contentHeight, int borderTotal, int cornerRadius,
++      int topExtension, double zoom, int originX, int originY
+   ) {
+     const auto& cfg = config().appearance.shadow;
+     const auto& shadow = config().colors.shadow;
+-    const int sigma = cfg.softness;
++    const auto scaleLength = [zoom](int value) {
++      return static_cast<int>(std::lround(value * zoom));
++    };
++    const int sigma = std::max(0, scaleLength(cfg.softness));
++    const int border = scaleLength(borderTotal);
++    const int topExt = scaleLength(topExtension);
++    const int offsetX = scaleLength(cfg.offsetX);
++    const int offsetY = scaleLength(cfg.offsetY);
++    const int radius = scaleLength(cornerRadius);
+ 
+     // Decorated box origin (in parent coords): (-borderTotal, -borderTotal)
+     // Decorated box size: (contentWidth + 2*borderTotal, contentHeight + 2*borderTotal)
+-    const int decWidth = contentWidth + 2 * borderTotal;
+-    const int decHeight = contentHeight + topExtension + 2 * borderTotal;
++    const int decWidth = std::max(1, scaleLength(contentWidth)) + 2 * border;
++    const int decHeight = std::max(1, scaleLength(contentHeight)) + topExt + 2 * border;
+ 
+     const bool enabled = m_enabled.value_or(cfg.enabled);
+     const bool want = enabled && shadow[3] > 0.0F && contentWidth > 0 && contentHeight > 0;
+@@ -47,14 +57,14 @@ namespace umbriel {
+     // Node geometry: shadow extends sigma px beyond the decorated box on each side.
+     int nodeWidth = decWidth + 2 * sigma;
+     int nodeHeight = decHeight + 2 * sigma;
+-    int nodeX = -borderTotal - sigma + cfg.offsetX;
+-    int nodeY = -borderTotal - sigma + cfg.offsetY - topExtension;
++    int nodeX = originX - border - sigma + offsetX;
++    int nodeY = originY - border - sigma + offsetY - topExt;
+ 
+     // Hole punched over the window+borders so the shadow never shows through
+     // transparent surfaces. Node-local coordinates.
+     wlr_box hole{
+-        .x = sigma - cfg.offsetX,
+-        .y = sigma - cfg.offsetY,
++        .x = sigma - offsetX,
++        .y = sigma - offsetY,
+         .width = decWidth,
+         .height = decHeight,
+     };
+@@ -72,11 +82,11 @@ namespace umbriel {
+     if (std::memcmp(m_node->color, color, sizeof(m_node->color)) != 0) {
+       wlr_scene_shadow_set_color(m_node, color);
+     }
+-    if (m_node->corner_radius != cornerRadius) {
+-      wlr_scene_shadow_set_corner_radius(m_node, cornerRadius);
++    if (m_node->corner_radius != radius) {
++      wlr_scene_shadow_set_corner_radius(m_node, radius);
+     }
+ 
+-    const fx_corner_radii corners = corner_radii_new(cornerRadius, cornerRadius, cornerRadius, cornerRadius);
++    const fx_corner_radii corners = corner_radii_new(radius, radius, radius, radius);
+     wlr_scene_shadow_set_clipped_region(m_node, clipped_region{.area = hole, .corners = corners, .inside = false});
+ 
+     wlr_scene_node_set_enabled(&m_node->node, true);
+diff --git a/src/scene/surface_shadow.h b/src/scene/surface_shadow.h
+index 3b15bf5..66fbddd 100644
+--- a/src/scene/surface_shadow.h
++++ b/src/scene/surface_shadow.h
+@@ -23,7 +23,7 @@ namespace umbriel {
+     // borders are disabled/hidden). cornerRadius: radius of the decoration's outer edge (0 = square).
+     void update(
+         wlr_scene_tree* parent, int contentWidth, int contentHeight, int borderTotal, int cornerRadius,
+-        int topExtension = 0
++        int topExtension = 0, double zoom = 1.0, int originX = 0, int originY = 0
+     );
+     // Owner override of appearance.shadow.enabled. std::nullopt follows the global
+     // switch, so a window rule can both drop a shadow the global config draws and
+diff --git a/src/server/actions.cpp b/src/server/actions.cpp
+index ea720d8..c6c0c1f 100644
+--- a/src/server/actions.cpp
++++ b/src/server/actions.cpp
+@@ -1395,7 +1395,7 @@ namespace umbriel {
+         return true;
+       }
+       if (Workspace* workspace = activeWorkspace(server)) {
+-        if (workspace->layoutMode() != LayoutMode::Scrolling) {
++        if (!isScrollingMode(workspace->layoutMode())) {
+           return reject(error, "column-center requires the scrolling layout");
+         }
+         workspace->centerFocusedColumn();
+@@ -1655,7 +1655,7 @@ namespace umbriel {
+         return true;
+       }
+       static constexpr std::array kFullCycle{
+-          LayoutMode::Scrolling, LayoutMode::Dwindle, LayoutMode::Master, LayoutMode::Stacking
++          LayoutMode::Scrolling, LayoutMode::Dwindle, LayoutMode::Master, LayoutMode::Stacking, LayoutMode::Ultrabolic
+       };
+       const std::span<const LayoutMode> cycle = arg->toggleSequence.empty()
+           ? std::span<const LayoutMode>(kFullCycle)
+diff --git a/src/server/focus.cpp b/src/server/focus.cpp
+index 60be64e..3581299 100644
+--- a/src/server/focus.cpp
++++ b/src/server/focus.cpp
+@@ -54,6 +54,11 @@ namespace umbriel {
+     // Focus policy (workspace, MRU, reveal) belongs to the window that holds the placement; the keyboard goes to the
+     // dialog attached on top of it, if any.
+     view = view->placementRoot();
++    // A switch-to-widget slot hides the original without unmapping it. The client stays alive, but must not take focus
++    // again (for example when the pointer drag that opened the widget is released) until it is restored.
++    if (view->widgetHidden()) {
++      return;
++    }
+     View* seatTarget = view->inputDelegate();
+ 
+     if (!seatTarget->acceptsKeyboardFocus()) {
+@@ -492,55 +497,73 @@ namespace umbriel {
+     }
+ 
+     const View* carried = m_server.cursor()->toplevelDragView();
+-    wlr_scene_node* node = wlr_scene_node_at_excluding(
+-        &m_server.scene()->tree.node, lx, ly, sx, sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
+-    );
+-    if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
+-      return nullptr;
+-    }
++    const wlr_scene_node* excluded = carried != nullptr ? &carried->sceneTree()->node : nullptr;
+ 
+-    wlr_scene_buffer* sceneBuffer = wlr_scene_buffer_from_node(node);
+-    wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(sceneBuffer);
+-    if (sceneSurface == nullptr) {
+-      return nullptr;
+-    }
+-
+-    *surface = sceneSurface->surface;
+-    wlr_scene_tree* tree = node->parent;
+-    SceneNode* sceneNode = nullptr;
+-    while (tree != nullptr && (sceneNode = sceneNodeFrom(tree->node.data)) == nullptr) {
+-      tree = tree->node.parent;
+-    }
+-    if (sceneNode == nullptr) {
+-      return nullptr;
+-    }
+-
+-    if (sceneNode->kind == SceneNodeKind::LockSurface) {
+-      return nullptr;
+-    }
+-    if (m_server.sessionLocked()) {
+-      *surface = nullptr;
+-      return nullptr;
+-    }
+-    if (sceneNode->kind == SceneNodeKind::LayerSurface) {
+-      if (layer != nullptr) {
+-        *layer = static_cast<LayerSurface*>(sceneNode);
++    for (int guard = 0; guard < 16; ++guard) {
++      wlr_scene_node* node = wlr_scene_node_at_excluding(&m_server.scene()->tree.node, lx, ly, sx, sy, excluded);
++      if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
++        return nullptr;
+       }
+-      return nullptr;
++
++      wlr_scene_buffer* sceneBuffer = wlr_scene_buffer_from_node(node);
++      wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(sceneBuffer);
++      if (sceneSurface == nullptr) {
++        return nullptr;
++      }
++
++      *surface = sceneSurface->surface;
++      wlr_scene_tree* tree = node->parent;
++      SceneNode* sceneNode = nullptr;
++      while (tree != nullptr && (sceneNode = sceneNodeFrom(tree->node.data)) == nullptr) {
++        tree = tree->node.parent;
++      }
++      if (sceneNode == nullptr) {
++        return nullptr;
++      }
++
++      if (sceneNode->kind == SceneNodeKind::LockSurface) {
++        return nullptr;
++      }
++      if (m_server.sessionLocked()) {
++        *surface = nullptr;
++        return nullptr;
++      }
++      if (sceneNode->kind == SceneNodeKind::LayerSurface) {
++        if (layer != nullptr) {
++          *layer = static_cast<LayerSurface*>(sceneNode);
++        }
++        return nullptr;
++      }
++      auto* view = static_cast<View*>(sceneNode);
++      // Workspace transitions and scratchpad fade-outs keep an inactive view's scene enabled until the animation
++      // finishes. They are visual snapshots, not interactive windows.
++      if (!view->pinned() && !view->onActiveWorkspace()) {
++        *surface = nullptr;
++        return nullptr;
++      }
++      // A window with a dialog attached gets no pointer, the way it gets no keyboard. The view is still reported so a
++      // press on it focuses the dialog and a Mod-drag moves it.
++      if (view->blocked()) {
++        *surface = nullptr;
++        return view;
++      }
++      if (view->widgetHidden()) {
++        excluded = &view->sceneTree()->node;
++        continue;
++      }
++      // A field-scaled window is drawn much smaller than its real box. The hit
++      // only belongs to it inside the drawn box; otherwise retry behind it.
++      if (view->fieldScale() < 0.999
++          && wlr_xdg_popup_try_from_wlr_surface(wlr_surface_get_root_surface(*surface)) == nullptr) {
++        const wlr_box drawn = view->fieldFullBox(true);
++        if (!wlr_box_contains_point(&drawn, static_cast<int>(lx), static_cast<int>(ly))) {
++          excluded = &view->sceneTree()->node;
++          continue;
++        }
++      }
++      return view;
+     }
+-    auto* view = static_cast<View*>(sceneNode);
+-    // Workspace transitions and scratchpad fade-outs keep an inactive view's scene enabled until the animation
+-    // finishes. They are visual snapshots, not interactive windows.
+-    if (!view->pinned() && !view->onActiveWorkspace()) {
+-      *surface = nullptr;
+-      return nullptr;
+-    }
+-    // A window with a dialog attached gets no pointer, the way it gets no keyboard. The view is still reported so a
+-    // press on it focuses the dialog and a Mod-drag moves it.
+-    if (view->blocked()) {
+-      *surface = nullptr;
+-    }
+-    return view;
++    return nullptr;
+   }
+ 
+   Workspace* activeWorkspace(Server& server) {
+diff --git a/src/server/ipc_commands.cpp b/src/server/ipc_commands.cpp
+index a2ea587..50fce6c 100644
+--- a/src/server/ipc_commands.cpp
++++ b/src/server/ipc_commands.cpp
+@@ -695,7 +695,11 @@ namespace umbriel {
+       entry["maximized_to_edges"] = view.maximizedToEdges();
+       entry["pinned"] = view.pinned();
+       // Pinned windows show on every workspace of their output.
+-      entry["visible"] = view.pinned() || (view.onActiveWorkspace() && !view.tabHidden() && !view.minimized());
++      entry["visible"] = !view.widgetHidden()
++          && (view.pinned() || (view.onActiveWorkspace() && !view.tabHidden() && !view.minimized()));
++      entry["widget_hidden"] = view.widgetHidden();
++      // The scale the renderer applies to a floating window's whole body.
++      entry["field_scale"] = view.fieldScale();
+       const Output* output = view.currentOutput();
+       entry["output"] = output != nullptr ? output->wlr()->name : "";
+       const View* parent = view.shellParent();
+diff --git a/src/server/server.cpp b/src/server/server.cpp
+index aa4d1e0..c6292fa 100644
+--- a/src/server/server.cpp
++++ b/src/server/server.cpp
+@@ -18,6 +18,9 @@
+ #include "input/seat.h"
+ #include "input/text_input.h"
+ #include "layer/layer_surface.h"
++#include "layout/ultrabolic_config.h"
++#include "layout/ultrabolic_overlay.h"
++#include "layout/ultrabolic_widgets.h"
+ #include "lock/session_lock.h"
+ #include "output/output.h"
+ #include "overview/overview.h"
+@@ -728,6 +731,10 @@ namespace umbriel {
+     m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
+     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
+     m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND] = wlr_scene_tree_create(&m_scene->tree);
++    // The ultrabolic grid sits above the wallpaper/background layer and below every window and panel.
++    m_ultrabolicTree = wlr_scene_tree_create(&m_scene->tree);
++    m_ultrabolicOverlay = std::make_unique<UltrabolicOverlay>(*this, m_ultrabolicTree);
++    m_ultrabolicWidgets = std::make_unique<UltrabolicWidgets>(*this);
+     m_overviewBlurTree = wlr_scene_tree_create(&m_scene->tree);
+     wlr_scene_node_set_enabled(&m_overviewBlurTree->node, false);
+     m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] = wlr_scene_tree_create(&m_scene->tree);
+@@ -1346,8 +1353,16 @@ namespace umbriel {
+     return true;
+   }
+ 
+-  void Server::showConfigDiagnostics() {
+-    std::vector<ConfigDiagnostic> diagnostics = configDiagnostics();
++  void Server::refreshUltrabolicOverlay() {
++    // The ultrabolic TOML is separate from the compositor config, so it is
++    // re-read here rather than through ConfigEffects.
++    if (m_ultrabolicOverlay != nullptr) {
++      (void)ultrabolicReloadConfig();
++      m_ultrabolicOverlay->invalidate();
++    }
++  }
++
++  void Server::showConfigDiagnostics() {    std::vector<ConfigDiagnostic> diagnostics = configDiagnostics();
+     if (config().general.xwayland && m_xwayland == nullptr) {
+       ConfigDiagnostic diagnostic;
+       diagnostic.severity = ConfigDiagnostic::Severity::Warning;
+diff --git a/src/server/server.h b/src/server/server.h
+index 8e10fc7..f9c99bb 100644
+--- a/src/server/server.h
++++ b/src/server/server.h
+@@ -153,6 +153,8 @@ namespace umbriel {
+   class Overview;
+   class Seat;
+   class SessionLock;
++  class UltrabolicOverlay;
++  class UltrabolicWidgets;
+   class View;
+   class Workspace;
+   class WorkspaceGroup;
+@@ -209,6 +211,13 @@ namespace umbriel {
+     wlr_scene_tree* xdgTree() const { return m_xdgTree; }
+     wlr_scene_tree* scratchpadTree() const { return m_scratchpadTree; }
+     ScratchpadManager* scratchpadManager() const { return m_scratchpadManager.get(); }
++    // Above the background layer and wallpaper, below the bottom layer and windows.
++    wlr_scene_tree* ultrabolicTree() const { return m_ultrabolicTree; }
++    UltrabolicOverlay& ultrabolicOverlay() const { return *m_ultrabolicOverlay; }
++    bool ultrabolicOverlayReady() const { return m_ultrabolicOverlay != nullptr; }
++    UltrabolicWidgets& ultrabolicWidgets() const { return *m_ultrabolicWidgets; }
++    bool ultrabolicWidgetsReady() const { return m_ultrabolicWidgets != nullptr; }
++    void refreshUltrabolicOverlay();
+     // Between layer-shell background and bottom: overview wallpaper blur renders
+     // before bottom-layer surfaces so they remain sharp.
+     wlr_scene_tree* overviewBlurTree() const { return m_overviewBlurTree; }
+@@ -796,6 +805,9 @@ namespace umbriel {
+     wlr_scene_tree* m_shellLayerTrees[kLayerCount]{};
+     wlr_scene_tree* m_xdgTree = nullptr;
+     wlr_scene_tree* m_scratchpadTree = nullptr;
++    wlr_scene_tree* m_ultrabolicTree = nullptr;
++    std::unique_ptr<UltrabolicOverlay> m_ultrabolicOverlay;
++    std::unique_ptr<UltrabolicWidgets> m_ultrabolicWidgets;
+     wlr_scene_tree* m_overviewBlurTree = nullptr;
+     wlr_scene_tree* m_overviewTree = nullptr;
+     wlr_scene_tree* m_dragTree = nullptr;
+diff --git a/src/server/server_events.cpp b/src/server/server_events.cpp
+index fa54926..5b3241b 100644
+--- a/src/server/server_events.cpp
++++ b/src/server/server_events.cpp
+@@ -770,6 +770,9 @@ namespace umbriel {
+     }
+   } // namespace
+   void Server::applyConfig(const ConfigEffects& effects) {
++    // The ultrabolic TOML is not part of ConfigEffects; re-read it on every
++    // compositor config reload so a shared edit applies without a restart.
++    refreshUltrabolicOverlay();
+     if (!effects.any()) {
+       return;
+     }
+diff --git a/src/view/decoration.cpp b/src/view/decoration.cpp
+index 8b337a6..7a47634 100644
+--- a/src/view/decoration.cpp
++++ b/src/view/decoration.cpp
+@@ -34,19 +34,28 @@ namespace umbriel {
+     }
+   }
+ 
+-  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, int topExtension) {
++  void ViewDecoration::updateBorderGeometry(
++      int contentWidth, int contentHeight, int topExtension, double zoom, int originX, int originY
++  ) {
+     if (m_border == nullptr) {
+       return;
+     }
+ 
+-    wlr_scene_node_set_position(&m_borderTree->node, 0, -topExtension);
++    const int top = static_cast<int>(std::lround(topExtension * zoom));
++    const int width = std::max(1, static_cast<int>(std::lround(contentWidth * zoom)));
++    const int height = std::max(1, static_cast<int>(std::lround((contentHeight + topExtension) * zoom)));
++    const int innerWidth = m_borderWidth > 0 ? std::max(1, static_cast<int>(std::lround(m_borderWidth * zoom))) : 0;
++    const int outerWidth =
++        m_outerBorderWidth > 0 ? std::max(1, static_cast<int>(std::lround(m_outerBorderWidth * zoom))) : 0;
++
++    wlr_scene_node_set_position(&m_borderTree->node, originX, originY - top);
+     applyBorderGeometry(
+         m_border,
+         makeBorderRing(
+-            contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth,
+-            m_borderPadding
++            width, height, static_cast<int>(std::lround(m_cornerRadius * zoom)), innerWidth, outerWidth,
++            static_cast<int>(std::lround(m_borderPadding * zoom))
+         ),
+-        m_borderWidth, m_outerBorderWidth
++        innerWidth, outerWidth
+     );
+   }
+ 
+@@ -145,10 +154,10 @@ namespace umbriel {
+   void ViewDecoration::updateBlur(
+       wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
+       fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
+-      const SurfaceBlurOptions& options
++      const SurfaceBlurOptions& options, double zoom, int originX, int originY
+   ) {
+     m_blur.setAlpha(blurAlpha);
+-    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity);
++    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity, nullptr, zoom, originX, originY);
+   }
+ 
+   void ViewDecoration::hideBlur() { m_blur.hide(); }
+@@ -193,12 +202,16 @@ namespace umbriel {
+   }
+ 
+   void ViewDecoration::updateShadow(
+-      int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension
++      int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension, double zoom,
++      int originX, int originY
+   ) {
+     if (m_shadowContainer == nullptr) {
+       return;
+     }
+-    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, topExtension);
++    m_shadow.update(
++        m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, topExtension, zoom, originX,
++        originY
++    );
+   }
+ 
+   void ViewDecoration::hideShadow() { m_shadow.hide(); }
+diff --git a/src/view/decoration.h b/src/view/decoration.h
+index 1862134..974e9c8 100644
+--- a/src/view/decoration.h
++++ b/src/view/decoration.h
+@@ -28,7 +28,9 @@ namespace umbriel {
+     bool bordersVisible() const;
+     wlr_scene_tree* borderTree() const { return m_borderTree; }
+     void setBordersEnabled(bool enabled);
+-    void updateBorderGeometry(int contentWidth, int contentHeight, int topExtension);
++    // `zoom`/`origin` apply the ultrabolic field: the ring is drawn zoomed about the content origin, which is shifted to
++    // `origin` inside the frame. With zoom 1 and origin 0 the unscaled ring results.
++    void updateBorderGeometry(int contentWidth, int contentHeight, int topExtension, double zoom = 1.0, int originX = 0, int originY = 0);
+     // `alpha` premultiplies the border color so a fading view's ring fades with it.
+     void setBorderRawColors(const std::array<float, 4>& inner, const std::array<float, 4>& outer, float alpha);
+     // [colors.border] with the last applied rule's overrides.
+@@ -59,7 +61,7 @@ namespace umbriel {
+     void updateBlur(
+         wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
+         fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
+-        const SurfaceBlurOptions& options
++        const SurfaceBlurOptions& options, double zoom = 1.0, int originX = 0, int originY = 0
+     );
+     void hideBlur();
+     void setBlurLive(bool live) { m_blur.setLive(live); }
+@@ -73,7 +75,7 @@ namespace umbriel {
+     // Only a pooled container needs these; under the frame it inherits both.
+     void setShadowPosition(int x, int y);
+     void setShadowEnabled(bool enabled);
+-    void updateShadow(int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension);
++    void updateShadow(int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension, double zoom = 1.0, int originX = 0, int originY = 0);
+     void hideShadow();
+     void setShadowAnimationSource(wlr_scene_node* source) { m_shadow.setAnimationSource(source); }
+     // `inPool` places the copy under every window of `parent`, otherwise directly below `source`.
+diff --git a/src/view/popup.cpp b/src/view/popup.cpp
+index 702a788..c32e44d 100644
+--- a/src/view/popup.cpp
++++ b/src/view/popup.cpp
+@@ -16,7 +16,12 @@ namespace umbriel {
+       assert(parent != nullptr);
+       parentTree = static_cast<wlr_scene_tree*>(parent->data);
+     }
+-    m_popup->base->data = wlr_scene_xdg_surface_create(parentTree, m_popup->base);
++    m_tree = wlr_scene_xdg_surface_create(parentTree, m_popup->base);
++    m_popup->base->data = m_tree;
++    if (View* owner = View::fromSurface(m_popup->parent)) {
++      m_owner = owner;
++      owner->registerFieldPopup(this);
++    }
+     if (captureTree != nullptr) {
+       wlr_scene_xdg_surface_create(captureTree, m_popup->base);
+     }
+@@ -34,6 +39,9 @@ namespace umbriel {
+   }
+ 
+   Popup::~Popup() {
++    if (m_owner != nullptr) {
++      m_owner->unregisterFieldPopup(this);
++    }
+     if (m_commit.link.next != nullptr) {
+       wl_list_remove(&m_commit.link);
+       wl_list_remove(&m_reposition.link);
+@@ -80,6 +88,9 @@ namespace umbriel {
+         static_cast<wlr_scene_tree*>(m_popup->base->data), m_popup->base->surface,
+         wlr_box{0, 0, geometry.width, geometry.height}, geometry, corner_radii_none(), nullptr, blurOptions
+     );
++    if (m_owner != nullptr) {
++      m_owner->applyFieldPopupTransform(*this);
++    }
+     if (!m_popup->base->initial_commit) {
+       return;
+     }
+@@ -105,6 +116,9 @@ namespace umbriel {
+     } else if (View* view = View::fromSurface(m_popup->parent)) {
+       view->unconstrainPopup(m_popup);
+     }
++    if (m_owner != nullptr) {
++      m_owner->applyFieldPopupTransform(*this);
++    }
+     // Unconstraining schedules the configure, but it is skipped while the parent is not shown or has no output. A
+     // client must not draw before its first configure, and some block until it arrives. A configure already
+     // scheduled is reused, not sent twice.
+@@ -112,6 +126,9 @@ namespace umbriel {
+   }
+ 
+   void Popup::handleMap() {
++    if (m_owner != nullptr) {
++      m_owner->applyFieldPopupTransform(*this);
++    }
+     // Only a grabbing popup owns the keyboard. A toplevel's popup reaches it through its already focused window.
+     if (m_popup->seat == nullptr) {
+       return;
+diff --git a/src/view/popup.h b/src/view/popup.h
+index 6664184..15912e6 100644
+--- a/src/view/popup.h
++++ b/src/view/popup.h
+@@ -8,6 +8,8 @@ struct wlr_scene_tree;
+ 
+ namespace umbriel {
+ 
++  class View;
++
+   class Popup {
+   public:
+     explicit Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree = nullptr, wlr_scene_tree* captureTree = nullptr);
+@@ -16,7 +18,13 @@ namespace umbriel {
+     Popup(const Popup&) = delete;
+     Popup& operator=(const Popup&) = delete;
+ 
++    wlr_xdg_popup* popup() const { return m_popup; }
++    wlr_scene_tree* tree() const { return m_tree; }
++    // The owning window is going away; stop referring to it.
++    void clearFieldOwner() { m_owner = nullptr; }
++
+   private:
++    friend class View;
+     static void onCommit(wl_listener* listener, void* data);
+     static void onReposition(wl_listener* listener, void* data);
+     static void onMap(wl_listener* listener, void* data);
+@@ -29,6 +37,8 @@ namespace umbriel {
+     void handleDestroy();
+ 
+     wlr_xdg_popup* m_popup = nullptr;
++    wlr_scene_tree* m_tree = nullptr;
++    View* m_owner = nullptr;
+     SurfaceBlur m_blur;
+ 
+     wl_listener m_commit{};
+diff --git a/src/view/registry.cpp b/src/view/registry.cpp
+index 83278ff..c3e72e4 100644
+--- a/src/view/registry.cpp
++++ b/src/view/registry.cpp
+@@ -32,6 +32,8 @@ namespace umbriel {
+   }
+ 
+   // clear() runs view destructors that scan the registry, by then holding the entries already destroyed as null.
+-  bool ViewRegistry::isPlacementRoot(const std::unique_ptr<View>& view) { return view != nullptr && !view->attached(); }
++  bool ViewRegistry::isPlacementRoot(const std::unique_ptr<View>& view) {
++    return view != nullptr && !view->attached() && !view->widgetHidden();
++  }
+ 
+ } // namespace umbriel
+diff --git a/src/view/view.cpp b/src/view/view.cpp
+index 05efa4c..5e2165c 100644
+--- a/src/view/view.cpp
++++ b/src/view/view.cpp
+@@ -7,6 +7,7 @@
+ #include "input/seat.h"
+ #include "layer/layer_surface.h"
+ #include "layout/scrolling.h"
++#include "layout/ultrabolic_widgets.h"
+ #include "output/output.h"
+ #include "overview/overview.h"
+ #include "scene/effect_registry.h"
+@@ -289,6 +290,10 @@ namespace umbriel {
+   }
+ 
+   View::~View() {
++    clearFieldPopups();
++    if (m_server->ultrabolicWidgetsReady()) {
++      m_server->ultrabolicWidgets().forgetView(this);
++    }
+     clearLaunchPlacement(true, true);
+     if (m_effectSelectionIdle != nullptr) {
+       wl_event_source_remove(m_effectSelectionIdle);
+@@ -826,6 +831,22 @@ namespace umbriel {
+     if (m_xsurface != nullptr) {
+       syncXwaylandConfigure();
+     }
++    // The scale is sampled from the real box centre, so a bare position change
++    // (IPC move, drag, animation tick) must re-evaluate it even when the client
++    // has no commit to trigger a presentation sync.
++    if (m_mapped && !m_tiled && m_workspace != nullptr
++        && m_workspace->layoutMode() == LayoutMode::Ultrabolic) {
++      // The presented content box follows the frame origin for a float; update
++      // it before sampling, or the field is sampled at the previous position.
++      m_presentedBox.x = x;
++      m_presentedBox.y = y;
++      // An interactive move re-presents immediately after this; let
++      // applyDragPresentation own the transform for that frame.
++      const Cursor* cursor = m_server->cursor();
++      if (cursor == nullptr || !cursor->isDraggingView(this)) {
++        refreshFieldForMove();
++      }
++    }
+   }
+ 
+   int View::layoutX() const {
+@@ -849,7 +870,7 @@ namespace umbriel {
+   void View::applySeatFocus(bool withKeyboard, bool raise) {
+     // Mechanism only. Policy lives in Server::focusView; do not call directly
+     // from input/event code.
+-    if ((!m_onActiveWorkspace && !m_pinned) || !acceptsKeyboardFocus()) {
++    if ((!m_onActiveWorkspace && !m_pinned) || m_widgetHidden || !acceptsKeyboardFocus()) {
+       return;
+     }
+ 
+diff --git a/src/view/view.h b/src/view/view.h
+index 27edfbd..8ec55e8 100644
+--- a/src/view/view.h
++++ b/src/view/view.h
+@@ -47,6 +47,7 @@ namespace umbriel {
+   class Server;
+   class SsdFrame;
+   class ScratchpadManager;
++  class Popup;
+   class ColorManager;
+   class Workspace;
+   enum class LayoutAttachOrigin;
+@@ -307,6 +308,10 @@ namespace umbriel {
+     // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and taskbar entries. Focusing the
+     // window shows it again.
+     bool minimized() const { return m_minimized; }
++    // Hidden while a stash widget represents it. The client stays mapped and
++    // keeps its geometry; only rendering, input and focus skip it.
++    bool widgetHidden() const { return m_widgetHidden; }
++    void setWidgetHidden(bool hidden);
+     // Only a mapped, unattached floating window on a workspace can be minimized; tiled, pinned, and scratchpad
+     // windows cannot.
+     bool minimizable() const;
+@@ -318,7 +323,7 @@ namespace umbriel {
+     uint64_t minimizeSerial() const { return m_minimizeSerial; }
+     // True while nothing may show the frame: a tiled opener waiting for the arrange that places it, a hidden tab, or a
+     // minimized window.
+-    bool presentationSuppressed() const { return m_tiledOpeningDeferred || m_tabHidden || m_minimized; }
++    bool presentationSuppressed() const { return m_tiledOpeningDeferred || m_tabHidden || m_minimized || m_widgetHidden; }
+     // Chrome carried beside the borders, its scene nodes under chromeParent(). Replacing it destroys the previous one.
+     void setChromeAttachment(std::unique_ptr<ViewChromeAttachment> attachment);
+     ViewChromeAttachment* chromeAttachment() const { return m_chromeAttachment.get(); }
+@@ -434,6 +439,23 @@ namespace umbriel {
+     bool moveFloatingTo(const WindowPosition& position);
+     // Shift the floating window by logical pixels, clamped to its output's usable area. False when not floating.
+     bool moveFloatingBy(int deltaX, int deltaY);
++    // --- ultrabolic field -------------------------------------------------
++    // True when this window is a plain floating window on an ultrabolic
++    // workspace and may be drawn at a field scale.
++    bool fieldEligible() const;
++    // The scale currently applied to the drawn window, 1 when the normal path
++    // is in use.
++    double fieldScale() const { return m_fieldSurfaceApplied ? m_fieldScale : 1.0; }
++    bool fieldScaled() const { return fieldScale() < 0.999; }
++    // Per-window scale used while a drag animates toward its equilibrium.
++    void setFieldScaleOverride(std::optional<double> scale, bool refresh = true);
++    const std::optional<double>& fieldScaleOverride() const { return m_fieldScaleOverride; }
++    // The full bounding box, including borders and the title bar, in layout
++    // coordinates. `drawn` projects it through the field scale about its centre.
++    wlr_box fieldFullBox(bool drawn) const;
++    // Damage the real and drawn boxes after the final scale is set, including
++    // the previously drawn box so a shrinking window leaves no stale ghost.
++    void damageFieldBoxes();
+     // Move the floating window to one edge of its output's usable area, inside the layout struts, gap and borders, and
+     // keep its position on the other axis. False when not floating or already there.
+     bool moveFloatingToEdge(wlr_edges edge);
+@@ -444,6 +466,23 @@ namespace umbriel {
+     // surface crop, borders, shadow and blur. Containment on the view's own output is the job of the output's clipped
+     // scene roots, so nothing here depends on where the output edges are.
+     void applyPresentation(const wlr_box& target);
++    // Ultrabolic field mechanism. `updateFieldScale` selects the scale for the presented box; the surface transform and
++    // chrome zoom below use it. s = 1 restores the normal path exactly.
++    void updateFieldScale(const wlr_box& content);
++    void applyFieldSurface();
++    void restoreFieldSurface();
++    void reapplyFieldSurfaceTransform();
++    // Re-sample the field after a position change. A moved window must follow
++    // the curve even when its client has nothing to commit.
++    void refreshFieldForMove();
++    double fieldZoom() const { return m_fieldSurfaceApplied ? m_fieldScale : 1.0; }
++    int fieldOriginX() const;
++    int fieldOriginY() const;
++    // Popups are not scaled, but their anchor follows the drawn parent surface.
++    void registerFieldPopup(Popup* popup);
++    void unregisterFieldPopup(Popup* popup);
++    void applyFieldPopupTransform(Popup& popup);
++    void clearFieldPopups();
+     // Re-derive the surface clip from committed state alone (tile geometry when tiled, none otherwise), for the paths
+     // that leave presentation-driven cropping behind: map, drag entry, drag drop.
+     void resetSurfaceClip();
+@@ -989,6 +1028,7 @@ namespace umbriel {
+     int m_chromeContentHeight = 0;
+     bool m_tabHidden = false;
+     bool m_minimized = false;
++    bool m_widgetHidden = false;
+     uint64_t m_minimizeSerial = 0;
+     ViewEffects m_effects;
+     ViewPresentation m_presentation;
+@@ -1000,6 +1040,15 @@ namespace umbriel {
+     wlr_box m_dragBounds{};
+     bool m_dragSlotBound = false; // the content tree carries the drag slot
+     wlr_box m_presentedBox{};
++    // Ultrabolic field state. `m_fieldSurfaceApplied` says the surface tree is
++    // currently carrying a field scale; clearing it restores the normal path.
++    bool m_fieldSurfaceApplied = false;
++    double m_fieldScale = 1.0;
++    std::optional<double> m_fieldScaleOverride;
++    wlr_box m_fieldBaseClip{};
++    wlr_box m_fieldLastDrawnBox{};
++    wlr_box m_fieldLastRealBox{};
++    std::vector<Popup*> m_fieldPopups;
+     // Last committed content size considered for the windows event stream.
+     ClientSize m_ipcContentSize;
+     // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,
+diff --git a/src/view/view_animation.cpp b/src/view/view_animation.cpp
+index 5e2b0e1..47ff381 100644
+--- a/src/view/view_animation.cpp
++++ b/src/view/view_animation.cpp
+@@ -4,6 +4,7 @@
+ #include "input/seat.h"
+ #include "layer/layer_surface.h"
+ #include "layout/scrolling.h"
++#include "layout/ultrabolic_widgets.h"
+ #include "output/output.h"
+ #include "overview/overview.h"
+ #include "scene/effect_registry.h"
+@@ -1314,6 +1315,13 @@ namespace umbriel {
+     }
+     m_presentedBox = content;
+     trackPresentedSize(content.width, content.height);
++    if (m_server->ultrabolicWidgetsReady()) {
++      m_server->ultrabolicWidgets().viewPresentedSize(*this, content.width, content.height);
++    }
++
++    // Select the field scale before any chrome is laid out, so borders, shadow,
++    // blur, corners and the title bar all agree with the surface transform.
++    updateFieldScale(content);
+ 
+     // The presented box in surface coordinates. The fullscreen offsets center a buffer that does not match the tile.
+     // Popup children stay unclipped in setSurfaceTreeClip so context menus can extend past the window edge.
+@@ -1329,15 +1337,23 @@ namespace umbriel {
+       resetPresentedSurface();
+     }
+     setSurfaceTreeClip(&surfaceClip);
++    m_fieldBaseClip = surfaceClip;
++    if (m_fieldScale < 0.999) {
++      applyFieldSurface();
++    } else {
++      restoreFieldSurface();
++    }
+     applyCornerRadius();
+-    if (!committedSize
++    if (!m_fieldSurfaceApplied
++        && !committedSize
+         && (layoutPresentationOwned()
+             || sizeGrabActive()
+             || m_floating.pendingSize()
+             || (openingAnimationActive() && m_openingFloatingSize))) {
+       // The clip crops 1:1 in surface coordinates and caps the destination at the committed surface size, so it cannot
+       // express an animated or interactive presented size. Program the buffer directly; the clip above keeps the buffer
+-      // node positioned at the visible box origin.
++      // node positioned at the visible box origin. A field-scaled window already has its destination sizes and source
++      // boxes owned by the surface-tree scale, so the crop must not overwrite them.
+       applyPresentedCrop(content, surfaceClip);
+     }
+     updateBorderGeometry(content.width, content.height);
+diff --git a/src/view/view_chrome.cpp b/src/view/view_chrome.cpp
+index bd01cb2..d72c531 100644
+--- a/src/view/view_chrome.cpp
++++ b/src/view/view_chrome.cpp
+@@ -97,7 +97,15 @@ namespace umbriel {
+     if (!wlr_scene_node_coords(&m_contentTree->node, &x, &y)) {
+       return {};
+     }
+-    return m_ssdFrame->pointAt(lx - x, ly - y);
++    double localX = lx - x;
++    double localY = ly - y;
++    const double zoom = fieldZoom();
++    if (zoom < 1.0) {
++      // Chrome is drawn zoomed about the field-transformed content origin.
++      localX = (localX - fieldOriginX()) / zoom;
++      localY = (localY - fieldOriginY()) / zoom;
++    }
++    return m_ssdFrame->pointAt(localX, localY);
+   }
+ 
+   void View::syncSsdFrame() {
+@@ -268,7 +276,8 @@ namespace umbriel {
+     // Every buffer under the toplevel's surface tree is rounded against the complete frame, so the arc
+     // lands on the window's corners whichever surface (main or subsurface) draws them. Popups are excluded: their
+     // surface is its own root.
+-    const int radius = surfaceRadius();
++    const double zoom = fieldZoom();
++    const int radius = static_cast<int>(std::lround(surfaceRadius() * zoom));
+     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
+     // presented frame while the client redraws.
+     const ClientSize size = chromeContentSize();
+@@ -278,10 +287,16 @@ namespace umbriel {
+       int contentWidth;
+       int contentHeight;
+       int titleHeight;
+-      int treeX;
+-      int treeY;
++      int originX;
++      int originY;
+     } ctx{
+-        this, radius, size.width, size.height, titleBarHeight(), m_contentTree->node.x, m_contentTree->node.y,
++        this,
++        radius,
++        std::max(1, static_cast<int>(std::lround(size.width * zoom))),
++        std::max(1, static_cast<int>(std::lround(size.height * zoom))),
++        static_cast<int>(std::lround(titleBarHeight() * zoom)),
++        fieldOriginX(),
++        fieldOriginY(),
+     };
+     wlr_scene_node_for_each_buffer(
+         &m_contentTree->node,
+@@ -293,12 +308,12 @@ namespace umbriel {
+             return;
+           }
+ 
+-          // The iterator accumulates positions from the node it was handed, so subtracting the tree's own position
+-          // yields tree-local coordinates. The xdg scene helper places the surface tree at (-geometry.x, -geometry.y),
+-          // which puts the content box at the tree origin, and the corner box is node-relative.
++          // The iterator accumulates positions from the node it was handed, in scene units. The buffer's own origin is
++          // the start of its visible source box, so the drawn content origin relative to it is where the field
++          // transform put the content box. The corner box is node-relative.
+           const wlr_box cornerBox{
+-              ctx->treeX - sx,
+-              ctx->treeY - sy - ctx->titleHeight,
++              ctx->originX - sx,
++              ctx->originY - sy - ctx->titleHeight,
+               ctx->contentWidth,
+               ctx->contentHeight + ctx->titleHeight,
+           };
+@@ -358,7 +373,7 @@ namespace umbriel {
+         titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius);
+     m_decoration.updateBlur(
+         m_contentTree, rootSurface(), nodeBox, geometryBox(), corners, nullptr, effectiveOpacity(), blurAlpha(),
+-        blurOptions()
++        blurOptions(), fieldZoom(), fieldOriginX(), fieldOriginY()
+     );
+   }
+ 
+@@ -375,8 +390,10 @@ namespace umbriel {
+   void View::updateShadow(int contentWidth, int contentHeight) {
+     UMBRIEL_ZONE("View::updateShadow");
+     const int borderTotal = borderInset();
++    const double zoom = fieldZoom();
+     m_decoration.updateShadow(
+-        contentWidth, contentHeight, borderTotal, decorated() ? m_decoration.cornerRadius() : 0, titleBarHeight()
++        contentWidth, contentHeight, borderTotal, decorated() ? m_decoration.cornerRadius() : 0, titleBarHeight(),
++        zoom, fieldOriginX(), fieldOriginY()
+     );
+     m_decoration.setShadowAnimationSource(&m_contentTree->node);
+   }
+@@ -397,7 +414,9 @@ namespace umbriel {
+ 
+   void View::updateBorderGeometry(int contentWidth, int contentHeight) {
+     syncSsdFrame();
+-    m_decoration.updateBorderGeometry(contentWidth, contentHeight, titleBarHeight());
++    m_decoration.updateBorderGeometry(
++        contentWidth, contentHeight, titleBarHeight(), fieldZoom(), fieldOriginX(), fieldOriginY()
++    );
+     layoutChromeAttachment(contentWidth, contentHeight);
+   }
+ 
+@@ -425,6 +444,7 @@ namespace umbriel {
+       return;
+     }
+     const Output* output = currentOutput();
++    const double zoom = fieldZoom();
+     ViewChromeGeometry geometry{
+         .contentX = 0,
+         .contentY = 0,
+@@ -435,7 +455,14 @@ namespace umbriel {
+         .titleBarHeight = titleBarHeight(),
+         .scale = output != nullptr ? output->wlr()->scale : 1.0F,
+         .suppressed = !m_mapped || scheduledFullscreen() || currentFullscreen(),
++        .zoom = zoom,
+     };
++    if (zoom < 1.0) {
++      // Chrome is laid out in unscaled units and scaled by `zoom`; the
++      // pre-zoom offset puts the content origin at the field-transformed one.
++      geometry.contentX = static_cast<int>(std::lround(fieldOriginX() / zoom));
++      geometry.contentY = static_cast<int>(std::lround(fieldOriginY() / zoom));
++    }
+     if (m_ssdFrame != nullptr) {
+       m_ssdFrame->layout(geometry);
+     }
+diff --git a/src/view/view_lifecycle.cpp b/src/view/view_lifecycle.cpp
+index 8c03083..b26244a 100644
+--- a/src/view/view_lifecycle.cpp
++++ b/src/view/view_lifecycle.cpp
+@@ -1089,6 +1089,9 @@ namespace umbriel {
+     }
+     commitFloatingSize();
+     (void)settleTiledSizeRequest();
++    // A client commit resets the xdg surface-tree offset; put the field
++    // transform back before anything derives corner boxes from it.
++    reapplyFieldSurfaceTransform();
+     applyCornerRadius();
+     // Re-apply the owner's frame and clip after each client commit. A tiled commit is not a resize request: Chromium
+     // can change its geometry without changing configure, but the layout still owns its box.
+diff --git a/src/view/view_role.cpp b/src/view/view_role.cpp
+index 9364d8d..aeb0b25 100644
+--- a/src/view/view_role.cpp
++++ b/src/view/view_role.cpp
+@@ -426,7 +426,8 @@ namespace umbriel {
+       return;
+     }
+     m_xScale = scale;
+-    wlr_scene_subsurface_tree_set_scale(&m_contentTree->node, scale);
++    const double composed = m_fieldSurfaceApplied ? scale / std::max(m_fieldScale, 0.02) : scale;
++    wlr_scene_subsurface_tree_set_scale(&m_contentTree->node, composed);
+     if (m_captureScene != nullptr) {
+       wlr_scene_subsurface_tree_set_scale(&m_captureScene->tree.node, scale);
+     }
+diff --git a/src/view/view_ultrabolic.cpp b/src/view/view_ultrabolic.cpp
+new file mode 100644
+index 0000000..2e0d137
+--- /dev/null
++++ b/src/view/view_ultrabolic.cpp
+@@ -0,0 +1,313 @@
++#include "layout/layout.h"
++#include "layout/ultrabolic_config.h"
++#include "layout/ultrabolic_field.h"
++#include "output/output.h"
++#include "server/server.h"
++#include "view/popup.h"
++#include "view/view.h"
++#include "view/view_internal.h"
++#include "workspace/workspace.h"
++
++// clang-format off
++#include <algorithm>
++#include <cmath>
++#include "wlr.h"
++// clang-format on
++
++namespace umbriel {
++
++  namespace {
++    constexpr double kMinFieldScale = 0.02;
++    constexpr double kNoFieldScale = 0.999;
++  }
++
++  bool View::fieldEligible() const {
++    if (!m_mapped || m_tiled || attached() || m_widgetHidden) {
++      return false;
++    }
++    if (!ultrabolicConfig().enabled) {
++      return false;
++    }
++    if (scheduledFullscreen() || currentFullscreen()) {
++      return false;
++    }
++    const Workspace* ws = workspace();
++    if (ws == nullptr || ws->layoutMode() != LayoutMode::Ultrabolic) {
++      return false;
++    }
++    if (currentOutput() == nullptr) {
++      return false;
++    }
++    return m_presentedBox.width > 0 && m_presentedBox.height > 0;
++  }
++
++  int View::fieldOriginX() const {
++    if (!m_fieldSurfaceApplied || m_fieldScale >= 1.0) {
++      return 0;
++    }
++    return static_cast<int>(std::lround(m_presentedBox.width / 2.0 * (1.0 - m_fieldScale)));
++  }
++
++  int View::fieldOriginY() const {
++    if (!m_fieldSurfaceApplied || m_fieldScale >= 1.0) {
++      return 0;
++    }
++    const double centre = (m_presentedBox.height - titleBarHeight()) / 2.0;
++    return static_cast<int>(std::lround(centre * (1.0 - m_fieldScale)));
++  }
++
++  void View::updateFieldScale(const wlr_box& content) {
++    m_fieldScale = 1.0;
++
++    if (m_fieldScaleOverride) {
++      if (!fieldEligible()) {
++        return;
++      }
++      m_fieldScale = std::clamp(*m_fieldScaleOverride, kMinFieldScale, 1.0);
++      return;
++    }
++
++    if (!fieldEligible()) {
++      return;
++    }
++    const Output* output = currentOutput();
++    if (output == nullptr) {
++      return;
++    }
++    const wlr_box box = output->layoutBox();
++    if (box.width <= 0 || box.height <= 0) {
++      return;
++    }
++
++    const double centreX = content.x + content.width / 2.0 - box.x;
++    const double scale = ultrabolic::scaleAt(ultrabolicConfig().bands, centreX, box.width);
++    m_fieldScale = scale < kNoFieldScale ? scale : 1.0;
++  }
++
++  void View::applyFieldSurface() {
++    wlr_scene_node* node = view_detail::toplevelSurfaceTreeNode(m_contentTree, rootSurface());
++    if (node == nullptr) {
++      return;
++    }
++    const double scale = std::max(m_fieldScale, kMinFieldScale);
++    // X11 windows draw at the output's physical resolution; the field scale
++    // composes with that base instead of replacing it.
++    const double baseScale = xwayland() ? std::max(0.01, m_xScale) : 1.0;
++    const int baseX = xwayland() ? 0 : -geometryBox().x;
++    const int baseY = xwayland() ? 0 : -geometryBox().y;
++
++    const int originX = static_cast<int>(std::lround(m_presentedBox.width / 2.0 * (1.0 - scale)));
++    const int originY =
++        static_cast<int>(std::lround((m_presentedBox.height - titleBarHeight()) / 2.0 * (1.0 - scale)));
++
++    wlr_scene_subsurface_tree_set_scale(node, baseScale / scale);
++    wlr_scene_node_set_position(
++        node, static_cast<int>(std::lround(originX + baseX * scale)),
++        static_cast<int>(std::lround(originY + baseY * scale))
++    );
++
++    // The clip is in scene units, so the base surface box is scaled with the
++    // drawn window. The surface tree origin is already transformed, which puts
++    // the visible content box at the drawn content origin.
++    wlr_box clip{
++        .x = static_cast<int>(std::lround(m_fieldBaseClip.x * scale)),
++        .y = static_cast<int>(std::lround(m_fieldBaseClip.y * scale)),
++        .width = std::max(1, static_cast<int>(std::lround(m_fieldBaseClip.width * scale))),
++        .height = std::max(1, static_cast<int>(std::lround(m_fieldBaseClip.height * scale))),
++    };
++    wlr_scene_subsurface_tree_set_clip(node, &clip);
++
++    m_fieldSurfaceApplied = true;
++    for (Popup* popup : m_fieldPopups) {
++      applyFieldPopupTransform(*popup);
++    }
++    damageFieldBoxes();
++  }
++
++  void View::restoreFieldSurface() {
++    if (!m_fieldSurfaceApplied) {
++      return;
++    }
++    m_fieldSurfaceApplied = false;
++
++    wlr_scene_node* node = view_detail::toplevelSurfaceTreeNode(m_contentTree, rootSurface());
++    if (node == nullptr) {
++      return;
++    }
++
++    const double baseScale = xwayland() ? std::max(0.01, m_xScale) : 1.0;
++    const int baseX = xwayland() ? 0 : -geometryBox().x;
++    const int baseY = xwayland() ? 0 : -geometryBox().y;
++    wlr_scene_subsurface_tree_set_scale(node, baseScale);
++    wlr_scene_node_set_position(node, baseX, baseY);
++    if (m_fieldBaseClip.width > 0 && m_fieldBaseClip.height > 0) {
++      wlr_scene_subsurface_tree_set_clip(node, &m_fieldBaseClip);
++    } else {
++      wlr_scene_subsurface_tree_set_clip(node, nullptr);
++    }
++    for (Popup* popup : m_fieldPopups) {
++      applyFieldPopupTransform(*popup);
++    }
++    damageFieldBoxes();
++    m_fieldLastDrawnBox = {};
++    m_fieldLastRealBox = {};
++  }
++
++  void View::registerFieldPopup(Popup* popup) {
++    if (popup == nullptr) {
++      return;
++    }
++    if (std::ranges::find(m_fieldPopups, popup) == m_fieldPopups.end()) {
++      m_fieldPopups.push_back(popup);
++    }
++  }
++
++  void View::unregisterFieldPopup(Popup* popup) { std::erase(m_fieldPopups, popup); }
++
++  void View::clearFieldPopups() {
++    for (Popup* popup : m_fieldPopups) {
++      popup->clearFieldOwner();
++    }
++    m_fieldPopups.clear();
++  }
++
++  void View::applyFieldPopupTransform(Popup& popup) {
++    wlr_scene_tree* tree = popup.tree();
++    wlr_xdg_popup* xdg = popup.popup();
++    if (tree == nullptr || xdg == nullptr) {
++      return;
++    }
++
++    const int baseX = xdg->current.geometry.x;
++    const int baseY = xdg->current.geometry.y;
++    if (!m_fieldSurfaceApplied || m_fieldScale >= 0.999) {
++      wlr_scene_node_set_position(&tree->node, baseX, baseY);
++      return;
++    }
++
++    const double scale = m_fieldScale;
++    int x = static_cast<int>(std::lround(baseX * scale));
++    int y = static_cast<int>(std::lround(baseY * scale));
++    // A nested popup's tree already hangs under its parent popup tree, so only
++    // its offset needs scaling. A top-level popup's tree hangs under the xdg
++    // tree and must move to the drawn parent surface origin.
++    const bool nested = xdg->parent != nullptr
++        && wlr_xdg_popup_try_from_wlr_surface(wlr_surface_get_root_surface(xdg->parent)) != nullptr;
++    if (!nested) {
++      if (wlr_scene_node* surfaceNode = view_detail::toplevelSurfaceTreeNode(m_contentTree, rootSurface())) {
++        x += surfaceNode->x;
++        y += surfaceNode->y;
++      }
++    }
++    wlr_scene_node_set_position(&tree->node, x, y);
++  }
++
++  void View::refreshFieldForMove() {
++    if (!m_mapped || m_tiled || m_presentedBox.width <= 0 || m_fieldBaseClip.width <= 0) {
++      return;
++    }
++
++    const bool wasApplied = m_fieldSurfaceApplied;
++    const double previousScale = m_fieldScale;
++    updateFieldScale(m_presentedBox);
++    const bool active = m_fieldScale < 0.999;
++
++    // Moving inside the focus band is the normal path: no chrome or surface
++    // work is needed. At a constant scale the frame move already carries the
++    // whole transformed body; only a scale change needs the tree updated.
++    if (!wasApplied && !active) {
++      return;
++    }
++    if (wasApplied && active && std::abs(previousScale - m_fieldScale) < 1e-4) {
++      return;
++    }
++
++    if (active) {
++      applyFieldSurface();
++    } else {
++      restoreFieldSurface();
++    }
++    applyCornerRadius();
++    updateBorderGeometry(m_presentedBox.width, m_presentedBox.height);
++    updateShadow();
++    updateBlur();
++  }
++
++  void View::reapplyFieldSurfaceTransform() {
++    if (m_fieldSurfaceApplied) {
++      applyFieldSurface();
++    }
++  }
++
++  void View::setFieldScaleOverride(std::optional<double> scale, bool refresh) {
++    m_fieldScaleOverride = scale;
++    if (refresh && m_mapped) {
++      syncOwnedPresentation();
++    }
++  }
++
++  void View::setWidgetHidden(bool hidden) {
++    if (m_widgetHidden == hidden) {
++      return;
++    }
++    m_widgetHidden = hidden;
++    setNodeEnabled(!hidden && m_mapped && m_onActiveWorkspace);
++    if (!hidden) {
++      syncOwnedPresentation();
++    }
++    m_server->scheduleIpcWindowsEvent();
++  }
++
++  wlr_box View::fieldFullBox(bool drawn) const {
++    const int title = titleBarHeight();
++    const int border = borderInset();
++    wlr_box full{
++        .x = m_presentedBox.x - border,
++        .y = m_presentedBox.y - title - border,
++        .width = m_presentedBox.width + 2 * border,
++        .height = m_presentedBox.height + title + 2 * border,
++    };
++    if (!drawn) {
++      return full;
++    }
++
++    const double scale = fieldScale();
++    const double centreX = full.x + full.width / 2.0;
++    const double centreY = full.y + full.height / 2.0;
++    return {
++        .x = static_cast<int>(std::lround(centreX - full.width * scale / 2.0)),
++        .y = static_cast<int>(std::lround(centreY - full.height * scale / 2.0)),
++        .width = std::max(1, static_cast<int>(std::lround(full.width * scale))),
++        .height = std::max(1, static_cast<int>(std::lround(full.height * scale))),
++    };
++  }
++
++  void View::damageFieldBoxes() {
++    const Output* output = currentOutput();
++    if (output == nullptr) {
++      return;
++    }
++    wlr_scene_output* sceneOutput = output->sceneOutput();
++    if (sceneOutput == nullptr) {
++      return;
++    }
++    const wlr_box real = fieldFullBox(false);
++    const wlr_box drawn = fieldFullBox(true);
++    const auto changed = [](const wlr_box& a, const wlr_box& b) {
++      return a.x != b.x || a.y != b.y || a.width != b.width || a.height != b.height;
++    };
++    if (changed(drawn, m_fieldLastDrawnBox)) {
++      if (m_fieldLastDrawnBox.width > 0) {
++        wlr_scene_output_damage_box(sceneOutput, &m_fieldLastDrawnBox);
++      }
++      if (m_fieldLastRealBox.width > 0) {
++        wlr_scene_output_damage_box(sceneOutput, &m_fieldLastRealBox);
++      }
++      wlr_scene_output_damage_box(sceneOutput, &real);
++      wlr_scene_output_damage_box(sceneOutput, &drawn);
++    }
++    m_fieldLastDrawnBox = drawn;
++    m_fieldLastRealBox = real;
++  }
++
++} // namespace umbriel
+diff --git a/src/workspace/workspace.cpp b/src/workspace/workspace.cpp
+index 05b37a5..aa9f9e4 100644
+--- a/src/workspace/workspace.cpp
++++ b/src/workspace/workspace.cpp
+@@ -1,6 +1,7 @@
+ #include "workspace/workspace.h"
+ 
+ #include "config/config.h"
++#include "config/keybind_parse.h"
+ #include "config/resolve.h"
+ #include "config/store.h"
+ #include "core/log.h"
+@@ -9,6 +10,7 @@
+ #include "layout/dwindle.h"
+ #include "layout/master.h"
+ #include "layout/scrolling.h"
++#include "layout/ultrabolic_config.h"
+ #include "output/output.h"
+ #include "overview/overview.h"
+ #include "scene/effect_registry.h"
+@@ -151,7 +153,7 @@ namespace umbriel {
+       if (only == nullptr) {
+         return nullptr;
+       }
+-      if (layout.mode() != LayoutMode::Scrolling && only->views.size() > 1) {
++      if (!isScrollingMode(layout.mode()) && only->views.size() > 1) {
+         return nullptr;
+       }
+       return only;
+@@ -286,7 +288,7 @@ namespace umbriel {
+   }
+ 
+   ScrollingLayout* Workspace::scrollingLayout() {
+-    return m_layoutMode == LayoutMode::Scrolling ? static_cast<ScrollingLayout*>(m_layout.get()) : nullptr;
++    return isScrollingMode(m_layoutMode) ? static_cast<ScrollingLayout*>(m_layout.get()) : nullptr;
+   }
+ 
+   DwindleLayout* Workspace::dwindleLayout() {
+@@ -298,7 +300,7 @@ namespace umbriel {
+   }
+ 
+   const ScrollingLayout* Workspace::scrollingLayout() const {
+-    return m_layoutMode == LayoutMode::Scrolling ? static_cast<const ScrollingLayout*>(m_layout.get()) : nullptr;
++    return isScrollingMode(m_layoutMode) ? static_cast<const ScrollingLayout*>(m_layout.get()) : nullptr;
+   }
+ 
+   bool Workspace::scrollingVertical() const {
+@@ -594,7 +596,7 @@ namespace umbriel {
+     );
+     // A tiled arrival on a scrolling workspace opens beside the fullscreen column and the strip scrolls to it.
+     if ((static_cast<uint8_t>(scope) & joiningBit) == 0
+-        || (m_layoutMode == LayoutMode::Scrolling && joiningBit == static_cast<uint8_t>(FullscreenExitScope::Tiled))) {
++        || (isScrollingMode(m_layoutMode) && joiningBit == static_cast<uint8_t>(FullscreenExitScope::Tiled))) {
+       return;
+     }
+     for (View* other : m_views) {
+@@ -835,7 +837,29 @@ namespace umbriel {
+     return area;
+   }
+ 
+-  wlr_box Workspace::tiledArea() const { return applyLayoutStruts(usableArea(), m_layoutConfig.struts); }
++  wlr_box Workspace::tiledArea() const { return applyLayoutStruts(usableArea(), effectiveStruts()); }
++
++  LayoutStruts Workspace::effectiveStruts() const {
++    LayoutStruts struts = m_layoutConfig.struts;
++    if (m_layoutMode != LayoutMode::Ultrabolic) {
++      return struts;
++    }
++
++    const UltrabolicConfig& config = ultrabolicConfig();
++    if (!config.tiledScopeFocus) {
++      return struts;
++    }
++    const UltrabolicBands& bands = config.bands;
++    const double total = bands.left + bands.center + bands.right;
++    if (total <= 1e-9 || bands.center <= 0.0) {
++      return struts;
++    }
++
++    const wlr_box area = usableArea();
++    struts.left += static_cast<int>(std::lround(area.width * std::max(0.0, bands.left) / total));
++    struts.right += static_cast<int>(std::lround(area.width * std::max(0.0, bands.right) / total));
++    return struts;
++  }
+ 
+   wlr_box Workspace::presentedTiledBox(const View* view, const Layout* layout) const {
+     return tiledTargetBox(view, usableArea(), layout);
+@@ -1016,7 +1040,7 @@ namespace umbriel {
+       return;
+     }
+ 
+-    m_layout->arrange(applyLayoutStruts(usable, m_layoutConfig.struts));
++    m_layout->arrange(applyLayoutStruts(usable, effectiveStruts()));
+     // Tab visibility follows the layout on hidden workspaces too, so a workspace always comes back showing the right
+     // tabs.
+     m_tabs.sync();
+@@ -1688,7 +1712,7 @@ namespace umbriel {
+     }
+     if (scrollingLayout() != nullptr) {
+       const bool vertical = scrollingVertical();
+-      const wlr_box tiled = applyLayoutStruts(usable, m_layoutConfig.struts);
++      const wlr_box tiled = applyLayoutStruts(usable, effectiveStruts());
+       if (vertical) {
+         target.x = usable.x;
+         target.y = usable.y + target.y - tiled.y;
+@@ -1713,7 +1737,7 @@ namespace umbriel {
+     wlr_output_layout_get_box(m_group->server()->outputLayout(), m_group->output()->wlr(), &outputBox);
+     const Layout& source = layout != nullptr ? *layout : *m_layout;
+     const auto* scrolling =
+-        source.mode() == LayoutMode::Scrolling ? static_cast<const ScrollingLayout*>(&source) : nullptr;
++        isScrollingMode(source.mode()) ? static_cast<const ScrollingLayout*>(&source) : nullptr;
+     const int column = source.columnOf(view);
+     if (scrolling == nullptr || column < 0) {
+       return outputBox;
+@@ -1794,6 +1818,7 @@ namespace umbriel {
+     for (View* view : m_floatingStack) {
+       if (view->mapped()
+           && !view->minimized()
++          && !view->widgetHidden()
+           && !view->pinned()
+           && !view->currentFullscreen()
+           && !view->scheduledFullscreen()) {
+@@ -1963,7 +1988,7 @@ namespace umbriel {
+       }
+     }
+     std::ranges::copy_if(m_floatingStack, std::back_inserter(ring), [](const View* view) {
+-      return !view->minimized();
++      return !view->minimized() && !view->widgetHidden();
+     });
+     if (ring.size() < 2) {
+       return nullptr;
+@@ -2680,6 +2705,7 @@ namespace umbriel {
+   }
+ 
+   void Workspace::overrideLayoutMode(LayoutMode mode) {
++    kLog.info("workspace {}: runtime layout override {}", m_name, layoutModeName(mode));
+     m_layoutModeOverride = mode;
+     ResolvedLayoutConfig copy = m_layoutConfig;
+     copy.mode = mode;
+@@ -2715,14 +2741,17 @@ namespace umbriel {
+     // When moving to/from scrolling, the current extents are remembered/restored.
+     // These flags check whether those operations are required.
+     const bool isMovingFromScroll =
+-        (m_layoutMode == LayoutMode::Scrolling && layoutConfig.mode != LayoutMode::Scrolling);
+-    const bool isMovingToScroll = (m_layoutMode != LayoutMode::Scrolling && layoutConfig.mode == LayoutMode::Scrolling);
++        (isScrollingMode(m_layoutMode) && !isScrollingMode(layoutConfig.mode));
++    const bool isMovingToScroll = (!isScrollingMode(m_layoutMode) && isScrollingMode(layoutConfig.mode));
+     const bool fromStacking = m_layoutMode == LayoutMode::Stacking;
++    const LayoutMode previousMode = m_layoutMode;
+     m_layoutConfig = std::move(layoutConfig);
+     // The event payload is built when the idle runs, so scheduling here reports the mode this call installs, whether
+     // it reconfigures the existing layout or replaces it below.
+     m_group->server()->scheduleIpcWorkspacesEvent();
+-    if (m_layout != nullptr && m_layout->mode() == m_layoutConfig.mode) {
++    if (m_layout != nullptr
++        && (m_layout->mode() == m_layoutConfig.mode
++            || (isScrollingMode(m_layout->mode()) && isScrollingMode(m_layoutConfig.mode)))) {
+       m_layout->setConfig(&m_layoutConfig);
+       m_layout->setConstraints(&viewLayoutConstraints);
+       if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
+@@ -2770,6 +2799,9 @@ namespace umbriel {
+       }
+     }
+     m_layoutMode = m_layoutConfig.mode;
++    if (previousMode != m_layoutMode) {
++      kLog.info("workspace {}: layout {} -> {}", m_name, layoutModeName(previousMode), layoutModeName(m_layoutMode));
++    }
+     m_layout = createLayout(m_layoutMode);
+     m_layout->setConfig(&m_layoutConfig);
+     m_layout->setConstraints(&viewLayoutConstraints);
+@@ -3222,6 +3254,7 @@ namespace umbriel {
+   }
+ 
+   void WorkspaceGroup::refreshLayouts() {
++    kLog.info("config reload: reasserting workspace layouts, dropping runtime overrides");
+     refreshWorkspaceAxis();
+     for (const auto& workspace : m_workspaces) {
+       // A config reload reasserts the configured mode, dropping any runtime
+diff --git a/src/workspace/workspace.h b/src/workspace/workspace.h
+index 4148126..b4389ca 100644
+--- a/src/workspace/workspace.h
++++ b/src/workspace/workspace.h
+@@ -95,6 +95,10 @@ namespace umbriel {
+     // Normal tiled layout uses this box; floating, maximize-to-edges, and
+     // fullscreen deliberately use their broader areas.
+     wlr_box tiledArea() const;
++
++    // The configured struts plus the ultrabolic stash bands when that layout is
++    // active. Everything that needs the tiled region must use this.
++    LayoutStruts effectiveStruts() const;
+     // Tiled view box used for presentation. Maximize-to-edges maps the
+     // scrolling strip position back into the unstrutted usable area.
+     wlr_box presentedTiledBox(const View* view, const Layout* layout = nullptr) const;
