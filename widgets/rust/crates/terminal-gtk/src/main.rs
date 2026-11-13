@@ -582,6 +582,13 @@ impl App {
                 self.render();
             }
         } else {
+            if !self.hovered.get() && !self.shrink_pending.get() {
+                let presented = (f64::from(actual.0), f64::from(actual.1));
+                if !approx(presented, self.base.get()) {
+                    self.base.set(presented);
+                    self.last_expanded.set((0.0, 0.0));
+                }
+            }
             self.render();
         }
     }
@@ -677,25 +684,26 @@ impl App {
         let subtitle_room = (base.1
             - base_metrics.pad() * 2.0
             - band_preview
-            - base_metrics.process() * 0.55
+            - base_metrics.process() * 0.9
             - type_metrics.gap())
         .max(type_metrics.detail() * 1.3);
         let subtitle_fit = content
             .as_ref()
             .and_then(|content| content.subtitle.as_deref())
             .filter(|text| !text.is_empty())
-            .map(|text| {
-                fit::fit_prefer_one_line(
+            .map(|text| fit::TextFit {
+                size: fit::fit_to_box(
                     &context,
                     text,
                     base_text_width,
                     subtitle_room,
+                    1,
                     type_metrics.detail(),
-                    (type_metrics.detail() * 0.8).max(10.0),
                     (type_metrics.detail() * 0.6).max(9.0),
                     fit::MONO,
                     pango::Weight::Ultrabold,
-                )
+                ),
+                lines: 1,
             });
         let subtitle_size = subtitle_fit.map(|fit| fit.size).unwrap_or(0.0);
         let subtitle_lines = subtitle_fit.map(|fit| fit.lines).unwrap_or(1);

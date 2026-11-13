@@ -327,7 +327,7 @@ impl JobCard {
         let subtitle_text = fit_middle(
             context,
             subtitle,
-            (metrics.width - metrics.pad() * 2.0).max(24.0),
+            theme.detail_width,
             theme.subtitle_lines,
             theme.subtitle_size,
             MONO,
