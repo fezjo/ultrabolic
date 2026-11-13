@@ -82,6 +82,7 @@ json_escape() {
 
 child=
 started=$(now)
+cwd=$(pwd -P 2>/dev/null) || cwd=${PWD:-}
 
 write_state() {
     state=$1
@@ -95,7 +96,7 @@ write_state() {
 
     temporary="$state_path.tmp.$$"
     if {
-        printf '{"id":"%s","command":"%s","pid":%s,"state":"%s","started":%s,"finished":%s,"exit_code":%s,"duration":%s}\n' \
+        printf '{"id":"%s","command":"%s","pid":%s,"state":"%s","started":%s,"finished":%s,"exit_code":%s,"duration":%s,"cwd":"%s"}\n' \
             "$(json_escape "$id")" \
             "$(json_escape "$command")" \
             "${child:-$$}" \
@@ -103,7 +104,8 @@ write_state() {
             "$started" \
             "$finished" \
             "$code" \
-            "$duration"
+            "$duration" \
+            "$(json_escape "$cwd")"
     } > "$temporary" 2>/dev/null; then
         mv -f "$temporary" "$state_path" 2>/dev/null || rm -f "$temporary"
     else

@@ -82,6 +82,7 @@ struct RawState {
     duration: Option<f64>,
     progress: Option<RawProgress>,
     output: Option<Vec<String>>,
+    cwd: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,7 +122,16 @@ fn load_state_view(path: &Path, options: &Options) -> Option<ViewModel> {
         .progress
         .and_then(progress_from_raw)
         .or_else(|| log_progress(options.log.as_deref()));
-    let cwd = pid.and_then(read_cwd).or_else(|| options.cwd.clone());
+    let state_cwd = raw.cwd.filter(|value| !value.is_empty()).map(PathBuf::from);
+    // An exited PID may already belong to another process, so trust the cwd
+    // the wrapper recorded instead of reading that PID's cwd.
+    let cwd = match job_state {
+        JobState::Exited => state_cwd.or_else(|| options.cwd.clone()),
+        JobState::Running => pid
+            .and_then(read_cwd)
+            .or(state_cwd)
+            .or_else(|| options.cwd.clone()),
+    };
     let output = raw.output.unwrap_or_default();
     if job_state == JobState::Running {
         if let Some(editor) =
@@ -734,6 +744,49 @@ mod tests {
             }
             _ => panic!("expected a job view"),
         }
+    }
+
+    #[test]
+    fn exited_state_keeps_the_wrapper_cwd_over_a_reused_pid() {
+        let dir = std::env::temp_dir().join(format!("widget-core-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("job.json");
+        std::fs::write(
+            &state,
+            format!(
+                r#"{{"id":"build","command":"cargo build","pid":{},"state":"exited","started":1000.0,"finished":1010.0,"exit_code":0,"duration":10.0,"cwd":"{}"}}"#,
+                std::process::id(),
+                dir.display()
+            ),
+        )
+        .unwrap();
+        let view = load_state_view(&state, &Options::default()).unwrap();
+        let ViewModel::Job(job) = view else {
+            panic!("expected a job view");
+        };
+        assert_eq!(job.details.path, display_path(&dir));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn empty_state_cwd_falls_back_to_the_cli_cwd() {
+        let dir = std::env::temp_dir().join(format!("widget-core-cli-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("job.json"),
+            r#"{"id":"build","command":"cargo build","pid":null,"state":"exited","started":1000.0,"finished":1010.0,"exit_code":0,"duration":10.0,"cwd":""}"#,
+        )
+        .unwrap();
+        let options = Options {
+            cwd: Some(dir.clone()),
+            ..Options::default()
+        };
+        let view = load_state_view(&dir.join("job.json"), &options).unwrap();
+        let ViewModel::Job(job) = view else {
+            panic!("expected a job view");
+        };
+        assert_eq!(job.details.path, display_path(&dir));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

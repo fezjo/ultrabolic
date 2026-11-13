@@ -124,7 +124,8 @@ Schema:
   "started": 1794500000.125,
   "finished": null,
   "exit_code": null,
-  "duration": null
+  "duration": null,
+  "cwd": "/home/me/src/project"
 }
 ```
 
@@ -138,6 +139,7 @@ Schema:
 | `finished` | number or null | Unix epoch seconds when the command exited. |
 | `exit_code` | integer or null | Exit status. A signal is recorded as `128 + signal` (for example 143 for SIGTERM). |
 | `duration` | number or null | `finished - started`, in seconds. Frozen by the widget after exit. |
+| `cwd` | string | Wrapper working directory at start, so a finished job still shows its path. |
 
 The file name is the job id with `/` replaced by `_`; the `id` field keeps the
 original value. Readers must tolerate missing, partial, and malformed files; the

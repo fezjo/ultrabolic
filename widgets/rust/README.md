@@ -135,6 +135,15 @@ frontends check the installed families once and fall back to monograms when no
 Nerd Font is present, so a missing font never paints boxes. Helix has no Nerd
 Font logo and uses its `H` monogram.
 
+## Job cards
+
+The running process name is the headline, with its working directory above it
+(the same path stack as the shell and editor cards). The directory uses a middle
+`head…tail` split over up to two lines and keeps its compact height budget when
+the card expands; the headline takes the remaining header height. The job
+wrapper publishes its working directory, so the path stays on the card after
+the command exits.
+
 ## Editor cards
 
 When the foreground process is a known editor, the card shows the file instead
