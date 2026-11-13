@@ -270,7 +270,8 @@ Test environment: Plasma/KWin 6.8.2, Qt 6.12, headless `kwin_wayland --virtual`,
 - A window that starts in the focus band (s = 1) and is dragged into the stash
   is taken over from KWin's native move at the press snapshot, so it scales
   under the cursor instead of using real geometry and stalling. Verified with
-  Pinta (GTK client-side decorations) as well as `foot` (server-side titlebar).
+  `foot` (server-side titlebar). Pinta (GTK CSD) currently does not issue an
+  `xdg_toplevel.move` after the forwarded press; see the TODO.
 - A Quickshell background layer plus a separate top-layer bar is verified: the
   grid is visible over the background and behind the bar; a transparent bar
   shows it through and an opaque rectangle covers it.
@@ -343,9 +344,10 @@ full Plasma desktop or a power measurement.
 - **Show desktop**: windows hidden by show desktop are excluded from the
   redirect/field set and their old boxes are damaged, but the headless nest has
   no functional show-desktop toggle, so this needs a live-session check.
-- **Client-side-decorated windows** are taken over when the client asks KWin
-  for an interactive move; Pinta (GTK) is verified. A client that drags itself
-  without a compositor move request still needs Alt+drag.
+- **Client-side-decorated windows** are not taken over from a native move
+  request yet: Pinta receives the forwarded press but does not issue
+  `xdg_toplevel.move`. Alt+left-drag works. Investigating the CSD input
+  transform is an open item.
 - **Layer-shell layering** follows scene layer order because the grid is drawn
   before the first non-desktop window. Quickshell background + top bar is
   tested; a real `dux` configuration has not been exercised.

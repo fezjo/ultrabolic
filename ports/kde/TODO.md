@@ -202,9 +202,13 @@ under “code present, not re-exercised”, not under “done”.
       crossed-bounds wide window is verified; the nest has no panel strut, so a
       live sidebar/bar, a changed usable area during a drag, and the port's own
       tiled reservation still need a live-session pass.
-- [ ] **Verify native-move takeover with CSD clients.** Titlebar SSD drag and
-      Esc are re-verified; Pinta (GTK CSD) and keyboard window movement after
-      the latest input changes are not.
+- [ ] **CSD native-move takeover does not start on Pinta.** Re-tested
+      2026-11-13: the press is delivered to the client path and `forwardButton`
+      sends press/release, but Pinta never issues `xdg_toplevel.move`, so no
+      native move starts. Alt+left-drag still works. The surface-local
+      coordinate delivered to the client after `enter()` did not match the
+      expected frame-local coordinate; investigate the CSD surface position /
+      input transform before claiming this as supported.
 - [ ] **Verify grid partial damage.** The independent review claimed the grid
       scissor is vertically flipped twice. A direct red-grid scissor test showed
       the current pre-flip is required, but this needs a partial-damage

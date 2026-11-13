@@ -1034,6 +1034,7 @@ bool UltrabolicEffect::enter(Window *window, const QPointF &point, bool force, b
     const QPointF local = window->mapToLocal(real);
     SurfaceInterface *root = window->surface();
     if (!force && !root->inputSurfaceAt(local)) {
+        qCDebug(lcUltrabolic) << "enter: no input surface at" << local << "for" << window->caption();
         return false;
     }
 
@@ -1415,6 +1416,10 @@ int UltrabolicEffect::resizeEdgesAt(Window *window, const QPointF &point) const
     }
 
     const double margin = std::min(7.0, std::min(drawn.width(), drawn.height()) / 4.0);
+    // Client-side decorations draw their own titlebar at the top edge. Keep a
+    // very small top resize strip there so a titlebar drag still reaches the
+    // client and starts a native move.
+    const double topMargin = window->decoration() ? margin : std::min(2.0, margin);
     int edges = 0;
     if (point.x() - drawn.left() <= margin) {
         edges |= ResizeLeft;
@@ -1422,7 +1427,7 @@ int UltrabolicEffect::resizeEdgesAt(Window *window, const QPointF &point) const
     if (drawn.right() - point.x() <= margin) {
         edges |= ResizeRight;
     }
-    if (point.y() - drawn.top() <= margin) {
+    if (point.y() - drawn.top() <= topMargin) {
         edges |= ResizeTop;
     }
     if (drawn.bottom() - point.y() <= margin) {

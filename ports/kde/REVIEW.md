@@ -83,6 +83,10 @@ runtime evidence are in [`TODO.md`](TODO.md); the short version:
 - **Window menu / custom titlebar commands.** The default double-click and
   drag path work; right-click menus and user-configured mouse commands on a
   scaled window are unverified.
+- **CSD native-move takeover does not start on Pinta.** The forwarded press
+  reaches the client path but Pinta never calls `xdg_toplevel.move`; Alt+drag
+  works. The delivered surface-local coordinate differs from the frame-local
+  expectation, so the CSD input transform needs a dedicated fix.
 - **KWin snapping/edge outlines** are bypassed while a pointer move is taken
   over; the effect consumes motion at the `Effects` filter weight.
 - **Touch remapping** is implemented (code-only; the nest has no touch
