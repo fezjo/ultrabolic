@@ -129,6 +129,7 @@ impl CardKind {
 
 struct App {
     window: gtk::Window,
+    main_loop: glib::MainLoop,
     provider: Provider,
     css: gtk::CssProvider,
     view: RefCell<ViewModel>,
@@ -188,13 +189,14 @@ fn initial_size() -> (f64, f64) {
 impl App {
     fn new(
         window: gtk::Window,
+        main_loop: glib::MainLoop,
         provider: Provider,
         css: gtk::CssProvider,
         view: ViewModel,
         system_theme: DesignTheme,
         target: Option<i32>,
-        instance_lock: Option<PathBuf>,
     ) -> Self {
+        let instance_lock = target.and_then(Self::lock_path);
         let initial = initial_size();
         let glyphs = window
             .pango_context()
@@ -203,6 +205,7 @@ impl App {
             .any(|family| family.name().as_str().contains("Nerd Font"));
         Self {
             window,
+            main_loop,
             provider,
             css,
             view: RefCell::new(view),
@@ -545,12 +548,23 @@ impl App {
         self.window.queue_resize();
     }
 
+    fn close(&self) {
+        if let Some(path) = self.instance_lock.as_ref() {
+            let own = std::process::id().to_string();
+            if fs::read_to_string(path).is_ok_and(|pid| pid.trim() == own) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        self.window.destroy();
+        self.main_loop.quit();
+    }
+
     fn check_life(&self) -> bool {
         let Some(target) = self.target else {
             return true;
         };
         if !PathBuf::from(format!("/proc/{target}")).exists() {
-            self.window.close();
+            self.close();
             return false;
         }
         if let Some(path) = self.instance_lock.as_ref() {
@@ -558,7 +572,7 @@ impl App {
             match fs::read_to_string(path) {
                 Ok(pid) if pid.trim() == own => {}
                 Ok(pid) if PathBuf::from(format!("/proc/{}", pid.trim())).exists() => {
-                    self.window.close();
+                    self.close();
                     return false;
                 }
                 _ => {
@@ -644,7 +658,7 @@ impl App {
         let content = match &*view {
             ViewModel::Job(job) => Some(JobContent {
                 name: job.process.clone(),
-                subtitle: None,
+                subtitle: Some(job.details.path.clone()),
                 mark: job_mark(job, self.glyphs),
                 status: job.status_label(),
                 right: format_duration(job.elapsed),
@@ -1125,11 +1139,23 @@ fn install(app: &Rc<App>) {
     }
 
     {
-        let window = app.window.clone();
+        let weak = Rc::downgrade(app);
+        app.window.connect_close_request(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.close();
+            }
+            glib::Propagation::Stop
+        });
+    }
+
+    {
+        let weak = Rc::downgrade(app);
         let key = gtk::EventControllerKey::new();
         key.connect_key_pressed(move |_, keyval, _, _| {
             if keyval == gdk::Key::Escape {
-                window.close();
+                if let Some(app) = weak.upgrade() {
+                    app.close();
+                }
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
@@ -1222,8 +1248,8 @@ fn configure_window(window: &gtk::Window) {
 }
 
 fn build_app(window: gtk::Window, options: Options) {
+    let main_loop = glib::MainLoop::new(None, false);
     let target = options.pid;
-    let instance_lock = target.and_then(App::lock_path);
     let provider = Provider::new(options);
     let view = provider.snapshot();
 
@@ -1239,27 +1265,15 @@ fn build_app(window: gtk::Window, options: Options) {
     let system_theme = widget_theme::current();
     let app = Rc::new(App::new(
         window,
+        main_loop,
         provider,
         css,
         view,
         system_theme,
         target,
-        instance_lock,
     ));
     if let Some(path) = app.instance_lock.as_ref() {
         let _ = fs::write(path, std::process::id().to_string());
-    }
-    {
-        let lock = app.instance_lock.clone();
-        app.window.connect_destroy(move |_| {
-            if let Some(path) = lock.as_ref() {
-                if let Ok(text) = fs::read_to_string(path) {
-                    if text.trim() == std::process::id().to_string() {
-                        let _ = fs::remove_file(path);
-                    }
-                }
-            }
-        });
     }
     install(&app);
 
@@ -1281,6 +1295,7 @@ fn build_app(window: gtk::Window, options: Options) {
     app.render();
     app.window.present();
     start_timers(&app);
+    app.main_loop.run();
 }
 
 fn main() {
@@ -1310,10 +1325,5 @@ fn main() {
 
     let window = gtk::Window::new();
     configure_window(&window);
-    build_app(window.clone(), options);
-
-    let main_loop = glib::MainLoop::new(None, false);
-    let quit_loop = main_loop.clone();
-    window.connect_destroy(move |_| quit_loop.quit());
-    main_loop.run();
+    build_app(window, options);
 }

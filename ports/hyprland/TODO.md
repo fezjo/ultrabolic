@@ -174,6 +174,12 @@ below are open.
       changes.
 - [x] **A widget could become tiled.** The supervision tick now forces a slot
       widget back to floating before pinning and resizing it.
+- [x] **Closed terminal cards leaked their process.** `terminal-gtk` called
+      `GtkWindow::close()` when its target disappeared or a newer card took its
+      lock. That closed the surface but kept the app alive: the window reference
+      prevented the `destroy` signal, so the main loop never quit and the lock
+      file stayed behind. The card now destroys the window and quits its own
+      main loop, and removes its lock.
 
 ## Review leftovers
 
