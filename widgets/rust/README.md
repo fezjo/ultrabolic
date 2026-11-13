@@ -1,19 +1,21 @@
 # Rust terminal widget
 
-Two frontends over one data model:
+A GTK4 frontend over one data model:
 
 ```
 crates/widget-core/     data only: /proc, job state, git, progress, CLI
 crates/widget-design/   semantic colours, relative metrics, symbols, theme palettes
+crates/widget-gtk/      shared GTK helpers: slot-authoritative clip, width clamp, text fit
 crates/widget-theme/    GTK/Gsettings light/dark detection and live switching
 crates/terminal-gtk/    GTK4 widget frontend
-crates/terminal-pango/  Cairo + Pango custom-drawn frontend
 crates/music-core/      provider-agnostic MPRIS now-playing backend (no UI)
+crates/music-gtk/       GTK4 now-playing frontend over music-core
 ```
 
-There are no window sizes or font sizes in `widget-core`. The frontends derive
-every size from the logical size the compositor actually allocates; the compact
-and hover-expanded cards are the same component at different sizes.
+There are no window sizes or font sizes in `widget-core`. The frontend derives
+every size from the logical size the compositor actually allocates. The
+terminal card reuses one component at compact and hover-expanded sizes; the
+music card keeps a fixed size.
 
 ## Build and test
 
@@ -35,7 +37,7 @@ mise run widgets:check
 
 ```bash
 # show the data model without opening a window
-cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-pango -- --demo running --dump
+cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo running --dump
 
 # compact job card (GTK4 is the current default)
 cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo running
@@ -50,9 +52,6 @@ cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- \
 # scan the last output lines for 83% or 120/163
 cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --log /tmp/job.log
 ```
-
-The same options work with `-p terminal-pango`. GTK4 is the current default;
-Pango remains available as the alternative renderer.
 
 `--pid` is optional when launched by the compositor: `ULTRABOLIC_WIDGET_PID` is
 used as the default. `ULTRABOLIC_JOB_STATE` and `ULTRABOLIC_WIDGET_LOG` work the
@@ -79,7 +78,7 @@ does not run off the stash edge; the widget itself only requests the size.
 
 ## Theme
 
-The frontends follow the desktop light/dark preference live:
+The card follows the desktop light/dark preference live:
 
 - `GtkSettings` (`gtk-theme-name`, `gtk-application-prefer-dark-theme`)
 - `org.gnome.desktop.interface color-scheme`
@@ -88,8 +87,8 @@ The frontends follow the desktop light/dark preference live:
 For testing or standalone use, override it:
 
 ```bash
-WIDGET_THEME=light cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-pango -- --demo running
-WIDGET_THEME=dark  cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-pango -- --demo running
+WIDGET_THEME=light cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo running
+WIDGET_THEME=dark  cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo running
 ```
 
 `WIDGET_THEME` is static for the process; without it, the card changes as the
@@ -97,9 +96,10 @@ system theme changes.
 
 ## Startup
 
-Both frontends use a plain `GtkWindow` with `gtk::init()` and a `glib::MainLoop`
-instead of `GtkApplication`, and default to the Cairo GSK renderer. The app id
-is kept by setting the program name before GTK starts:
+The terminal card uses a plain `GtkWindow` with `gtk::init()` and a
+`glib::MainLoop` instead of `GtkApplication`, and defaults to the Cairo GSK
+renderer. The music card uses GTK's default renderer. The app id is kept by
+setting the program name before GTK starts:
 
 ```rust
 glib::set_prgname(Some("org.ultrabolic.TerminalWidget"));
@@ -151,10 +151,15 @@ of the running job:
 
 - editors: Vim, Neovim, Helix, Emacs, Nano, VS Code/Codium, Micro
 - the file name is the headline, with the file's directory above it (the same
-  path-stack idea as the shell card); the band shows the editor name and the
-  background logo is the editor mark
+  path-stack idea as the shell card); the directory uses a middle `head…tail`
+  split over up to two lines, and the file name keeps the remaining header
+  height; the band shows the editor name and the background logo is the editor
+  mark
+- names and the timer use suffix ellipsis; paths, branches, detail values and
+  output use middle ellipsis so their start and end stay visible
 - hover shows the command, full path, branch and started time (GTK)
-- an editor with no file argument keeps the normal job card
+- an editor with no file argument shows `untitled` and still uses the editor
+  card (Vim/Neovim/Helix opened on an empty buffer)
 
 The editor file is the first non-option argument of the process's command line,
 with `file:line[:column]` and `code --goto` handled, and it is resolved against
@@ -166,31 +171,120 @@ job card.
 cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo editor
 ```
 
-## Hover transition
+## Card requirements
 
-GTK animates the surface between compact and expanded over 150 ms and fades the
-detail block in over 140 ms on hover, out over 110 ms on leave. A pointer that
-merely lands on a newly created card does not expand it; the card requires
-actual movement after a short grace period, and it stays invisible until the
-compositor has applied the slot size.
+### Hover
 
-## Music backend
+- Only job and editor cards expand. Shell and placeholder cards are fixed.
+- The header keeps its compact height. Hover grows the card to 1.5x the
+  compact width, re-fits the headline at the wider width, and gives the extra
+  height to the details band below it. The tray height is measured from the
+  details it actually renders, so the header never grows into empty space.
+- The status, dot and timer keep their compact type size. Editor bands have
+  no timer row, so they size to the status line like the shell band. The headline is
+  re-fitted at the presented width, so a wider hover shows more of a long file
+  name and directory and re-splits its ellipsis; its height budget still comes
+  from the compact header.
+- The surface animates to the hover size over 150 ms; the details fade in over
+  140 ms and out over 110 ms. On leave the headline switches to the compact
+  layout first, then the surface animates back once, without rebuilding the CSS
+  or re-splitting the text for intermediate sizes.
+- Repeated or interrupted hover must return to the same compact size. The
+  compact base is never adopted from an animation frame; `settling` lasts until
+  the presented size matches the base.
+- A newly created card does not expand from the drag that created it. Hover is
+  armed 1.2 s after map, then requires real pointer motion; the compositor's
+  pin/scale motions are ignored.
+- The card stays invisible until the compositor has applied its rule slot, then
+  fades in.
 
-`music-core` is a GTK-free MPRIS backend. It works with any
-`org.mpris.MediaPlayer2.*` player, not just Spotify:
+### Ellipsis
+
+- Process names, editor file names and the timer use suffix ellipsis.
+- Directories, paths, branch names, detail values and output use middle
+  ellipsis so both the start and the end stay visible.
+- A detail value is split into a head, an ellipsis and a tail: the head starts
+  the value, the tail ends it, and the result may wrap to at most three lines.
+  This is a true middle truncation across lines, not Pango's last-line ellipsis.
+- Output is shown as up to three single lines, newest last, each
+  middle-ellipsized. Rows with empty values are hidden.
+
+### Resizing
+
+- The compositor slot is authoritative. No size in `widget-core` is a pixel
+  value; metrics come from the slot with
+  `unit = min(width / 480, height / 300)` clamped to 0.35–4.
+- The window reports a zero content minimum through the `Clip` container, with
+  a 96×110 logical minimum. After a collapse the minimum is restored so a later
+  slot change can shrink the card.
+- Text is fitted against the presented width, so hover re-splits long paths and
+  wrapping. Header heights and the status/timer sizes come from the compact
+  size, so the header does not scale with the card.
+- Relative sizes and thresholds are used throughout; fixed pixel floors are
+  limited to a few logical readability minimums.
+
+### Lifetime
+
+- One card per terminal: `$XDG_RUNTIME_DIR/ultrabolic/terminal-widget-<pid>.pid`
+  holds the active card. A newer card takes over and the older card exits
+  within about 4 s.
+- A card checks its target terminal every 4 s and exits when the terminal is
+  gone.
+- The lock file is removed on window destroy. The card also exits when the
+  compositor closes its window.
+
+### Performance
+
+- Idle cost is about **0.05% CPU** for a pinned 160×110 job card (measured
+  release build). Stale cards from older builds were the cause of high totals;
+  the lifetime rules above keep the count at one per terminal.
+- Idle timers are one 2 s poll: jobs compare and update every poll; shell,
+  editor and placeholder views every 6 s. There is no separate size watcher;
+  presented-size changes are checked on the poll. Fade and size animations stop
+  when they finish.
+- The elapsed clock updates with the poll (every 2 s), not once per second.
+- The CSS is rebuilt only when its string changes; the window title is set only
+  when it changes.
+- Release builds use thin LTO, one codegen unit, `panic = "abort"` and
+  stripping. The terminal card uses the Cairo GSK renderer unless the user sets
+  `GSK_RENDERER`; the music card uses GTK's default renderer. Binary, RSS and
+  startup numbers are in `COMPARISON.md`.
+
+### Data sources
+
+Live `/proc` cards have the command and working directory, but no progress or
+output: a terminal's foreground process writes to its PTY, and the widget
+cannot read the terminal's scrollback. Progress and output require `--state`
+(the job wrapper) or `--log`; `--demo` shows both without a session bus.
+
+## Music widget
+
+`music-core` is a GTK-free MPRIS backend and `music-gtk` renders it. Both work
+with any `org.mpris.MediaPlayer2.*` player, not just Spotify:
 
 ```bash
+# GTK4 now-playing card
+cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk
+
+# fake metadata and generated artwork, no session bus needed
+cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk -- --demo
+
+# choose a player and dump the model without opening a window
+cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk -- --player spotify --dump
 cargo run --manifest-path widgets/rust/Cargo.toml -p music-core --bin music-dump -- --dump
-cargo run --manifest-path widgets/rust/Cargo.toml -p music-core --bin music-dump -- --player spotify --dump
-cargo run --manifest-path widgets/rust/Cargo.toml -p music-core --bin music-dump -- --dump --action play-pause
 ```
 
-It exposes `NowPlaying` / `PlayerState` and a `MusicSource` trait; the frontend
-owns artwork download and rendering. There is no Rust music frontend yet, so
-Spotify is still the Python widget.
+The card shows a provider mark, cover art, title, artist, album, state, position,
+duration and previous / play-pause / next controls. Click or drag the seek bar
+to move the player; the speaker button opens the volume popover.
+Paused and stopped players dim the whole card. Artwork is downloaded and cached
+by the frontend; `music-core` exposes only the URL and a stable cache key.
+
+See [`crates/music-gtk/README.md`](crates/music-gtk/README.md) for the rule
+example, artwork behaviour and limitations.
 
 ## Status
 
-Both frontends are complete. **GTK4 is the current default** because it starts
-faster and uses less memory for the full job card. Pango remains in the tree as
-the smaller custom-drawing alternative; do not delete it.
+The GTK4 terminal frontend is complete and is the terminal widget. It shares
+its GTK helpers through `widget-gtk`. The music widget has a GTK4 frontend
+(`music-gtk`).

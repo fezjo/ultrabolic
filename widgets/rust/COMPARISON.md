@@ -89,11 +89,12 @@ Verified in nested Umbriel:
 - compact job card, light and dark
 - hover-expanded job card, light and dark
 - shell path stack for a real foot/fish terminal
-- hover: 480×300 → 720×539 → restored 480×300; width is 1.5×, the headline
-  keeps its compact height, and the tray is sized to its content
+- hover: 480×300 → 720×516 → restored 480×300; width is 1.5×, the header
+  keeps its compact height, its text re-fits to the wider card, and the tray is
+  sized to its content
 - editor card: file name headline, directory above it, editor label in the
   band, editor mark and hover details
-- detail values up to three lines, middle ellipsis; output three
+- detail values split head…tail over up to three lines; output three
   middle-ellipsized lines; names and timer suffix ellipsis
 - edge pin: compact right edge 1280 / 1280
 - no-branch job: STARTED left-aligned under COMMAND/PATH
