@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rust terminal widget — GTK4 vs Pango</title>
+  <style>
+    :root { color-scheme: dark; --page:#0b0d10; --panel:#12161d; --line:#252c37; --text:#e9eef6; --muted:#8b97a8; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:28px; background:var(--page); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    h1 { font-size:22px; margin:0 0 6px; letter-spacing:-0.02em; }
+    h2 { font-size:13px; margin:32px 0 12px; color:var(--muted); text-transform:uppercase; letter-spacing:0.14em; }
+    p { margin:0; color:var(--muted); font-size:13px; line-height:1.5; max-width:90ch; }
+    p b { color:var(--text); }
+    .scope { margin-top:10px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--muted); font-size:12px; }
+    table { width:100%; border-collapse:collapse; margin-top:12px; font-size:13px; }
+    th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:0.1em; font-weight:600; }
+    td:first-child { color:var(--muted); }
+    td.num { font-family:ui-monospace,monospace; white-space:nowrap; }
+    .win { color:#4ade80; font-weight:700; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+    figure { margin:0; padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--panel); }
+    figcaption { margin-top:10px; color:var(--muted); font-size:12px; }
+    figcaption b { color:var(--text); }
+    img { display:block; width:100%; height:auto; border-radius:12px; background:#090b0e; box-shadow:0 14px 45px rgba(0,0,0,.42); }
+    .compact img { max-width:480px; }
+    .wide img { max-width:643px; }
+    .note { margin-top:18px; color:var(--muted); font-size:12px; line-height:1.5; }
+    .note b { color:var(--text); }
+    code { color:#c9d4e2; }
+  </style>
+</head>
+<body>
+  <h1>Rust terminal widget — GTK4 vs Pango</h1>
+  <p>
+    Both are standalone Wayland clients over the same data/design core. The table is from a
+    nested headless Umbriel, release builds, warm runs, time from spawn to window appearing.
+  </p>
+  <div class="scope">
+    <b>Scope:</b> terminal only. <code>music-core</code> is a provider-agnostic MPRIS backend, but it
+    has no Rust frontend yet; Spotify is still the Python widget. There is no four-way Spotify comparison.
+  </div>
+
+  <h2>Measurements</h2>
+  <table>
+    <thead><tr><th></th><th>GTK4</th><th>Pango</th><th>Python</th></tr></thead>
+    <tbody>
+      <tr><td>Shared core + design + theme</td><td class="num">1,406 lines</td><td class="num">1,406 lines</td><td class="num">—</td></tr>
+      <tr><td>Frontend lines</td><td class="num">2,091</td><td class="num">1,458</td><td class="num">~1,000</td></tr>
+      <tr><td>Shipping total</td><td class="num">3,497 lines</td><td class="num">2,864 lines</td><td class="num">~1,000</td></tr>
+      <tr><td>Release binary</td><td class="num">2.15 MB</td><td class="num">2.11 MB</td><td class="num">needs Python/GI</td></tr>
+      <tr><td>RSS, placeholder</td><td class="num">45.0–45.3 MB</td><td class="num">44.7–44.9 MB</td><td class="num">—</td></tr>
+      <tr><td>RSS, demo job card</td><td class="num">50.6–50.9 MB</td><td class="num">50.9–51.1 MB</td><td class="num">99.1–99.4 MB</td></tr>
+      <tr><td>Startup, placeholder</td><td class="num">89.3 ms</td><td class="num">88.4 ms</td><td class="num">—</td></tr>
+      <tr><td>Startup, demo job card</td><td class="num win">118.5 ms</td><td class="num">210.4 ms</td><td class="num">313–326 ms</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Light theme</h2>
+  <div class="grid compact">
+    <figure>
+      <img src="comparison/gtk-light.png" alt="GTK4 light theme card" />
+      <figcaption><b>GTK4.</b> 480×300. Dot colour is the status accent.</figcaption>
+    </figure>
+    <figure>
+      <img src="comparison/pango-light.png" alt="Pango light theme card" />
+      <figcaption><b>Pango.</b> 480×300. Same band hierarchy and palette.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Dark theme</h2>
+  <div class="grid compact">
+    <figure>
+      <img src="comparison/gtk-dark.png" alt="GTK4 dark theme card" />
+      <figcaption><b>GTK4.</b> 480×300.</figcaption>
+    </figure>
+    <figure>
+      <img src="comparison/pango-dark.png" alt="Pango dark theme card" />
+      <figcaption><b>Pango.</b> 480×300.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Hover expanded</h2>
+  <div class="grid wide">
+    <figure>
+      <img src="comparison/gtk-hover.png" alt="GTK4 expanded card" />
+      <figcaption><b>GTK4.</b> 643×570. Command and path own lines; branch + started share one line.</figcaption>
+    </figure>
+    <figure>
+      <img src="comparison/pango-hover.png" alt="Pango expanded card" />
+      <figcaption><b>Pango.</b> 643×570. Same content and alignment.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Shell idle card</h2>
+  <div class="grid compact">
+    <figure>
+      <img src="comparison/gtk-shell.png" alt="GTK4 shell card" />
+      <figcaption><b>GTK4.</b> Real foot/fish session: <code>~/src</code> + <code>/ultrabolic</code>, full branch footer.</figcaption>
+    </figure>
+    <figure>
+      <img src="comparison/pango-shell.png" alt="Pango shell card" />
+      <figcaption><b>Pango.</b> Same data, same path-stack hierarchy and fish symbol.</figcaption>
+    </figure>
+  </div>
+
+  <p class="note">
+    <b>Latency:</b> direct IPC polling, warm runs. GTK4 is the current winner at 118.5 ms for
+    the real job card; Pango is 210.4 ms because its first frame still lays out several complete
+    card text sets for the band fit. The compositor/GTK floor is ~78 ms, so GTK adds ~41 ms of
+    card work. Python rows are the earlier CLI-poll measurements and are not directly comparable.
+  </p>
+  <p class="note">
+    <b>Code:</b> Pango wins on lines (1,458 vs 2,091) and is easier to draw custom content with.
+    GTK4 wins on measured startup and keeps native widget behavior. Both are ~48 MB leaner in RSS
+    than the Python widget.
+  </p>
+</body>
+</html>
