@@ -48,16 +48,19 @@ namespace ultrabolic {
             const double deviceScale = context.monitor->m_scale;
             const double padding     = 1.0 / deviceScale;
 
+            // The source canvas covers `inputBox` plus one device pixel of
+            // padding. Hyprland hands the transformer only the slice of the
+            // window that the monitor shows; the destination must therefore be
+            // `outputBox` (that slice in drawn coordinates), not the full drawn
+            // box. Stretching the slice over the full box made content grow
+            // vertically as a window was dragged past the top/bottom edge.
             const CBox outputCanvas = Render::pixelBoxForLogical(context.outputBox.copy().expand(padding), deviceScale);
-            const CBox outputBox    = transformedExtents(context.currentBox).copy().scale(deviceScale);
-            if (outputCanvas.empty() || outputBox.empty())
+            if (outputCanvas.empty())
                 return in;
 
             auto output = g_pHyprRenderer->getWorkBuffer(ctx, outputCanvas.size());
             if (!output)
                 return {.framebuffer = in.framebuffer, .box = in.box, .success = false};
-
-            const CBox localOutputBox = outputBox.copy().translate(-outputCanvas.pos());
 
             if (!g_pHyprRenderer->glBackend())
                 return in;
@@ -78,7 +81,8 @@ namespace ultrabolic {
             const auto   sourceTexture = in.framebuffer->getTexture();
             const auto   savedMin      = sourceTexture->minFilter;
             const auto   savedMag      = sourceTexture->magFilter;
-            const double minification  = outputBox.w / std::max(1.0, windowFieldBox(m_window.lock()).w * deviceScale);
+            const CBox   localOutputBox = context.outputBox.copy().scale(deviceScale).translate(-outputCanvas.pos());
+            const double minification  = localOutputBox.w / std::max(1.0, static_cast<double>(in.box.w));
             if (minification < 0.95) {
                 // The client renders at 1x; a mip chain cannot add detail, but it
                 // turns the downscale into a box filter instead of sparse
