@@ -102,12 +102,16 @@ for the tested session. For a normal Plasma login, either run
 then `mise run kde:tty`). Use `mise run kde:tty --isolated` for a throwaway
 config under `/tmp/ultrabolic-tty`, or `--no-launch` to only prepare it.
 
-The session is launched by `scripts/run-session`: it uses
-`/tmp/ultrabolic-tty/runtime` as `XDG_RUNTIME_DIR` and a private D-Bus bus, so
-it does not share `wayland-*` sockets or D-Bus names with Hyprland, Umbriel or
-another Plasma session. `kde:state`, `kde:reload`, `kde:on` and `kde:off`
-follow that session's bus. Use `mise run session status kde` and
-`mise run session stop kde` to manage it.
+The session is launched by `scripts/run-session`: it gets a private
+`XDG_RUNTIME_DIR` (behind the `/tmp/ultrabolic-tty/runtime` symlink) and a
+private D-Bus bus, so it does not share `wayland-*` sockets or D-Bus names with
+Hyprland, Umbriel or another Plasma session. `kde:state`, `kde:reload`,
+`kde:on` and `kde:off` follow that session's bus. Manage it with:
+
+```bash
+mise run session status --state /tmp/ultrabolic-tty kde
+mise run session stop --state /tmp/ultrabolic-tty kde
+```
 
 The underlying scripts are in `ports/kde/dev/`:
 

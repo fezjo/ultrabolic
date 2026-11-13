@@ -28,7 +28,14 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 STATE=${ULTRABOLIC_NEST_STATE:-${XDG_RUNTIME_DIR:-/tmp}/ultrabolic-nest}
 BUILD=${ULTRABOLIC_BUILD:-$ROOT/build-kde}
-HOST_WAYLAND=${WAYLAND_DISPLAY:-}
+REAL_RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+HOST_WAYLAND=
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    case "$WAYLAND_DISPLAY" in
+    /*) HOST_WAYLAND=$WAYLAND_DISPLAY ;;
+    *) HOST_WAYLAND=$REAL_RUNTIME/$WAYLAND_DISPLAY ;;
+    esac
+fi
 HOST_DISPLAY=${DISPLAY:-}
 SOCKET=wayland-ultrabolic
 WIDTH=${NEST_WIDTH:-1280}

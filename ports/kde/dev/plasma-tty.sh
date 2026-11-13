@@ -6,10 +6,16 @@
 # Run this from the VT you want to use (for example Ctrl+Alt+F5), not from a
 # terminal inside an existing graphical session. KWin needs DRM master; a
 # nested or live compositor keeps it until you switch away.
+#
+# The session is launched by scripts/run-session: it gets its own runtime
+# directory and private D-Bus bus, so it does not share wayland-* sockets or
+# D-Bus names with Hyprland, Umbriel or another Plasma session.
+
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 BUILD=${ULTRABOLIC_BUILD:-$ROOT/build-kde}
+STATE=${ULTRABOLIC_TTY_STATE:-/tmp/ultrabolic-tty}
 ISOLATED=0
 FAKE_INPUT=0
 NO_LAUNCH=0
@@ -35,15 +41,13 @@ done
 # does, but keeping the script self-contained avoids a half-set-up session.
 ULTRABOLIC_BUILD="$BUILD" "$ROOT/ports/kde/dev/install-user.sh" >/dev/null
 
-export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=KDE
 export XDG_SESSION_DESKTOP=KDE
-export QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}:/usr/lib/qt6/plugins"
 [ "$FAKE_INPUT" = 1 ] && export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
 
 if [ "$ISOLATED" = 1 ]; then
-    export XDG_CONFIG_HOME=${ULTRABOLIC_TTY_CONFIG:-/tmp/ultrabolic-tty/config}
+    export XDG_CONFIG_HOME=${ULTRABOLIC_TTY_CONFIG:-$STATE/config}
     mkdir -p "$XDG_CONFIG_HOME/ultrabolic"
     kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled true
     if [ ! -f "$XDG_CONFIG_HOME/ultrabolic/config.toml" ]; then
@@ -62,15 +66,19 @@ else
     kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled true
 fi
 
+launch=("$ROOT/scripts/run-session" kde --state "$STATE")
+[ "$ISOLATED" = 1 ] && launch+=(--config-home "$XDG_CONFIG_HOME")
+[ "$FAKE_INPUT" = 1 ] && launch+=(--env KWIN_WAYLAND_NO_PERMISSION_CHECKS=1)
+
 if [ "$NO_LAUNCH" = 1 ]; then
     cat <<EOF
 Plasma session configured.
-  XDG_CONFIG_HOME=$XDG_CONFIG_HOME
-  XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR
-  QT_PLUGIN_PATH=$QT_PLUGIN_PATH
-Switch to the target VT and launch:
-  /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland
+  state=$STATE
+  XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+  runtime=$STATE/runtime (symlink; the dry run prints the real path)
+Dry run:
 EOF
+    "${launch[@]}" --dry-run
     exit 0
 fi
 
@@ -86,5 +94,5 @@ EOF
     ;;
 esac
 
-echo "starting Plasma/Wayland on $(tty) with the ultrabolic effect enabled"
-exec /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland
+echo "starting Plasma/Wayland on $(tty) in $STATE (private runtime and D-Bus)"
+exec "${launch[@]}" -- "$@"

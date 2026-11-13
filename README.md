@@ -20,6 +20,23 @@ mise run kde:test              # KWin field-math tests
 mise run umbriel:build         # Umbriel layout patch
 ```
 
+## Running sessions
+
+Each compositor can run in its own `XDG_RUNTIME_DIR` and private D-Bus session,
+so several of them can be up at once without sharing `wayland-*` sockets or
+D-Bus names:
+
+```bash
+mise run session hypr --nested            # inside the current Wayland session
+mise run session kwin --nested --detach   # bare nested KWin
+mise run session umbriel --detach         # full DRM session from a text VT
+mise run session list
+mise run session stop kwin
+```
+
+See [docs/development/sessions.md](docs/development/sessions.md) for the state
+layout, the Hyprland systemd/D-Bus publication hook and troubleshooting.
+
 ## Repository map
 
 ```
@@ -32,6 +49,9 @@ docs/                    specifications, port rules, status, history
 
 common/                  shared, implementation-neutral code and docs
   test-client/           Wayland test-pattern client, virtual pointer, window capture
+
+scripts/
+  run-session            isolated compositor sessions (runtime, D-Bus, state)
 
 ports/
   hyprland/              Hyprland plugin (C++), dev scripts, live/unit tests
@@ -57,6 +77,8 @@ Start with [docs/README.md](docs/README.md) for the document map.
   port must handle.
 - [debugging-interaction-bugs.md](docs/development/debugging-interaction-bugs.md)
   — reproduce first; the first-pixel drag case study.
+- [sessions.md](docs/development/sessions.md) — isolated compositor sessions,
+  `run-session`, and the systemd/D-Bus environment hook.
 - [Hyprland plan](ports/hyprland/PLAN.md) and [Hyprland TODO](ports/hyprland/TODO.md).
 - [KDE TODO](ports/kde/TODO.md) and [Umbriel TODO](ports/umbriel/TODO.md).
 

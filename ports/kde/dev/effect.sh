@@ -8,21 +8,25 @@
 set -euo pipefail
 
 STATE=${ULTRABOLIC_NEST_STATE:-${XDG_RUNTIME_DIR:-/tmp}/ultrabolic-nest}
+# `kde:tty` and `scripts/run-session kde` keep their bus under this state dir.
+TTY_STATE=${ULTRABOLIC_TTY_STATE:-/tmp/ultrabolic-tty}
 COMMAND=${1:-state}
 shift || true
 
-if [ -s "$STATE/bus" ]; then
-    # A nest bus file exists, so this command is meant for the nest. Never fall
-    # back to the live session when the nest call fails for another reason
-    # (a stopped compositor, a missing effect): the live session must not be
-    # touched by mistake.
-    if DBUS_SESSION_BUS_ADDRESS="$(cat "$STATE/bus")" \
-        qdbus6 org.kde.KWin /Ultrabolic "org.kde.kwin.ultrabolic.$COMMAND" "$@"; then
-        exit 0
+for candidate in "$STATE" "$TTY_STATE"; do
+    if [ -s "$candidate/bus" ]; then
+        # A session bus file exists, so this command is meant for that session.
+        # Never fall back to the live session when the call fails for another
+        # reason (a stopped compositor, a missing effect): the live session
+        # must not be touched by mistake.
+        if DBUS_SESSION_BUS_ADDRESS="$(cat "$candidate/bus")" \
+            qdbus6 org.kde.KWin /Ultrabolic "org.kde.kwin.ultrabolic.$COMMAND" "$@"; then
+            exit 0
+        fi
+        echo "session D-Bus call failed; see $candidate/session.log or $candidate/kwin.log" >&2
+        exit 1
     fi
-    echo "nest D-Bus call failed; see $STATE/kwin.log" >&2
-    exit 1
-fi
+done
 
 if qdbus6 org.kde.KWin /Ultrabolic "org.kde.kwin.ultrabolic.$COMMAND" "$@" 2>/dev/null; then
     exit 0

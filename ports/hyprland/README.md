@@ -48,6 +48,36 @@ which is the good failure mode.
 unreachable from a shell. The plugin registers a hyprctl command instead, which
 sits alongside `monitors`, `clients` and the rest.
 
+## Session
+
+Hyprland started from a bare TTY does not update the `systemd --user` or D-Bus
+activation environment. D-Bus activated applications then keep the socket name
+of a previous compositor and open on a dead or different display. Install the
+session hook and call it from `hyprland.lua`:
+
+```bash
+mise run hypr:install-session-env
+```
+
+```lua
+hl.on("hyprland.start", function()
+  hl.exec_cmd("$HOME/.config/hypr/session-env.sh")
+end)
+hl.on("hyprland.shutdown", function()
+  hl.exec_cmd("$HOME/.config/hypr/session-env.sh --clear")
+end)
+```
+
+To run Hyprland with its own runtime directory and private D-Bus bus (useful
+next to another compositor):
+
+```bash
+mise run hypr:session              # full DRM/VT session, from a text VT
+mise run hypr:session --nested     # inside the current Wayland session
+mise run session status hypr
+mise run session exec hypr -- hyprctl monitors
+```
+
 ## Commands
 
 ```bash

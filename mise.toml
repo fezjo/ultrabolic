@@ -30,7 +30,7 @@ description = "Disable the effect in the current user's kwinrc"
 run = "kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled false"
 
 [tasks."kde:tty"]
-description = "Set up and start Plasma/Wayland on the current text VT"
+description = "Start Plasma/Wayland on the current text VT in an isolated runtime + D-Bus"
 depends = ["kde:install"]
 run = "ports/kde/dev/plasma-tty.sh"
 
@@ -127,6 +127,34 @@ run = "ports/hyprland/hypr-ctl.sh reload"
 [tasks."hypr:damage"]
 description = "Damage all monitors to force a redraw"
 run = "ports/hyprland/hypr-ctl.sh damage"
+
+[tasks."hypr:session"]
+description = "Run Hyprland in an isolated runtime + private D-Bus (DRM/VT, or --nested)"
+run = "ports/hyprland/dev/session.sh"
+
+[tasks."hypr:install-session-env"]
+description = "Install the systemd/D-Bus session hook to ~/.config/hypr/session-env.sh"
+run = "install -Dm755 ports/hyprland/dev/session-env.sh ~/.config/hypr/session-env.sh"
+
+# ── isolated compositor sessions ──────────────────────────────────────────
+#
+# Every session gets its own XDG_RUNTIME_DIR and private D-Bus bus, so several
+# compositors can run at once without sharing wayland-* sockets or D-Bus names.
+#
+#   mise run session hypr --nested
+#   mise run session kwin --nested --detach
+#   mise run session umbriel --detach
+#   mise run session list
+#   mise run session exec kwin -- foot
+#   mise run session stop kwin
+
+[tasks."session"]
+description = "Run a compositor isolated (run-session hypr|kde|kwin|umbriel|niri)"
+run = "scripts/run-session"
+
+[tasks."session:install"]
+description = "Copy scripts/run-session to ~/.local/bin/run-session"
+run = "install -Dm755 scripts/run-session ~/.local/bin/run-session"
 
 # ── live tests ─────────────────────────────────────────────────────────────
 
@@ -246,7 +274,7 @@ description = "Nested smoke test: float a terminal into the stash and screenshot
 run = "ports/umbriel/dev/smoke.sh"
 
 [tasks."umbriel:session"]
-description = "Run Umbriel as a full DRM/VT session (not nested); start from a text VT"
+description = "Run Umbriel as a full DRM/VT session (not nested) in an isolated runtime + D-Bus"
 depends = ["umbriel:build"]
 run = "ports/umbriel/dev/session.sh"
 
