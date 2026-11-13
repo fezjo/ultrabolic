@@ -153,6 +153,9 @@ const SVELTE: char = '\u{e8b7}';
 const REACT: char = '\u{e7ba}';
 const GODOT: char = '\u{e7ee}';
 const BLENDER: char = '\u{e766}';
+const SPOTIFY: char = '\u{f1bc}';
+const FIREFOX: char = '\u{f269}';
+const CHROME: char = '\u{f268}';
 
 /// Program name to Nerd Font glyph. Prefix rules catch versioned and
 /// subcommand binaries (`python3.12`, `cargo-nextest`, `docker-compose`);
@@ -338,6 +341,32 @@ pub fn job_mark(job: &JobView, glyphs: bool) -> JobMark {
         return JobMark::Monogram(first.to_ascii_uppercase());
     }
     JobMark::Status(status_glyph(job))
+}
+
+/// Nerd Font glyph for a now-playing provider key, if one is known.
+///
+/// Provider keys come from `music-core` (`spotify`, `firefox`, `chromium`, ...).
+/// Unknown providers fall back to a monogram in [`provider_mark`].
+pub fn provider_glyph(key: &str) -> Option<char> {
+    match key {
+        "spotify" => Some(SPOTIFY),
+        "firefox" => Some(FIREFOX),
+        "chromium" | "chrome" => Some(CHROME),
+        _ => None,
+    }
+}
+
+/// Resolve the faint mark painted behind a now-playing card's text.
+pub fn provider_mark(key: &str, glyphs: bool) -> JobMark {
+    if glyphs {
+        if let Some(glyph) = provider_glyph(key) {
+            return JobMark::Glyph(glyph);
+        }
+    }
+    if let Some(first) = key.trim().chars().find(|c| c.is_alphanumeric()) {
+        return JobMark::Monogram(first.to_ascii_uppercase());
+    }
+    JobMark::Status('●')
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -594,6 +623,15 @@ mod tests {
             details: widget_core::Details::default(),
             output: Vec::new(),
         }
+    }
+
+    #[test]
+    fn provider_marks_use_known_logos_then_monograms() {
+        assert_eq!(provider_glyph("spotify"), Some(SPOTIFY));
+        assert_eq!(provider_mark("spotify", true), JobMark::Glyph(SPOTIFY));
+        assert_eq!(provider_mark("spotify", false), JobMark::Monogram('S'));
+        assert_eq!(provider_mark("mpv", true), JobMark::Monogram('M'));
+        assert_eq!(provider_mark("", true), JobMark::Status('●'));
     }
 
     #[test]
