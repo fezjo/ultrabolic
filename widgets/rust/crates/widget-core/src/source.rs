@@ -125,12 +125,15 @@ fn load_state_view(path: &Path, options: &Options) -> Option<ViewModel> {
     });
     let state_cwd = raw.cwd.filter(|value| !value.is_empty()).map(PathBuf::from);
     // An exited PID may already belong to another process, so trust the cwd
-    // the wrapper recorded instead of reading that PID's cwd.
+    // the wrapper recorded instead of reading that PID's cwd. For a running
+    // job, prefer the job's own cwd over the terminal's and the state file's.
     let cwd = match job_state {
         JobState::Exited => state_cwd.or_else(|| options.cwd.clone()),
-        JobState::Running => pid
+        JobState::Running => raw
+            .pid
             .and_then(read_cwd)
             .or(state_cwd)
+            .or_else(|| options.pid.and_then(read_cwd))
             .or_else(|| options.cwd.clone()),
     };
     let output = raw.output.unwrap_or_default();
@@ -795,6 +798,31 @@ mod tests {
         )
         .unwrap();
         let view = load_state_view(&state, &Options::default()).unwrap();
+        let ViewModel::Job(job) = view else {
+            panic!("expected a job view");
+        };
+        assert_eq!(job.details.path, display_path(&dir));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn running_state_cwd_beats_the_terminal_pid_cwd() {
+        let dir = std::env::temp_dir().join(format!("widget-core-run-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("job.json");
+        std::fs::write(
+            &state,
+            format!(
+                r#"{{"id":"build","command":"sleep 5","state":"running","started":1000.0,"cwd":"{}"}}"#,
+                dir.display()
+            ),
+        )
+        .unwrap();
+        let options = Options {
+            pid: Some(std::process::id() as i32),
+            ..Options::default()
+        };
+        let view = load_state_view(&state, &options).unwrap();
         let ViewModel::Job(job) = view else {
             panic!("expected a job view");
         };

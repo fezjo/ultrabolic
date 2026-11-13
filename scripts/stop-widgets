@@ -1,27 +1,39 @@
 #!/bin/sh
-# Kill every terminal and music widget card, including stale cards without a
-# window, and clean the per-target lock files they leave behind.
+# Kill every Rust terminal and music widget card, including stale cards without
+# a window, and clean the per-target lock files they leave behind.
 
 names="terminal-gtk music-gtk"
+
+wait_gone() {
+    tries=0
+    while [ "$tries" -lt 40 ]; do
+        alive=0
+        for name in $names; do
+            pgrep -x "$name" >/dev/null 2>&1 && alive=1
+        done
+        [ "$alive" -eq 0 ] && return
+        sleep 0.05
+        tries=$((tries + 1))
+    done
+}
 
 for name in $names; do
     pkill -x "$name" 2>/dev/null || true
 done
-
-tries=0
-while [ "$tries" -lt 40 ]; do
-    alive=0
-    for name in $names; do
-        pgrep -x "$name" >/dev/null 2>&1 && alive=1
-    done
-    [ "$alive" -eq 0 ] && break
-    sleep 0.05
-    tries=$((tries + 1))
-done
+wait_gone
 
 for name in $names; do
     pkill -9 -x "$name" 2>/dev/null || true
 done
+wait_gone
+
+lock_name() {
+    case "$1" in
+        *terminal-widget-*) echo terminal-gtk ;;
+        *music-widget-*) echo music-gtk ;;
+        *) echo "" ;;
+    esac
+}
 
 for f in "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/terminal-widget-*.pid \
          "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/music-widget-*.pid \
@@ -29,7 +41,16 @@ for f in "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/terminal-widget-*.pid \
          /run/user/*/u/*/ultrabolic/music-widget-*.pid; do
     [ -f "$f" ] || continue
     pid=$(cat "$f" 2>/dev/null || true)
+    expected=$(lock_name "$f")
+    alive=0
     if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null || true)
+        state=$(awk '{ sub(/^.*\) /, ""); print $1 }' "/proc/$pid/stat" 2>/dev/null || true)
+        if [ "$comm" = "$expected" ] && [ "$state" != "Z" ]; then
+            alive=1
+        fi
+    fi
+    if [ "$alive" -eq 1 ]; then
         echo "live lock $f -> $pid"
     else
         rm -f "$f"

@@ -173,6 +173,7 @@ def parse_state_text(text):
         "finished": finished,
         "exit_code": exit_code,
         "duration": duration,
+        "cwd": _text(data.get("cwd")) or "",
     }
 
 
@@ -452,6 +453,7 @@ def dump_payload(state, error, state_path, now=None):
         "finished": None,
         "exit_code": None,
         "duration": None,
+        "cwd": None,
     }
     if state is not None:
         payload.update(state)

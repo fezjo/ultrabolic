@@ -69,14 +69,28 @@ duration_between() {
 
 json_escape() {
     printf '%s' "$1" | awk '
-        BEGIN { ORS = "" }
+        BEGIN {
+            ORS = ""
+            for (i = 1; i < 32; i++)
+                control[sprintf("%c", i)] = sprintf("\\u%04x", i)
+        }
         {
-            gsub(/\\/, "\\\\\\\\")
-            gsub(/"/, "\\\"")
-            gsub(/\t/, "\\t")
-            gsub(/\r/, "\\r")
-            if (NR > 1) printf "\\n"
-            printf "%s", $0
+            line = $0
+            out = ""
+            for (i = 1; i <= length(line); i++) {
+                c = substr(line, i, 1)
+                if (c == "\\")
+                    out = out "\\\\"
+                else if (c == "\"")
+                    out = out "\\\""
+                else if (c in control)
+                    out = out control[c]
+                else
+                    out = out c
+            }
+            if (NR > 1)
+                out = "\\n" out
+            printf "%s", out
         }'
 }
 

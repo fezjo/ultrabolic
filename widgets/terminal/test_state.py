@@ -33,12 +33,14 @@ class ParseTests(unittest.TestCase):
                     "finished": None,
                     "exit_code": None,
                     "duration": None,
+                    "cwd": "/tmp/build",
                 }
             )
         )
         self.assertIsNotNone(state)
         self.assertEqual(state["state"], "running")
         self.assertEqual(state["command"], "/usr/bin/cargo build")
+        self.assertEqual(state["cwd"], "/tmp/build")
 
     def test_exited_computes_duration(self):
         state = widget.parse_state_text(
@@ -124,6 +126,7 @@ class FileTests(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["state"], "exited")
         self.assertEqual(payload["display"]["status"], "ok")
+        self.assertIn("cwd", payload)
 
 
 class ProcessTests(unittest.TestCase):

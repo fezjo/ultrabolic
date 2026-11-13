@@ -74,7 +74,7 @@ fn print_help() {
            --pid PID      terminal client PID (default: $ULTRABOLIC_WIDGET_PID)\n\
            --state PATH   job state JSON (default: $ULTRABOLIC_JOB_STATE)\n\
            --log PATH     file whose last lines are scanned for 83% / 120/163\n\
-           --cwd PATH     working directory when no PID is available\n\
+           --cwd PATH     fallback working directory when none is detected\n\
            --demo KIND    running | editor | ok | fail\n\
            --dump         print the data model as JSON and exit"
     );
