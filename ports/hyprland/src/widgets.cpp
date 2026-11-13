@@ -689,8 +689,12 @@ namespace ultrabolic {
         g_dragActive   = window != nullptr;
         g_dragIsWidget = window && slotForWidget(window.get()) != nullptr;
         g_dwell        = {};
-        if (window && !g_dragIsWidget)
-            unsuppressIfClear(window, window->m_monitor.lock());
+        if (window && !g_dragIsWidget) {
+            // A new drag is deliberate, so it clears the suppression left by a
+            // restore. Checking the edge instead would strand windows wider than
+            // the stash, whose drawn edge is always pinned there.
+            std::erase(g_suppressed, window.get());
+        }
     }
 
     void widgetsDragMotion(PHLWINDOW window, double pushX) {
