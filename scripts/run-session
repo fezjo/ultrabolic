@@ -39,6 +39,10 @@
 # other's Wayland sockets or D-Bus names. Audio remains on the host runtime via
 # PIPEWIRE_RUNTIME_DIR, and HOME/XDG_DATA_HOME stay shared.
 #
+# The private bus has no systemd user manager. Its service directory strips
+# SystemdService= from the standard service files and resolves a bare Exec
+# command to an absolute path, so D-Bus activation falls back to Exec.
+#
 # State root: $ULTRABOLIC_SESSION_ROOT
 #             (default: ${XDG_RUNTIME_DIR:-/tmp}/ultrabolic-sessions)
 #
@@ -311,6 +315,74 @@ build_command() {
 
 # ── start ────────────────────────────────────────────────────────────────────
 
+# Build a private D-Bus service directory that does not rely on a systemd user
+# manager. The private bus is started by dbus-run-session, not by the user's
+# systemd instance, so service files with SystemdService= cannot be activated.
+# Copy each standard service file without that key; dbus-daemon then activates
+# it from Exec. The private directory is searched before the system one.
+prepare_dbus_config() {
+  local state=$1
+  local dir="$state/dbus-services" conf="$state/session.conf"
+  local data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+  local -a dirs=("$data_home")
+  local -a xdg_dirs=()
+  local data services file name sanitized
+  local IFS=:
+  read -r -a xdg_dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  dirs+=("${xdg_dirs[@]}")
+
+  rm -rf "$dir" "$conf"
+  mkdir -p "$dir"
+  for data in "${dirs[@]}"; do
+    services="$data/dbus-1/services"
+    [ -d "$services" ] || continue
+    for file in "$services"/*.service; do
+      [ -f "$file" ] || continue
+      name=$(basename -- "$file")
+      [ -e "$dir/$name" ] && continue
+      sanitized=$(sed -e '/^[[:space:]]*SystemdService[[:space:]]*=/d' "$file")
+
+      # dbus-daemon requires an absolute Exec path. Several service files use a
+      # bare command name because systemd resolves it from PATH; resolve it here
+      # so Exec activation works on the private bus too.
+      local exec_line value first resolved rest
+      exec_line=$(printf '%s\n' "$sanitized" | grep -m1 '^[[:space:]]*Exec[[:space:]]*=')
+      value=${exec_line#*=}
+      value="${value#"${value%%[![:space:]]*}"}"
+      first=${value%%[[:space:]]*}
+      if [ -n "$first" ] && [[ "$first" != /* ]]; then
+        resolved=$(command -v -- "$first" 2>/dev/null || true)
+        [ -n "$resolved" ] || continue
+        rest=${value#"$first"}
+        sanitized=$(printf '%s\n' "$sanitized" | awk -v exe="$resolved" -v rest="$rest" '
+          /^[[:space:]]*Exec[[:space:]]*=/ && !done {
+            match($0, /^[[:space:]]*Exec[[:space:]]*=[[:space:]]*/)
+            print substr($0, 1, RLENGTH) exe rest
+            done = 1
+            next
+          }
+          { print }
+        ')
+      fi
+
+      if printf '%s\n' "$sanitized" | grep -q '^[[:space:]]*Exec[[:space:]]*='; then
+        printf '%s\n' "$sanitized" >"$dir/$name"
+      fi
+    done
+  done
+
+  local source=/usr/share/dbus-1/session.conf
+  [ -r "$source" ] || die "cannot read $source"
+  awk -v dir="$dir" '
+    { print }
+    /<type>[[:space:]]*session[[:space:]]*<\/type>/ && !inserted {
+      print "  <servicedir>" dir "</servicedir>"
+      inserted = 1
+    }
+  ' "$source" | sed '/<standard_session_servicedirs/d' >"$conf"
+  grep -q "<servicedir>" "$conf" || die "could not add the private service directory to $conf"
+}
+
 start_session() {
   local comp=$1 nested=$2 detach=$3 dry=$4
   shift 4
@@ -373,7 +445,7 @@ start_session() {
 
   local wrapper
   wrapper='printf "%s\n" "${DBUS_SESSION_BUS_ADDRESS:-}" > "$1/bus"; echo $$ > "$1/pid"; shift; exec "$@"'
-  LAUNCH=(dbus-run-session -- bash -c "$wrapper" _ "$STATE" "${CMD[@]}")
+  LAUNCH=(dbus-run-session --config-file="$STATE/session.conf" -- bash -c "$wrapper" _ "$STATE" "${CMD[@]}")
 
   if [ "$dry" = 1 ]; then
     echo "comp=$comp state=$STATE"
@@ -388,6 +460,7 @@ start_session() {
 
   mkdir -p "$STATE" "$STATE/config" "$STATE/cache" "$STATE/state"
   chmod 700 "$STATE"
+  prepare_dbus_config "$STATE"
   rm -rf "$RUNTIME"
   mkdir -m 700 "$RUNTIME"
   ln -sfn "$RUNTIME" "$STATE/runtime"

@@ -24,6 +24,17 @@ A compositor owns three things:
 3. an environment that is exported to clients it starts (`WAYLAND_DISPLAY`,
    `DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`).
 
+The private bus has no systemd user manager, so `run-session` builds a private
+D-Bus service directory from the standard service files: it removes
+`SystemdService=` and resolves a bare `Exec=` command to an absolute path.
+D-Bus activation then starts the application directly. Services whose file has
+no `Exec=` remain systemd-only and must be started explicitly. This is what
+makes portals, single-instance applications and launchers such as Ghostty work
+inside a session that uses Plasma's classic boot. Ghostty's desktop entry is
+`DBusActivatable=true`, and its service file uses `SystemdService=`; without
+the sanitized directory the launcher reports
+`Failed to execute program com.mitchellh.ghostty`.
+
 `scripts/run-session` does all three. State lives in
 `${XDG_RUNTIME_DIR:-/tmp}/ultrabolic-sessions/<compositor>/`:
 
@@ -108,10 +119,12 @@ session is started with `niri --session`; a nested one is started without it.
 
 ## Publishing the environment (Hyprland)
 
-A private D-Bus bus is enough for clients that the compositor starts itself.
-D-Bus/systemd activated applications still read the `systemd --user`
-environment. Hyprland started from a bare TTY does not update it, so after a
-compositor restart those applications keep the old socket name.
+A private D-Bus bus is enough for clients that the compositor starts itself,
+and the private service directory makes Exec-based D-Bus activation work.
+Applications that systemd activates as units (rather than through a D-Bus
+service file) still read the `systemd --user` environment. Hyprland started
+from a bare TTY does not update it, so after a compositor restart those
+applications keep the old socket name.
 
 `ports/hyprland/dev/session-env.sh` fixes that:
 
