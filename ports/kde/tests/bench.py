@@ -3,7 +3,9 @@
 
 Scenarios drive a continuously animating Wayland client at about 60 fps and
 report the KWin process CPU time. This is a relative benchmark for the effect's render
-paths, not a claim about a full Plasma desktop.
+paths, not a claim about a full Plasma desktop. FPS is vsync-capped in the nest;
+`cpu_ms/frame` is derived from CPU time and paint passes and is the primary
+frame-cost number.
 
     mise run kde:bench
     python3 ports/kde/tests/bench.py --duration 10 --filter scaled
@@ -135,8 +137,15 @@ def scenario(name: str, enabled: bool, edge: float, mode: str, x: int,
         "client_cpu": cpu_percent(client_before, client_after, elapsed) if client_pid else 0.0,
         "fps": (frames_after - frames_before) / elapsed,
     }
+    # CPU time per painted frame. The FPS number is vsync-capped in the nest;
+    # this derived value is a frame-cost proxy that is not clamped by the
+    # refresh rate.
+    result["cpu_ms_per_frame"] = (
+        (result["kwin_cpu"] / 100.0) / result["fps"] * 1000.0 if result["fps"] > 0 else 0.0
+    )
     print(f"{name:14s} kwin_cpu={result['kwin_cpu']:6.1f}%  "
-          f"client_cpu={result['client_cpu']:6.1f}%  fps={result['fps']:5.1f}", flush=True)
+          f"client_cpu={result['client_cpu']:6.1f}%  fps={result['fps']:5.1f}  "
+          f"cpu_ms/frame={result['cpu_ms_per_frame']:5.3f}", flush=True)
     return result
 
 
@@ -195,8 +204,13 @@ def main() -> int:
                 median = values[middle]
             else:
                 median = (values[middle - 1] + values[middle]) / 2.0
+            frame_values = sorted(r["cpu_ms_per_frame"] for r in rows if r["name"] == name)
+            if len(frame_values) % 2:
+                frame_median = frame_values[middle]
+            else:
+                frame_median = (frame_values[middle - 1] + frame_values[middle]) / 2.0
             delta = "" if baseline is None or name == "loaded-off" else f"  {median - baseline:+5.1f}pp"
-            print(f"  {name:14s} {median:6.1f}%{delta}")
+            print(f"  {name:14s} {median:6.1f}%  {frame_median:5.3f} ms/frame{delta}")
     return 0
 
 
