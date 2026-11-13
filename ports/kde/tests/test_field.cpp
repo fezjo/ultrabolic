@@ -114,7 +114,7 @@ int main()
     }
 
     // Every band layout covers the output exactly once.
-    for (const Config *candidate : {&config, &open, &weighted}) {
+    for (const Config *candidate : {static_cast<const Config *>(&config), static_cast<const Config *>(&open), static_cast<const Config *>(&weighted)}) {
         const Bands b = bandsPx(width, *candidate);
         CHECK(near(b.left + b.center + b.right, width, 1e-9));
         // The focus band is exactly 1:1.
