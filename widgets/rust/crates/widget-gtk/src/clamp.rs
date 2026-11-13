@@ -1,12 +1,12 @@
-//! A tiny container that caps the natural width of its child.
+//! A tiny container that caps the width of its child.
 //!
-//! GTK toplevels size themselves from their child's natural width. A wrapped
-//! process name or path still reports the full unwrapped width as its natural
-//! width, which would make a Wayland window grow sideways instead of wrapping.
-//! This box reports the normal minimum but clamps the natural width to the
-//! width the current slot actually has.
+//! A wrapped process name still reports the full unwrapped string as its
+//! natural width, which would make a Wayland window grow sideways instead of
+//! wrapping. This container reports the child's measurements with the width
+//! capped, and — importantly — allocates the child at the cap too, so the text
+//! cannot re-wrap when the card grows on hover.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -19,6 +19,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct WidthClamp {
+        pub child: RefCell<Option<gtk::Widget>>,
         pub max_width: Cell<i32>,
     }
 
@@ -26,15 +27,30 @@ mod imp {
     impl ObjectSubclass for WidthClamp {
         const NAME: &'static str = "UltrabolicWidthClamp";
         type Type = super::WidthClamp;
-        type ParentType = gtk::Box;
+        type ParentType = gtk::Widget;
     }
 
-    impl ObjectImpl for WidthClamp {}
+    impl ObjectImpl for WidthClamp {
+        fn dispose(&self) {
+            if let Some(child) = self.child.borrow_mut().take() {
+                child.unparent();
+            }
+        }
+    }
 
     impl WidgetImpl for WidthClamp {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            // The child is a wrapped label: its height depends on the width.
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
         fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let child = self.child.borrow();
+            let Some(child) = child.as_ref() else {
+                return (0, 0, -1, -1);
+            };
             let (minimum, natural, min_baseline, natural_baseline) =
-                self.parent_measure(orientation, for_size);
+                child.measure(orientation, for_size);
             if orientation == gtk::Orientation::Horizontal {
                 let cap = self.max_width.get();
                 if cap > 0 {
@@ -48,20 +64,44 @@ mod imp {
             }
             (minimum, natural, min_baseline, natural_baseline)
         }
-    }
 
-    impl BoxImpl for WidthClamp {}
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            let child = self.child.borrow();
+            if let Some(child) = child.as_ref() {
+                let cap = self.max_width.get();
+                let child_width = if cap > 0 { width.min(cap) } else { width };
+                child.allocate(child_width.max(1), height, baseline, None);
+            }
+        }
+    }
 }
 
 glib::wrapper! {
     pub struct WidthClamp(ObjectSubclass<imp::WidthClamp>)
-        @extends gtk::Box, gtk::Widget,
-        @implements gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
+        @extends gtk::Widget,
+        @implements gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Default for WidthClamp {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl WidthClamp {
     pub fn new() -> Self {
         glib::Object::builder().build()
+    }
+
+    /// Set the single child. The clamp owns it and unparents it on dispose.
+    pub fn set_child(&self, child: &impl IsA<gtk::Widget>) {
+        if let Some(old) = self.imp().child.borrow_mut().take() {
+            old.unparent();
+        }
+        child.set_parent(self);
+        self.imp().child.replace(Some(child.clone().upcast()));
+        self.queue_resize();
     }
 
     pub fn set_max_width(&self, width: i32) {

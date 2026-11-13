@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 widget-core = { path = "../widget-core" }
 widget-design = { path = "../widget-design" }
+widget-gtk = { path = "../widget-gtk" }
 widget-theme = { path = "../widget-theme" }
 gtk4.workspace = true
 pangocairo.workspace = true

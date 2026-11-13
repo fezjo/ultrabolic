@@ -254,14 +254,23 @@ fn editor_view(
     output: Vec<String>,
 ) -> Option<EditorView> {
     let editor = EditorKind::from_process(process)?;
-    let argument = editor_file_argument(editor, command)?;
-    let file_path = resolve_editor_path(&argument, cwd);
-    let file = file_path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| basename(&argument));
-    let directory = file_path.parent().map(display_path).unwrap_or_default();
+    let file_path =
+        editor_file_argument(editor, command).map(|argument| resolve_editor_path(&argument, cwd));
+    let (file, directory) = match file_path {
+        Some(path) => {
+            let file = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| display_path(&path));
+            let directory = path.parent().map(display_path).unwrap_or_default();
+            (file, directory)
+        }
+        None => (
+            "untitled".to_string(),
+            cwd.map(display_path).unwrap_or_default(),
+        ),
+    };
     let details = details_for(command, cwd, started);
     Some(EditorView {
         editor,
@@ -793,6 +802,15 @@ mod tests {
             Some(EditorKind::Code)
         );
         assert_eq!(EditorKind::from_process("cargo"), None);
+    }
+
+    #[test]
+    fn editor_without_a_file_is_still_an_editor() {
+        let cwd = Path::new("/tmp");
+        let view = editor_view("nvim", "nvim", Some(cwd), 0.0, Vec::new()).unwrap();
+        assert_eq!(view.editor, EditorKind::Neovim);
+        assert_eq!(view.file, "untitled");
+        assert_eq!(view.directory, "/tmp");
     }
 
     #[test]

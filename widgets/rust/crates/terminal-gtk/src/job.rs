@@ -1,6 +1,6 @@
 //! Approved job card: accent surface, big process name, dark band with status,
-//! elapsed timer and progress. Hovering reveals the command, path, branch,
-//! started time and recent output without changing the band hierarchy.
+//! elapsed timer and progress. Hovering adds a details tray below the band
+//! without enlarging the headline area.
 
 use std::cell::Cell;
 use std::f64::consts::PI;
@@ -11,9 +11,9 @@ use gtk::{cairo, pango};
 use gtk4 as gtk;
 use widget_core::{Details, Progress};
 use widget_design::{Color, JobMark, Metrics, NERD_FONT};
+use widget_gtk::clamp::WidthClamp;
+use widget_gtk::fit::{measure_width, no_hyphens, tighten, SANS};
 
-use crate::clamp::WidthClamp;
-use crate::fit::{measure_width, no_hyphens, tighten, SANS};
 use crate::style::Theme;
 
 /// The text and state a job-like card draws. Running jobs and editor cards
@@ -24,7 +24,7 @@ pub struct JobContent {
     pub subtitle: Option<String>,
     pub mark: JobMark,
     pub status: String,
-    /// Elapsed time for a job, file directory for an editor.
+    /// Elapsed time for a job, empty for an editor.
     pub right: String,
     pub details: Details,
     pub output: Vec<String>,
@@ -33,6 +33,7 @@ pub struct JobContent {
 
 pub struct JobCard {
     root: gtk::Box,
+    overlay: gtk::Overlay,
     name: gtk::Label,
     name_clamp: WidthClamp,
     details_clamp: WidthClamp,
@@ -50,8 +51,8 @@ pub struct JobCard {
     progress_fraction: Rc<Cell<f64>>,
     accent_cell: Rc<Cell<Color>>,
     track_color: Rc<Cell<Color>>,
+    band: gtk::Box,
     details: gtk::Box,
-    grid: gtk::Grid,
     command_label: gtk::Label,
     command_value: gtk::Label,
     path_label: gtk::Label,
@@ -60,10 +61,8 @@ pub struct JobCard {
     branch_value: gtk::Label,
     started_label: gtk::Label,
     started_value: gtk::Label,
-    /// True when BRANCH and STARTED share the last grid row. With no branch,
-    /// STARTED moves to the first columns so it stays left-aligned.
-    branch_row: Cell<bool>,
-    output: gtk::Label,
+    output: gtk::Box,
+    output_lines: Vec<gtk::Label>,
 }
 
 impl JobCard {
@@ -122,7 +121,7 @@ impl JobCard {
         subtitle.set_wrap_mode(pango::WrapMode::Char);
         subtitle.set_justify(gtk::Justification::Left);
         subtitle.set_lines(1);
-        subtitle.set_ellipsize(pango::EllipsizeMode::End);
+        subtitle.set_ellipsize(pango::EllipsizeMode::Middle);
         subtitle.set_visible(false);
         tighten(&subtitle);
 
@@ -141,9 +140,8 @@ impl JobCard {
         tighten(&name);
 
         let name_clamp = WidthClamp::new();
-        name_clamp.set_orientation(gtk::Orientation::Vertical);
         name_clamp.set_vexpand(true);
-        gtk::prelude::BoxExt::append(&name_clamp, &name);
+        name_clamp.set_child(&name);
 
         let accent_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
         accent_area.add_css_class("accent-area");
@@ -157,9 +155,6 @@ impl JobCard {
         overlay.set_vexpand(true);
         overlay.set_child(Some(&ghost_area));
         overlay.add_overlay(&accent_area);
-        // The accent content is painted above the ghost symbol but must not
-        // drive the toplevel's natural width/height: the window supplies the
-        // slot size and the name/path are fitted to it.
         overlay.set_measure_overlay(&accent_area, false);
         root.append(&overlay);
 
@@ -181,8 +176,6 @@ impl JobCard {
         timer.set_xalign(1.0);
         timer.set_valign(gtk::Align::Center);
         timer.set_single_line_mode(true);
-        // A tiny minimum lets the compositor shrink the slot; the font fit
-        // above then keeps the timer readable at the new width.
         timer.set_ellipsize(pango::EllipsizeMode::End);
         tighten(&timer);
         main_row.append(&dot);
@@ -233,6 +226,7 @@ impl JobCard {
 
         let details = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let grid = gtk::Grid::new();
+        grid.set_hexpand(true);
         let command_label = detail_label("COMMAND");
         let command_value = detail_value();
         let path_label = detail_label("PATH");
@@ -241,33 +235,47 @@ impl JobCard {
         let branch_value = detail_value();
         let started_label = detail_label("STARTED");
         let started_value = detail_value();
-        grid.attach(&command_label, 0, 0, 1, 1);
-        grid.attach(&command_value, 1, 0, 3, 1);
-        grid.attach(&path_label, 0, 1, 1, 1);
-        grid.attach(&path_value, 1, 1, 3, 1);
-        grid.attach(&branch_label, 0, 2, 1, 1);
-        grid.attach(&branch_value, 1, 2, 1, 1);
-        grid.attach(&started_label, 2, 2, 1, 1);
-        grid.attach(&started_value, 3, 2, 1, 1);
+        for (row, (label, value)) in [
+            (&command_label, &command_value),
+            (&path_label, &path_value),
+            (&branch_label, &branch_value),
+            (&started_label, &started_value),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            grid.attach(label, 0, row as i32, 1, 1);
+            grid.attach(value, 1, row as i32, 1, 1);
+        }
         details.append(&grid);
 
-        let output = gtk::Label::new(None);
+        let output = gtk::Box::new(gtk::Orientation::Vertical, 0);
         output.add_css_class("output");
-        output.set_xalign(0.0);
         output.set_hexpand(true);
-        output.set_wrap(true);
-        output.set_wrap_mode(pango::WrapMode::Char);
-        no_hyphens(&output);
+        let mut output_lines = Vec::new();
+        for _ in 0..3 {
+            let line = gtk::Label::new(None);
+            line.add_css_class("output-line");
+            line.set_xalign(0.0);
+            line.set_hexpand(true);
+            line.set_single_line_mode(true);
+            line.set_ellipsize(pango::EllipsizeMode::Middle);
+            no_hyphens(&line);
+            output.append(&line);
+            output_lines.push(line);
+        }
+        output.set_visible(false);
         details.append(&output);
+
         let details_clamp = WidthClamp::new();
-        details_clamp.set_orientation(gtk::Orientation::Vertical);
-        gtk::prelude::BoxExt::append(&details_clamp, &details);
+        details_clamp.set_child(&details);
         band.append(&details_clamp);
 
         root.append(&band);
 
         Self {
             root,
+            overlay,
             name,
             name_clamp,
             details_clamp,
@@ -285,8 +293,8 @@ impl JobCard {
             progress_fraction,
             accent_cell,
             track_color,
+            band,
             details,
-            grid,
             command_label,
             command_value,
             path_label,
@@ -295,8 +303,8 @@ impl JobCard {
             branch_value,
             started_label,
             started_value,
-            branch_row: Cell::new(true),
             output,
+            output_lines,
         }
     }
 
@@ -318,12 +326,11 @@ impl JobCard {
         self.subtitle.set_text(subtitle);
         self.subtitle.set_lines(theme.subtitle_lines as i32);
         self.subtitle.set_visible(!subtitle.is_empty());
+
         let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
-        self.name_clamp.set_max_width(text_width as i32);
-        self.details_clamp.set_max_width(text_width as i32);
-        // Keep the two-line allowance; the fit already chose a size that
-        // needs at most two lines.
         self.name.set_lines(2);
+        self.name_clamp.set_max_width(text_width as i32);
+        self.details_clamp.set_max_width(theme.detail_width as i32);
 
         self.ghost_mark.set(content.mark);
         self.ghost_size.set(metrics.symbol());
@@ -337,15 +344,16 @@ impl JobCard {
         self.timer.set_visible(!content.right.is_empty());
 
         let gap = metrics.gap();
+        // A short slot with tall details must clip the band at the bottom, not
+        // give the accent block a negative height (GTK warns and the headline
+        // disappears).
+        self.overlay
+            .set_size_request(-1, (metrics.height * 0.30).max(40.0) as i32);
         self.main_row.set_spacing((gap * 2.0).round() as i32);
         self.progress_row.set_spacing((gap * 2.0).round() as i32);
         self.progress_row.set_margin_top((gap * 1.4).round() as i32);
         self.progress_area
             .set_height_request(metrics.progress_height().round().max(3.0) as i32);
-        self.grid
-            .set_column_spacing((gap * 2.0).round().max(0.0) as u32);
-        self.grid
-            .set_row_spacing((gap * 1.6).round().max(0.0) as u32);
         self.details.set_margin_top((gap * 2.0).round() as i32);
         self.output.set_margin_top((gap * 1.6).round() as i32);
 
@@ -360,7 +368,9 @@ impl JobCard {
                 pango::Weight::Ultrabold,
             ));
         }
-        let label_width = (label_width * 1.25).ceil() as i32;
+        let label_width = ((label_width * 1.25).min(theme.detail_width * 0.28))
+            .ceil()
+            .max(1.0) as i32;
         for label in [
             &self.command_label,
             &self.path_label,
@@ -369,6 +379,8 @@ impl JobCard {
         ] {
             label.set_size_request(label_width, -1);
         }
+        self.command_label
+            .set_size_request(label_width + (gap * 2.0).round() as i32, -1);
 
         self.command_value.set_text(&content.details.command);
         self.path_value.set_text(&content.details.path);
@@ -385,26 +397,37 @@ impl JobCard {
             &self.path_value,
             !content.details.path.is_empty(),
         );
-        let has_branch = !content.details.branch.is_empty();
-        if has_branch != self.branch_row.get() {
-            self.relayout_branch_row(has_branch);
-        }
-        set_row_visible(&self.branch_label, &self.branch_value, has_branch);
+        set_row_visible(
+            &self.branch_label,
+            &self.branch_value,
+            !content.details.branch.is_empty(),
+        );
         set_row_visible(
             &self.started_label,
             &self.started_value,
             !content.details.started.is_empty(),
         );
 
-        let output_text = recent_output(&content.output);
-        self.output.set_text(&output_text);
-        self.output.set_visible(!output_text.is_empty());
+        let lines = recent_output(&content.output);
+        for (index, label) in self.output_lines.iter().enumerate() {
+            match lines.get(index) {
+                Some(line) => {
+                    label.set_text(line);
+                    label.set_visible(true);
+                }
+                None => {
+                    label.set_text("");
+                    label.set_visible(false);
+                }
+            }
+        }
+        self.output.set_visible(!lines.is_empty());
 
         let has_details = !content.details.command.is_empty()
             || !content.details.path.is_empty()
             || !content.details.branch.is_empty()
             || !content.details.started.is_empty()
-            || !output_text.is_empty();
+            || !lines.is_empty();
         let fade = detail_fade.clamp(0.0, 1.0);
         self.details_clamp
             .set_visible(has_details && (hovered || fade > 0.001));
@@ -424,28 +447,18 @@ impl JobCard {
         }
     }
 
-    /// BRANCH and STARTED share one row. Without a branch, STARTED takes the
-    /// leading columns so it aligns under COMMAND and PATH instead of reading
-    /// as a centred cell in the middle of the grid.
-    fn relayout_branch_row(&self, has_branch: bool) {
-        for widget in [
-            &self.branch_label,
-            &self.branch_value,
-            &self.started_label,
-            &self.started_value,
-        ] {
-            self.grid.remove(widget);
-        }
-        if has_branch {
-            self.grid.attach(&self.branch_label, 0, 2, 1, 1);
-            self.grid.attach(&self.branch_value, 1, 2, 1, 1);
-            self.grid.attach(&self.started_label, 2, 2, 1, 1);
-            self.grid.attach(&self.started_value, 3, 2, 1, 1);
-        } else {
-            self.grid.attach(&self.started_label, 0, 2, 1, 1);
-            self.grid.attach(&self.started_value, 1, 2, 3, 1);
-        }
-        self.branch_row.set(has_branch);
+    /// Natural height of the band at `width`, optionally including the
+    /// details. Used to size the hover expansion to its actual content.
+    pub fn band_height(&self, width: i32, details_visible: bool) -> i32 {
+        self.details_clamp.set_visible(details_visible);
+        let (_, natural, _, _) = self.band.measure(gtk::Orientation::Vertical, width);
+        natural
+    }
+
+    /// The fade ticker drives the opacity directly so it does not force a full
+    /// relayout on every 16 ms frame.
+    pub fn set_detail_opacity(&self, opacity: f64) {
+        self.details_clamp.set_opacity(opacity.clamp(0.0, 1.0));
     }
 }
 
@@ -467,7 +480,9 @@ fn detail_value() -> gtk::Label {
     label.set_hexpand(true);
     label.set_valign(gtk::Align::Start);
     label.set_wrap(true);
-    label.set_wrap_mode(pango::WrapMode::Char);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
+    label.set_lines(3);
+    label.set_ellipsize(pango::EllipsizeMode::Middle);
     tighten(&label);
     label
 }
@@ -477,7 +492,7 @@ fn set_row_visible(label: &gtk::Label, value: &gtk::Label, visible: bool) {
     value.set_visible(visible);
 }
 
-fn recent_output(lines: &[String]) -> String {
+fn recent_output(lines: &[String]) -> Vec<&str> {
     let mut recent: Vec<&str> = lines
         .iter()
         .rev()
@@ -486,7 +501,7 @@ fn recent_output(lines: &[String]) -> String {
         .filter(|line| !line.is_empty())
         .collect();
     recent.reverse();
-    recent.join("\n")
+    recent
 }
 
 fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {

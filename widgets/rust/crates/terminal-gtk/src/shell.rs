@@ -11,9 +11,9 @@ use gtk::{cairo, pango};
 use gtk4 as gtk;
 use widget_core::{ShellKind, ShellView};
 use widget_design::{shell_symbol, Color, Metrics, ShellSymbol};
+use widget_gtk::clamp::WidthClamp;
+use widget_gtk::fit::tighten;
 
-use crate::clamp::WidthClamp;
-use crate::fit::tighten;
 use crate::style::Theme;
 
 pub struct ShellCard {
@@ -64,7 +64,7 @@ impl ShellCard {
         name.set_wrap_mode(pango::WrapMode::Char);
         name.set_justify(gtk::Justification::Left);
         name.set_lines(2);
-        name.set_ellipsize(pango::EllipsizeMode::End);
+        name.set_ellipsize(pango::EllipsizeMode::Middle);
         tighten(&name);
 
         let path = gtk::Label::new(None);
@@ -77,15 +77,13 @@ impl ShellCard {
         path.set_wrap_mode(pango::WrapMode::Char);
         path.set_justify(gtk::Justification::Left);
         path.set_lines(2);
-        path.set_ellipsize(pango::EllipsizeMode::End);
+        path.set_ellipsize(pango::EllipsizeMode::Middle);
         tighten(&path);
 
         let name_clamp = WidthClamp::new();
-        name_clamp.set_orientation(gtk::Orientation::Vertical);
-        gtk::prelude::BoxExt::append(&name_clamp, &name);
+        name_clamp.set_child(&name);
         let path_clamp = WidthClamp::new();
-        path_clamp.set_orientation(gtk::Orientation::Vertical);
-        gtk::prelude::BoxExt::append(&path_clamp, &path);
+        path_clamp.set_child(&path);
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.add_css_class("accent-area");
@@ -114,13 +112,13 @@ impl ShellCard {
         branch.set_xalign(0.0);
         branch.set_hexpand(true);
         branch.set_valign(gtk::Align::Center);
-        branch.set_wrap(true);
-        branch.set_wrap_mode(pango::WrapMode::Char);
+        branch.set_lines(1);
+        branch.set_single_line_mode(true);
+        branch.set_ellipsize(pango::EllipsizeMode::Middle);
         tighten(&branch);
         let branch_clamp = WidthClamp::new();
-        branch_clamp.set_orientation(gtk::Orientation::Vertical);
         branch_clamp.set_hexpand(true);
-        gtk::prelude::BoxExt::append(&branch_clamp, &branch);
+        branch_clamp.set_child(&branch);
         let hint = gtk::Label::new(Some("local"));
         hint.add_css_class("shell-hint");
         hint.set_xalign(0.0);

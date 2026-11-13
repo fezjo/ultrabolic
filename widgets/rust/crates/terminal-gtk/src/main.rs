@@ -4,8 +4,6 @@
 //! file, renders a card with GTK widgets and CSS, and polls the data source every
 //! 500 ms. Hovering grows the window and reveals the job detail block.
 
-mod clamp;
-mod fit;
 mod job;
 mod placeholder;
 mod shell;
@@ -19,11 +17,11 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use gtk4 as gtk;
 
-mod clip;
 use widget_core::{format_duration, run_cli, Options, Provider, ViewModel};
 use widget_design::{
     accent, branch_color_for, job_mark, palette, program_mark, Metrics, Theme as DesignTheme,
 };
+use widget_gtk::{clip, fit};
 
 use job::{JobCard, JobContent};
 use placeholder::PlaceholderCard;
@@ -36,7 +34,10 @@ const DEFAULT_HEIGHT: i32 = 300;
 const MIN_WIDTH: i32 = 96;
 const MIN_HEIGHT: i32 = 110;
 const TICK_MS: u64 = 500;
-const RESIZE_MS: u64 = 100;
+const RESIZE_MS: u64 = 33;
+/// Hover grows the card by the details it actually shows, not by a fixed
+/// multiplier; the headline area keeps its compact height.
+const HOVER_WIDTH_FACTOR: f64 = 1.5;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CardKind {
@@ -65,6 +66,19 @@ impl Card {
             Self::Job(card) => card.root(),
             Self::Shell(card) => card.root(),
             Self::Placeholder(card) => card.root(),
+        }
+    }
+
+    fn band_height(&self, width: i32, details_visible: bool) -> i32 {
+        match self {
+            Self::Job(card) => card.band_height(width, details_visible),
+            _ => 0,
+        }
+    }
+
+    fn set_detail_opacity(&self, opacity: f64) {
+        if let Self::Job(card) = self {
+            card.set_detail_opacity(opacity);
         }
     }
 
@@ -138,6 +152,9 @@ struct App {
     fade_serial: Cell<u64>,
     /// Cancels an in-flight size animation.
     size_serial: Cell<u64>,
+    /// The pending collapse fallback, cancelled when the pointer returns.
+    leave_fallback: RefCell<Option<glib::SourceId>>,
+    last_title: RefCell<String>,
     last_css: RefCell<String>,
     system_theme: Cell<DesignTheme>,
 }
@@ -188,6 +205,8 @@ impl App {
             detail_fade: Cell::new(0.0),
             fade_serial: Cell::new(0),
             size_serial: Cell::new(0),
+            leave_fallback: RefCell::new(None),
+            last_title: RefCell::new(String::new()),
             last_css: RefCell::new(String::new()),
             system_theme: Cell::new(system_theme),
         }
@@ -249,13 +268,29 @@ impl App {
             self.base.set(base);
             self.shrink_pending.set(false);
             self.settling.set(false);
-            let expanded = Metrics::for_size(base.0, base.1).expanded();
-            self.last_expanded.set(expanded);
+            let target_width = base.0 * HOVER_WIDTH_FACTOR;
+            let compact_band = self
+                .card
+                .borrow()
+                .as_ref()
+                .map(|card| card.band_height(base.0 as i32, false))
+                .unwrap_or(0) as f64;
+            self.last_expanded.set((target_width, base.1));
             self.hovered.set(true);
+            self.desired.set((target_width, base.1));
+            self.cancel_leave_fallback();
+            // Lay the details out at the target width before measuring them.
+            self.render();
+            let details_band = self
+                .card
+                .borrow()
+                .as_ref()
+                .map(|card| card.band_height(target_width as i32, true))
+                .unwrap_or(0) as f64;
+            let expanded_height = (base.1 - compact_band + details_band).max(base.1 + 8.0);
+            let expanded = (target_width, expanded_height);
+            self.last_expanded.set(expanded);
             self.desired.set(expanded);
-            if !was_hovered {
-                self.detail_fade.set(0.0);
-            }
             let from = self.actual_size().unwrap_or(base);
             self.render();
             self.fade_details(1.0, 140);
@@ -287,7 +322,7 @@ impl App {
     ) {
         let serial = self.size_serial.get() + 1;
         self.size_serial.set(serial);
-        let steps = (duration_ms / 16).max(2);
+        let steps = duration_ms.div_ceil(16).max(2);
         let step = Cell::new(0u64);
         let app = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_millis(16), move || {
@@ -327,7 +362,7 @@ impl App {
         let serial = self.fade_serial.get() + 1;
         self.fade_serial.set(serial);
         let from = self.detail_fade.get();
-        let steps = (duration_ms / 16).max(1);
+        let steps = duration_ms.div_ceil(16).max(1);
         let step = Cell::new(0u64);
         let app = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_millis(16), move || {
@@ -342,21 +377,51 @@ impl App {
             let t = (done as f64 / steps as f64).clamp(0.0, 1.0);
             let eased = t * t * (3.0 - 2.0 * t);
             app.detail_fade.set(from + (to - from) * eased);
+            app.apply_detail_opacity();
             if t >= 1.0 {
                 app.detail_fade.set(to);
                 app.render();
                 glib::ControlFlow::Break
             } else {
-                app.render();
                 glib::ControlFlow::Continue
             }
         });
     }
 
-    /// Finish a hover-out after the detail block has faded away: hide it and
-    /// shrink the surface in one step.
-    fn collapse_now(&self) {
+    fn apply_detail_opacity(&self) {
+        if let Some(card) = self.card.borrow().as_ref() {
+            card.set_detail_opacity(self.detail_fade.get());
+        }
+    }
+
+    fn cancel_leave_fallback(&self) {
+        if let Some(source) = self.leave_fallback.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    /// Drop hover state immediately, for a view change that has no expanded
+    /// card (job -> shell/placeholder while hovered).
+    fn collapse_immediately(&self) {
+        self.size_serial.set(self.size_serial.get() + 1);
+        self.fade_serial.set(self.fade_serial.get() + 1);
+        self.cancel_leave_fallback();
         self.hovered.set(false);
+        self.detail_fade.set(0.0);
+        self.settling.set(true);
+        self.shrink_pending.set(true);
+        let base = self.base.get();
+        self.desired.set(base);
+        self.last_expanded.set((0.0, 0.0));
+        self.request_size(base);
+    }
+
+    /// Request the compact size now, cancelling any fade/size animation.
+    fn collapse_now(&self) {
+        self.size_serial.set(self.size_serial.get() + 1);
+        self.fade_serial.set(self.fade_serial.get() + 1);
+        self.hovered.set(false);
+        self.detail_fade.set(0.0);
         self.shrink_pending.set(true);
         self.settling.set(true);
         let base = self.base.get();
@@ -380,6 +445,7 @@ impl App {
         self.settling.set(false);
         self.shrink_pending.set(false);
         self.last_expanded.set((0.0, 0.0));
+        self.window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
         self.render();
     }
 
@@ -413,7 +479,9 @@ impl App {
             if changed.get() {
                 stable.set(stable.get() + 1);
             }
-            if (!changed.get() && waited.get() < 20) || (changed.get() && stable.get() < 2) {
+            if (!changed.get() && waited.get() < 20)
+                || (changed.get() && stable.get() < 2 && waited.get() < 60)
+            {
                 return glib::ControlFlow::Continue;
             }
             let window = app.window.clone();
@@ -547,6 +615,25 @@ impl App {
             });
         let subtitle_size = subtitle_fit.map(|fit| fit.size).unwrap_or(0.0);
         let subtitle_lines = subtitle_fit.map(|fit| fit.lines).unwrap_or(1);
+        let branch_text = match &*view {
+            ViewModel::Shell(shell) => shell.branch.as_str(),
+            _ => "",
+        };
+        let branch_size = if branch_text.is_empty() {
+            type_metrics.shell_branch()
+        } else {
+            fit::fit_to_box(
+                &context,
+                branch_text,
+                text_width - type_metrics.shell_branch() * 0.8,
+                type_metrics.shell_branch() * 2.0,
+                1,
+                type_metrics.shell_branch(),
+                (type_metrics.shell_branch() * 0.7).max(8.0),
+                fit::MONO,
+                pango::Weight::Ultrabold,
+            )
+        };
         let (
             process_size,
             shell_name_size,
@@ -630,8 +717,7 @@ impl App {
                 (process_size, 0.0, 0.0, timer_size, status_size, 2, 2)
             }
             ViewModel::Shell(shell) => {
-                let band_height =
-                    type_metrics.band_pad() * 0.85 * 2.0 + type_metrics.shell_branch() * 1.15;
+                let band_height = type_metrics.band_pad() * 0.85 * 2.0 + branch_size * 1.15;
                 let content_height = (height - type_metrics.pad() * 2.0 - band_height).max(40.0);
                 let usable = (content_height - type_metrics.gap() * 1.5).max(20.0);
                 let name_fit = fit::fit_prefer_one_line(
@@ -687,6 +773,8 @@ impl App {
             shell_path_lines,
             subtitle_size,
             subtitle_lines,
+            detail_width: (width - type_metrics.pad() * 2.0).max(24.0),
+            branch_size,
             timer_size,
             status_size,
             detail_size: type_metrics.detail(),
@@ -708,6 +796,14 @@ impl App {
             .as_ref()
             .map(|card| card.kind() != kind)
             .unwrap_or(true);
+        if rebuild
+            && !matches!(&*view, ViewModel::Job(_) | ViewModel::Editor(_))
+            && (self.hovered.get() || self.settling.get() || self.detail_fade.get() > 0.0)
+        {
+            // The new view has no expanded detail block; leave the hover state
+            // before the shell/placeholder takes over the surface.
+            self.collapse_immediately();
+        }
         if rebuild {
             let card = match &*view {
                 ViewModel::Job(_) | ViewModel::Editor(_) => Card::Job(JobCard::new()),
@@ -760,7 +856,10 @@ impl App {
             }
             ViewModel::Placeholder(_) => "Ultrabolic · terminal".to_string(),
         };
-        self.window.set_title(Some(&title));
+        if self.last_title.borrow().as_str() != title {
+            self.window.set_title(Some(&title));
+            *self.last_title.borrow_mut() = title;
+        }
     }
 }
 
@@ -775,7 +874,7 @@ fn install(app: &Rc<App>) {
         // widget that replaces a terminal lowers the cursor onto the new card,
         // and that enter must not read as a deliberate hover.
         let motion_app = Rc::clone(app);
-        motion.connect_motion(move |_, _, _| {
+        motion.connect_motion(move |_, _x, _y| {
             if motion_app.hover_ready.get() && !motion_app.hovered.get() {
                 motion_app.set_hovered(true);
             }
@@ -784,16 +883,23 @@ fn install(app: &Rc<App>) {
         motion.connect_leave(move |_| {
             leave_app.set_hovered(false);
             // The surface resize normally ends the collapse first; this is the
-            // fallback for a compositor that keeps the expanded size.
+            // fallback for a compositor that keeps the expanded size. Store the
+            // source so a re-enter can cancel it.
+            leave_app.cancel_leave_fallback();
             let weak = Rc::downgrade(&leave_app);
-            glib::timeout_add_local_once(Duration::from_millis(420), move || {
+            let source = glib::timeout_add_local_once(Duration::from_millis(420), move || {
                 if let Some(app) = weak.upgrade() {
+                    // This source is gone once the callback runs; clearing the
+                    // stored id first keeps a later cancel from removing a
+                    // stale SourceId (which panics in glib).
+                    let _ = app.leave_fallback.borrow_mut().take();
                     if app.settling.get() {
                         app.collapse_now();
                     }
                     app.finish_collapse();
                 }
             });
+            *leave_app.leave_fallback.borrow_mut() = Some(source);
         });
         app.window.add_controller(motion);
     }
@@ -831,9 +937,24 @@ fn install(app: &Rc<App>) {
                 }
                 app.render();
                 app.reveal();
+                // The window background is normally styled after the first
+                // frame. Re-apply the card CSS once the window has mapped so
+                // the rounded corners become transparent for this frame, not
+                // only after the first hover.
+                let css_text = app.last_css.borrow().clone();
+                app.css.load_from_data(&css_text);
                 let ready = Rc::downgrade(&app);
-                glib::timeout_add_local_once(Duration::from_millis(600), move || {
+                // The compositor re-sends surface-local motion while it pins
+                // and scales the new card; arming only after that settles keeps
+                // the creation drag from expanding the card. At the same point
+                // the presented slot is safe to adopt as the compact base.
+                glib::timeout_add_local_once(Duration::from_millis(1200), move || {
                     if let Some(app) = ready.upgrade() {
+                        if !app.hovered.get() && !app.settling.get() {
+                            if let Some(actual) = app.actual_size() {
+                                app.base.set(actual);
+                            }
+                        }
                         app.hover_ready.set(true);
                     }
                 });
@@ -862,6 +983,7 @@ fn start_timers(app: &Rc<App>) {
                     resize_app.settling.set(false);
                     resize_app.shrink_pending.set(false);
                     resize_app.last_expanded.set((0.0, 0.0));
+                    resize_app.window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
                     resize_app.render();
                 }
             } else {

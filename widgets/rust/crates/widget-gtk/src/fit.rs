@@ -1,6 +1,6 @@
 //! Pango text measurement and fit-to-box helpers.
 //!
-//! All layout sizes come from [`widget_design::Metrics`]. The helpers here only
+//! Layout sizes come from the frontend's metrics type. The helpers here only
 //! answer one question: given the width the current window actually has, does
 //! this string still fit in N lines at the metric size? If not, the font size is
 //! reduced until it does.

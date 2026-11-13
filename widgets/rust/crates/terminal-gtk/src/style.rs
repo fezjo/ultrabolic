@@ -16,17 +16,25 @@ pub struct Theme {
     pub shell_path_lines: usize,
     pub subtitle_size: f64,
     pub subtitle_lines: usize,
+    /// Width available to the hover details at the currently presented size.
+    pub detail_width: f64,
     pub timer_size: f64,
     pub status_size: f64,
     pub detail_size: f64,
     pub label_size: f64,
     pub output_size: f64,
+    pub branch_size: f64,
     pub branch_color: Color,
     pub palette: Palette,
 }
 
 fn px(value: f64) -> String {
     format!("{:.1}px", value.max(1.0))
+}
+
+/// Letter spacing may be negative; do not clamp it to a minimum size.
+fn spacing(value: f64) -> String {
+    format!("{value:.1}px")
 }
 
 impl Theme {
@@ -39,34 +47,32 @@ impl Theme {
         let band_text = self.palette.band_text(self.accent).css();
         let muted = self.palette.band_muted.css();
         let branch = self.branch_color.css();
-        let symbol = self.palette.symbol.css();
         let output_text = self.palette.output_text.css();
         let output_bg = self.palette.output_bg.css();
 
         let radius = px(m.radius());
         let pad = px(m.pad());
-        let gap = px(m.gap());
         let band_pad = px(m.band_pad());
         let status = px(self.status_size);
         let dot = px(self.status_size * 0.68);
-        let status_spacing = px(self.status_size * 0.12);
-        let timer_spacing = px(self.timer_size * -0.06);
+        let status_spacing = spacing(self.status_size * 0.12);
+        let timer_spacing = spacing(self.timer_size * -0.06);
         let percentage = px(m.percentage());
-        let percentage_spacing = px(m.percentage() * -0.04);
+        let percentage_spacing = spacing(m.percentage() * -0.04);
         let label = px(self.label_size);
-        let label_spacing = px(self.label_size * 0.12);
+        let label_spacing = spacing(self.label_size * 0.12);
         let detail = px(self.detail_size);
         let output = px(self.output_size);
         let output_radius = px((m.unit * 8.0).max(4.0));
         let output_pad_v = px((m.unit * 14.0).max(6.0));
         let output_pad_h = px((m.unit * 16.0).max(7.0));
         let process = px(self.process_size);
-        let process_spacing = px(self.process_size * -0.05);
+        let process_spacing = spacing(self.process_size * -0.05);
         let shell_name = px(self.shell_name_size);
-        let shell_name_spacing = px(self.shell_name_size * -0.05);
+        let shell_name_spacing = spacing(self.shell_name_size * -0.05);
         let shell_path = px(self.shell_path_size);
-        let shell_path_spacing = px(self.shell_path_size * -0.04);
-        let shell_branch = px(m.shell_branch());
+        let shell_path_spacing = spacing(self.shell_path_size * -0.04);
+        let shell_branch = px(self.branch_size);
         let branch_dot = px(m.shell_branch() * 0.52);
         let shell_hint = px(m.shell_branch() * 0.72);
         let subtitle = px(self.subtitle_size);
@@ -91,9 +97,6 @@ impl Theme {
     font-weight: 900;
     letter-spacing: {process_spacing};
     color: {surface};
-}}
-.ghost {{
-    color: {symbol};
 }}
 .subtitle {{
     font-family: monospace;
@@ -196,9 +199,6 @@ impl Theme {
     font-size: {status};
     font-weight: 700;
     color: {surface};
-}}
-.spacer {{
-    min-height: {gap};
 }}
 "#
         )
