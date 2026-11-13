@@ -146,6 +146,12 @@ private:
 
     void startMove(KWin::Window *window, const QPointF &point);
     void beginNativeMove(KWin::Window *window);
+    int resizeEdgesAt(KWin::Window *window, const QPointF &point) const;
+    void startResize(KWin::Window *window, int edges, const QPointF &point);
+    void updateResize(const QPointF &point);
+    void finishResize();
+    KWin::RectF realFrameForDrawnFrame(KWin::Window *window, const KWin::RectF &drawnFrame,
+                                       KWin::LogicalOutput *output, double *scale) const;
     void connectMoveSignals(KWin::Window *window);
     void connectDamageSignals(KWin::Window *window);
     void updateMove(const QPointF &point, bool snap = false);
@@ -209,6 +215,16 @@ private:
     int m_moveSide = 0; // -1 left stash, 0 focus, +1 right stash
     bool m_moveMoved = false;
     bool m_nativeMoveActive = false;
+
+    QPointer<KWin::Window> m_resizeWindow;
+    int m_resizeEdges = 0;
+    QPointF m_resizePress;
+    KWin::RectF m_resizeInitialDrawn;
+    QSizeF m_resizeMinDrawn;
+    KWin::RectF m_resizeTargetFrame;
+    double m_resizeScale = 1.0;
+    bool m_resizeMoved = false;
+    bool m_resizeTargetValid = false;
 
     // Switch-to-widget state. The original is hidden only once the widget has
     // mapped; a failed launch therefore leaves the normal scaled window.

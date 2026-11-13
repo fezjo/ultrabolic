@@ -93,6 +93,31 @@ int fieldSide(const LogicalOutput *output, const QPointF &point, const Config &c
     return 0;
 }
 
+enum ResizeEdge {
+    ResizeLeft = 1 << 0,
+    ResizeRight = 1 << 1,
+    ResizeTop = 1 << 2,
+    ResizeBottom = 1 << 3,
+};
+
+Qt::CursorShape cursorForResizeEdges(int edges)
+{
+    const bool left = edges & ResizeLeft;
+    const bool right = edges & ResizeRight;
+    const bool top = edges & ResizeTop;
+    const bool bottom = edges & ResizeBottom;
+    if ((left && top) || (right && bottom)) {
+        return Qt::SizeFDiagCursor;
+    }
+    if ((right && top) || (left && bottom)) {
+        return Qt::SizeBDiagCursor;
+    }
+    if (left || right) {
+        return Qt::SizeHorCursor;
+    }
+    return Qt::SizeVerCursor;
+}
+
 QString widgetProcessName(Window *window)
 {
     if (!window || window->pid() <= 0) {
@@ -535,6 +560,15 @@ UltrabolicEffect::UltrabolicEffect()
             m_touchWindow = nullptr;
             m_touchIds.clear();
         }
+        if (m_resizeWindow == w) {
+            m_resizeWindow = nullptr;
+            m_resizeEdges = 0;
+            m_resizeMoved = false;
+            m_resizeTargetValid = false;
+            if (input() && input()->pointer()) {
+                input()->pointer()->removeEffectsOverrideCursor();
+            }
+        }
         if (m_moveWindow == w) {
             m_moveWindow = nullptr;
             m_moveMoved = false;
@@ -671,7 +705,10 @@ QString UltrabolicEffect::state() const
         .arg(m_redirected.size())
         .arg(m_scaleOverrides.size())
         .arg(m_moveWindow ? QStringLiteral("true") : QStringLiteral("false"))
-        + QStringLiteral(" moveScale=%1 side=%2").arg(m_moveScale).arg(m_moveSide);
+        + QStringLiteral(" moveScale=%1 side=%2 resizing=%3")
+            .arg(m_moveScale)
+            .arg(m_moveSide)
+            .arg(m_resizeWindow ? QStringLiteral("true") : QStringLiteral("false"));
 }
 
 void UltrabolicEffect::reload()
@@ -689,6 +726,9 @@ void UltrabolicEffect::setEnabled(bool enabled)
     m_enabled = enabled;
     if (!enabled) {
         restoreWidgets();
+        if (m_resizeWindow) {
+            finishResize();
+        }
         clearScaleOverrides();
         finishMove();
         // A hovered client would otherwise keep pointer focus until the next
@@ -1310,6 +1350,238 @@ void UltrabolicEffect::applyMovePosition()
     m_moveTargetValid = true;
     if (frameTopLeft != window->frameGeometry().topLeft()) {
         window->move(frameTopLeft);
+    }
+}
+
+KWin::RectF UltrabolicEffect::realFrameForDrawnFrame(Window *window, const RectF &drawnFrame,
+                                                     LogicalOutput *output, double *scale) const
+{
+    if (!window || !output || !scale) {
+        return window ? window->frameGeometry() : RectF();
+    }
+
+    const RectF frame = window->frameGeometry();
+    const RectF visible = window->visibleGeometry();
+    const double shadowLeft = std::max(0.0, frame.left() - visible.left());
+    const double shadowTop = std::max(0.0, frame.top() - visible.top());
+    const double shadowRight = std::max(0.0, visible.right() - frame.right());
+    const double shadowBottom = std::max(0.0, visible.bottom() - frame.bottom());
+
+    double s = std::clamp(*scale, 0.02, 1.0);
+    RectF visibleDrawn;
+    for (int iteration = 0; iteration < 4; ++iteration) {
+        visibleDrawn = RectF(drawnFrame.left() - shadowLeft * s,
+                             drawnFrame.top() - shadowTop * s,
+                             drawnFrame.width() + (shadowLeft + shadowRight) * s,
+                             drawnFrame.height() + (shadowTop + shadowBottom) * s);
+        const double centreLocal = visibleDrawn.center().x() - output->geometry().x();
+
+        RectF area = output->geometryF();
+        if (workspace()) {
+            const RectF usable = workspace()->clientArea(PlacementArea, output);
+            if (!usable.isEmpty()) {
+                area = usable;
+            }
+        }
+        const Bands bands = bandsPx(output->geometry().width(), m_config->config());
+        s = fitScaleAt(scaleAt(centreLocal, output->geometry().width(), m_config->config()),
+                       centreLocal,
+                       visibleDrawn.width(),
+                       area.left() - output->geometry().x(),
+                       area.right() - output->geometry().x(),
+                       bands.left > 0.5,
+                       bands.right > 0.5,
+                       m_config->config().shape);
+    }
+
+    const QPointF centre = visibleDrawn.center();
+    const QSizeF visibleSize(visibleDrawn.width() / s, visibleDrawn.height() / s);
+    const RectF realVisible(centre - QPointF(visibleSize.width() / 2.0, visibleSize.height() / 2.0), visibleSize);
+    *scale = s;
+    return RectF(realVisible.left() + shadowLeft,
+                 realVisible.top() + shadowTop,
+                 realVisible.width() - shadowLeft - shadowRight,
+                 realVisible.height() - shadowTop - shadowBottom);
+}
+
+int UltrabolicEffect::resizeEdgesAt(Window *window, const QPointF &point) const
+{
+    if (!window || !isScaled(window)) {
+        return 0;
+    }
+    const RectF drawn = drawnRect(window, window->frameGeometry());
+    if (!drawn.contains(point)) {
+        return 0;
+    }
+
+    const double margin = std::min(7.0, std::min(drawn.width(), drawn.height()) / 4.0);
+    int edges = 0;
+    if (point.x() - drawn.left() <= margin) {
+        edges |= ResizeLeft;
+    }
+    if (drawn.right() - point.x() <= margin) {
+        edges |= ResizeRight;
+    }
+    if (point.y() - drawn.top() <= margin) {
+        edges |= ResizeTop;
+    }
+    if (drawn.bottom() - point.y() <= margin) {
+        edges |= ResizeBottom;
+    }
+
+    // A very small drawn box can be within the margin of both sides; keep the
+    // nearer one so the gesture has a single gravity.
+    if ((edges & ResizeLeft) && (edges & ResizeRight)) {
+        if (point.x() - drawn.left() < drawn.right() - point.x()) {
+            edges &= ~ResizeRight;
+        } else {
+            edges &= ~ResizeLeft;
+        }
+    }
+    if ((edges & ResizeTop) && (edges & ResizeBottom)) {
+        if (point.y() - drawn.top() < drawn.bottom() - point.y()) {
+            edges &= ~ResizeBottom;
+        } else {
+            edges &= ~ResizeTop;
+        }
+    }
+    return edges;
+}
+
+void UltrabolicEffect::startResize(Window *window, int edges, const QPointF &point)
+{
+    if (!window || !edges) {
+        return;
+    }
+    leave();
+    m_grabWindow = nullptr;
+    m_decorationWindow = nullptr;
+    m_decorationKWinPolicy = false;
+    m_pressWindow = nullptr;
+    m_titlebarClickClock.invalidate();
+    m_titlebarClickWindow = nullptr;
+    m_moveWindow = nullptr;
+    m_moveTargetValid = false;
+
+    m_resizeWindow = window;
+    m_resizeEdges = edges;
+    m_resizePress = point;
+    m_resizeInitialDrawn = drawnRect(window, window->frameGeometry());
+    m_resizeScale = scaleFor(window);
+    m_resizeMoved = false;
+    m_resizeTargetValid = false;
+
+    const RectF frame = window->frameGeometry();
+    const RectF client = window->clientGeometry();
+    const RectF visible = window->visibleGeometry();
+    const QSizeF minimum = window->minSize();
+    const double decorationWidth = std::max(0.0, frame.width() - client.width());
+    const double decorationHeight = std::max(0.0, frame.height() - client.height());
+    const double shadowWidth = std::max(0.0, visible.width() - frame.width());
+    const double shadowHeight = std::max(0.0, visible.height() - frame.height());
+    const double minVisibleWidth = minimum.width() + decorationWidth + shadowWidth;
+    const double minVisibleHeight = minimum.height() + decorationHeight + shadowHeight;
+    m_resizeMinDrawn = QSizeF(minVisibleWidth * m_resizeScale, minVisibleHeight * m_resizeScale);
+
+    if (input() && input()->pointer()) {
+        input()->pointer()->setEffectsOverrideCursor(cursorForResizeEdges(edges));
+    }
+    setScaleOverride(window, m_resizeScale);
+    qCDebug(lcUltrabolic) << "start resize" << window->caption() << "edges" << edges << point;
+}
+
+void UltrabolicEffect::updateResize(const QPointF &point)
+{
+    Window *window = m_resizeWindow;
+    if (!window) {
+        return;
+    }
+    const QPointF delta = point - m_resizePress;
+    if (!m_resizeMoved && delta.manhattanLength() <= 3.0) {
+        return;
+    }
+    m_resizeMoved = true;
+
+    LogicalOutput *output = workspace()->outputAt(point);
+    if (!output) {
+        output = window->output();
+    }
+    if (!output) {
+        return;
+    }
+
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+
+    double left = m_resizeInitialDrawn.left();
+    double top = m_resizeInitialDrawn.top();
+    double right = m_resizeInitialDrawn.right();
+    double bottom = m_resizeInitialDrawn.bottom();
+    if (m_resizeEdges & ResizeLeft) {
+        left += delta.x();
+        left = std::max(left, area.left());
+        if (right - left < m_resizeMinDrawn.width()) {
+            left = right - m_resizeMinDrawn.width();
+        }
+    }
+    if (m_resizeEdges & ResizeRight) {
+        right += delta.x();
+        right = std::min(right, area.right());
+        if (right - left < m_resizeMinDrawn.width()) {
+            right = left + m_resizeMinDrawn.width();
+        }
+    }
+    if (m_resizeEdges & ResizeTop) {
+        top += delta.y();
+        top = std::max(top, area.top());
+        if (bottom - top < m_resizeMinDrawn.height()) {
+            top = bottom - m_resizeMinDrawn.height();
+        }
+    }
+    if (m_resizeEdges & ResizeBottom) {
+        bottom += delta.y();
+        bottom = std::min(bottom, area.bottom());
+        if (bottom - top < m_resizeMinDrawn.height()) {
+            bottom = top + m_resizeMinDrawn.height();
+        }
+    }
+
+    const RectF targetDrawn(left, top, right - left, bottom - top);
+    const RectF before = drawnBox(window);
+    double scale = m_resizeScale;
+    const RectF target = realFrameForDrawnFrame(window, targetDrawn, output, &scale);
+    m_resizeScale = scale;
+    m_resizeTargetFrame = target;
+    m_resizeTargetValid = true;
+    setScaleOverride(window, scale);
+    if (target != window->frameGeometry()) {
+        window->moveResize(target);
+    }
+
+    const RectF after = drawnBox(window);
+    if (before != after) {
+        effects->addRepaint(before.united(after));
+    }
+}
+
+void UltrabolicEffect::finishResize()
+{
+    Window *window = m_resizeWindow;
+    if (window) {
+        clearScaleOverride(window);
+        effects->addRepaintFull();
+    }
+    m_resizeWindow = nullptr;
+    m_resizeEdges = 0;
+    m_resizeMoved = false;
+    m_resizeTargetValid = false;
+    if (input() && input()->pointer()) {
+        input()->pointer()->removeEffectsOverrideCursor();
     }
 }
 
@@ -2089,6 +2361,10 @@ bool UltrabolicEffect::handlePointerMotion(PointerMotionEvent *event)
     if (SeatInterface *seat = waylandServer()->seat()) {
         seat->setTimestamp(event->timestamp);
     }
+    if (m_resizeWindow) {
+        updateResize(event->position);
+        return true;
+    }
     if (!m_moveWindow && m_pressWindow && (event->buttons & Qt::LeftButton)
         && m_pressWindow->isInteractiveMove() && !m_pressWindow->isInteractiveResize()) {
         // The native-move signal can arrive after the first motion event when
@@ -2155,6 +2431,10 @@ bool UltrabolicEffect::handlePointerButton(PointerButtonEvent *event)
 
     if (event->state == PointerButtonState::Released) {
         m_pressWindow = nullptr;
+        if (m_resizeWindow) {
+            finishResize();
+            return true;
+        }
         if (m_moveWindow) {
             const bool native = m_nativeMoveActive;
             finishMove();
@@ -2235,6 +2515,17 @@ bool UltrabolicEffect::handlePointerButton(PointerButtonEvent *event)
         if (window->decoration() && onButton && sendDecorationPress(window, event)) {
             return true;
         }
+
+        // Decoration buttons win over the resize border so a scaled close
+        // button stays clickable.
+        const int resizeEdges = event->button == Qt::LeftButton
+            ? resizeEdgesAt(window, event->position)
+            : 0;
+        if (resizeEdges) {
+            startResize(window, resizeEdges, event->position);
+            return true;
+        }
+
         qCDebug(lcUltrabolic) << "press local" << local << "deco" << (window->decoration() != nullptr)
                              << "onButton" << onButton
                              << "frame" << window->frameGeometry()
@@ -2441,6 +2732,12 @@ void UltrabolicEffect::prePaintScreen(ScreenPrePaintData &data)
     // while a client-side move is in progress. Re-assert our computed target
     // every frame so the window cannot visibly drift to the native position
     // while the button is held.
+    if (m_resizeWindow && m_resizeTargetValid) {
+        if (m_resizeWindow->frameGeometry() != m_resizeTargetFrame) {
+            m_resizeWindow->moveResize(m_resizeTargetFrame);
+            effects->addRepaintFull();
+        }
+    }
     if (m_moveWindow && m_moveTargetValid) {
         if (m_moveWindow->frameGeometry().topLeft() != m_moveTargetPos) {
             m_moveWindow->move(m_moveTargetPos);

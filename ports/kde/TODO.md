@@ -68,6 +68,17 @@ under “code present, not re-exercised”, not under “done”.
       computed from the decorated frame box rather than the shadow box. The
       port reserves no space of its own, so nothing is added back. The left and
       right clamps were exercised.
+- [x] **Resize from the drawn edge/corner.** A left press within 7 logical
+      pixels of the drawn frame border starts a custom resize for a field-scaled
+      window. The desired drawn frame box is moved by the pointer, clamped to
+      the usable area and the client minimum, then converted back to a real
+      frame through the shadow margins and the field scale (including the fit
+      cap). The cursor changes to the matching resize shape, the press has a
+      three-pixel threshold, and release settles without a jump. Verified in the
+      nest: a right-edge drag moved the drawn edge 1:1 (right edge 1156→1216 for
+      a 60 px pointer move) while the opposite drawn edges stayed fixed; a
+      bottom-right corner drag changed both axes. Decoration buttons still take
+      priority over the resize border.
 - [x] **Usable-edge fit cap.** The shared field math now has `fitScaleAt()`:
       when a drawn field box would cross a clamped usable edge, the outer edge
       is pinned to the bound and the scale shrinks (never below the minimum
@@ -131,9 +142,6 @@ under “code present, not re-exercised”, not under “done”.
 
 ## Open — behaviour not implemented
 
-- [ ] **Resize from the drawn edge/corner.** Custom resize is not hooked;
-      KWin’s real-geometry resize path remains. Move is custom because it needs
-      the drawn hotspot.
 - [ ] **Drag-and-drop remapping.** DnD coordinates still use real geometry.
 - [ ] **Popup anchor for scaled parents.** KWin popups are separate windows;
       they keep the real parent anchor and can appear detached from the drawn
