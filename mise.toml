@@ -1,0 +1,261 @@
+# ultrabolic mise tasks
+#
+#   mise tasks
+#   mise run kde:build
+#   mise run kde:tty
+#
+# KDE/KWin tasks live under kde:* and build in build-kde. The Hyprland,
+# Umbriel and shared-client tasks are separate groups.
+
+[tasks."kde:build"]
+description = "Build the KWin effect into build-kde"
+run = "ports/kde/dev/build.sh"
+
+[tasks."kde:install"]
+description = "Build and install the effect into the per-user Qt plugin path"
+depends = ["kde:build"]
+run = "ports/kde/dev/install-user.sh"
+
+[tasks."kde:install-system"]
+description = "Install system-wide under /usr (requires sudo)"
+depends = ["kde:build"]
+run = "sudo cmake --install build-kde"
+
+[tasks."kde:enable"]
+description = "Enable the effect in the current user's kwinrc"
+run = "kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled true"
+
+[tasks."kde:disable"]
+description = "Disable the effect in the current user's kwinrc"
+run = "kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled false"
+
+[tasks."kde:tty"]
+description = "Set up and start Plasma/Wayland on the current text VT"
+depends = ["kde:install"]
+run = "ports/kde/dev/plasma-tty.sh"
+
+[tasks."kde:nest"]
+description = "Nested KWin harness; e.g. mise run kde:nest up"
+run = "ports/kde/dev/nest.sh"
+
+[tasks."kde:smoke"]
+description = "Nested render smoke test: window in the stash + screenshot"
+run = "ports/kde/dev/smoke.sh"
+
+[tasks."kde:bench"]
+description = "Benchmark KWin CPU in a headless nest (grid/scaling/mip path)"
+depends = ["kde:build"]
+run = "python3 ports/kde/tests/bench.py"
+
+[tasks."kde:state"]
+description = "Print effect state from the nest if up, else the Plasma session"
+run = "ports/kde/dev/effect.sh state"
+
+[tasks."kde:reload"]
+description = "Reload ultrabolic.toml in the nest or Plasma session"
+run = "ports/kde/dev/effect.sh reload"
+
+[tasks."kde:on"]
+description = "Enable scaling in the nest or Plasma session"
+run = "ports/kde/dev/effect.sh setEnabled true"
+
+[tasks."kde:off"]
+description = "Disable scaling in the nest or Plasma session"
+run = "ports/kde/dev/effect.sh setEnabled false"
+
+# ── shared test clients ────────────────────────────────────────────────────
+
+[tasks."client:build"]
+description = "Build the reusable Wayland test-pattern client and virtual pointer"
+run = "make -C common/test-client -j"
+
+[tasks."client:clean"]
+description = "Remove the test client build directory"
+run = "make -C common/test-client clean"
+
+# ── Hyprland plugin ────────────────────────────────────────────────────────
+
+[tasks."hypr:configure"]
+description = "Configure the Hyprland plugin build"
+run = "cmake -S ports/hyprland -B ports/hyprland/build -DCMAKE_BUILD_TYPE=Release"
+
+[tasks."hypr:build"]
+description = "Build the Hyprland plugin"
+depends = ["hypr:configure"]
+run = "cmake --build ports/hyprland/build -j"
+
+[tasks."hypr:unit"]
+description = "Run the pure-math CTest suite"
+depends = ["hypr:build"]
+run = "ctest --test-dir ports/hyprland/build --output-on-failure"
+
+[tasks."hypr:load"]
+description = "Build the plugin and load it if it is not already loaded"
+depends = ["hypr:build"]
+run = "ports/hyprland/hypr-ctl.sh load"
+
+[tasks."hypr:dev"]
+description = "Force a fresh build + load and print the field state"
+depends = ["hypr:build"]
+run = "ports/hyprland/hypr-ctl.sh dev"
+
+[tasks."hypr:on"]
+description = "Load if needed, then enable scaling"
+depends = ["hypr:build"]
+run = "ports/hyprland/hypr-ctl.sh on"
+
+[tasks."hypr:off"]
+description = "Load if needed, then disable scaling"
+depends = ["hypr:build"]
+run = "ports/hyprland/hypr-ctl.sh off"
+
+[tasks."hypr:status"]
+description = "Load if needed, then print the active config"
+depends = ["hypr:build"]
+run = "ports/hyprland/hypr-ctl.sh config"
+
+[tasks."hypr:reload"]
+description = "Load if needed, then reload ultrabolic.toml and re-apply the layout"
+depends = ["hypr:build"]
+run = "ports/hyprland/hypr-ctl.sh reload"
+
+[tasks."hypr:damage"]
+description = "Damage all monitors to force a redraw"
+run = "ports/hyprland/hypr-ctl.sh damage"
+
+# ── live tests ─────────────────────────────────────────────────────────────
+
+[tasks."test:live:hyprland"]
+description = "Run the live Hyprland suite in a private nested Hyprland"
+depends = ["hypr:build", "client:build"]
+run = "python3 ports/hyprland/tests/run.py"
+
+[tasks."hypr:bench"]
+description = "Benchmark compositor CPU/frame pacing in the nested Hyprland"
+depends = ["hypr:build", "client:build"]
+run = "python3 ports/hyprland/tests/bench.py"
+
+[tasks."test:live:monitor"]
+description = "Rotation and fractional-scale subset (transforms 1/2/3, scale 1.6)"
+depends = ["hypr:build", "client:build"]
+run = """
+set -e
+for setup in "--transform 1" "--transform 2" "--transform 3" "--scale 1.6" "--transform 1 --scale 1.6" "--transform 3 --scale 1.6"; do
+  echo "== monitor $setup"
+  python3 ports/hyprland/tests/run.py $setup --filter scale
+  python3 ports/hyprland/tests/run.py $setup --filter grid-orientation
+  python3 ports/hyprland/tests/run.py $setup --filter pointer
+done
+"""
+
+[tasks."test:live"]
+description = "Run every live suite (currently Hyprland)"
+depends = ["test:live:hyprland"]
+
+[tasks.bench]
+description = "Alias for hypr:bench"
+depends = ["hypr:bench"]
+
+[tasks.test]
+description = "Run unit tests and the live Hyprland suite"
+depends = ["hypr:unit", "test:live:hyprland"]
+
+
+# Umbriel port. The checkout defaults to ../umbriel; override with UMBRIEL_DIR.
+# Nested sessions never touch the daily compositor: the pid is recorded under
+# /tmp/opencode/umbriel-nested and stop kills only that pid.
+
+[tasks."umbriel:build"]
+description = "Build the Umbriel checkout (ninja)"
+run = "ports/umbriel/dev/build.sh"
+
+[tasks."umbriel:setup"]
+description = "Force a meson reconfigure, then build"
+run = "ports/umbriel/dev/build.sh --setup"
+
+[tasks."umbriel:test"]
+description = "Build and run Umbriel's unit tests"
+run = "ports/umbriel/dev/test.sh"
+
+[tasks."umbriel:run"]
+description = "Start a nested Umbriel session inside the current Wayland session"
+depends = ["umbriel:build"]
+run = "ports/umbriel/dev/nest.sh start"
+
+[tasks."umbriel:restart"]
+description = "Restart the nested session (rebuild first)"
+depends = ["umbriel:build"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+ports/umbriel/dev/nest.sh stop || true
+ports/umbriel/dev/nest.sh start
+"""
+
+[tasks."umbriel:stop"]
+description = "Stop the nested session started by umbriel:run"
+run = "ports/umbriel/dev/nest.sh stop"
+
+[tasks."umbriel:status"]
+description = "Print the nested session pid, socket, and display"
+run = "ports/umbriel/dev/nest.sh status"
+
+[tasks."umbriel:log"]
+description = "Follow the nested session log"
+run = "ports/umbriel/dev/nest.sh log"
+
+[tasks."umbriel:shot"]
+description = "Screenshot the nested output, e.g. mise run umbriel:shot /tmp/shot.png"
+run = "ports/umbriel/dev/nest.sh shot"
+
+[tasks."umbriel:windows"]
+description = "List windows in the nested session (id, app id, geometry)"
+run = "ports/umbriel/dev/nest.sh cli windows"
+
+[tasks."umbriel:focused"]
+description = "Print the nested session's focused window"
+run = "ports/umbriel/dev/nest.sh cli focused-window"
+
+[tasks."umbriel:msg"]
+description = "Send an action to the nested session, e.g. mise run umbriel:msg window-toggle-floating"
+run = "ports/umbriel/dev/nest.sh msg"
+
+[tasks."umbriel:spawn"]
+description = "Spawn a command in the nested session, e.g. mise run umbriel:spawn foot --config /dev/null"
+run = "ports/umbriel/dev/nest.sh spawn"
+
+[tasks."umbriel:cli"]
+description = "Run any Umbriel CLI command against the nested session"
+run = "ports/umbriel/dev/nest.sh cli"
+
+[tasks."umbriel:foot"]
+description = "Spawn a foot terminal with a clean config in the nested session"
+run = "ports/umbriel/dev/nest.sh spawn foot --config /dev/null"
+
+[tasks."umbriel:patch"]
+description = "Regenerate ports/umbriel/0001-ultrabolic-layout-mode.patch"
+run = "ports/umbriel/dev/make-patch.sh"
+
+[tasks."umbriel:smoke"]
+description = "Nested smoke test: float a terminal into the stash and screenshot it"
+run = "ports/umbriel/dev/smoke.sh"
+
+[tasks."umbriel:session"]
+description = "Run Umbriel as a full DRM/VT session (not nested); start from a text VT"
+depends = ["umbriel:build"]
+run = "ports/umbriel/dev/session.sh"
+
+[tasks."umbriel:live"]
+description = "Run the live headless Umbriel test suite"
+depends = ["umbriel:build", "client:build"]
+run = "python3 ports/umbriel/tests/run.py"
+
+[tasks."umbriel:displays"]
+description = "Display-matrix tests: fractional scale, rotation, two outputs (headless)"
+depends = ["umbriel:build", "client:build"]
+run = "python3 ports/umbriel/tests/displays.py"
+
+[tasks."umbriel:bench"]
+description = "Measure compositor CPU for off/grid/1:1/scaled scenarios (headless)"
+depends = ["umbriel:build", "client:build"]
+run = "python3 ports/umbriel/tests/bench.py"

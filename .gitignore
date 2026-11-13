@@ -1,0 +1,8 @@
+# Build output
+build-kde/
+ports/hyprland/build/
+common/test-client/build/
+
+# Python helper caches
+__pycache__/
+*.pyc

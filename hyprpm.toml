@@ -1,0 +1,12 @@
+[repository]
+name = "ultrabolic"
+authors = ["fezjo"]
+
+[plugin.ultrabolic]
+description = "Shrinks windows as they leave a focus band, keeping them live and interactive"
+version = "0.4.0"
+authors = ["fezjo"]
+build = { output = "ports/hyprland/build/ultrabolic.so", steps = [
+    "cmake --no-warn-unused-cli -DCMAKE_BUILD_TYPE:STRING=Release -S ports/hyprland -B ports/hyprland/build",
+    "cmake --build ports/hyprland/build --config Release --target all -j`nproc 2>/dev/null || `getconf _NPROCESSORS_ONLN`",
+] }
