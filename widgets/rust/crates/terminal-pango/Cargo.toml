@@ -1,0 +1,17 @@
+[package]
+name = "terminal-pango"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "terminal-pango"
+path = "src/main.rs"
+
+[dependencies]
+widget-core = { path = "../widget-core" }
+widget-design = { path = "../widget-design" }
+widget-theme = { path = "../widget-theme" }
+gtk4.workspace = true
+pangocairo.workspace = true

@@ -1,0 +1,615 @@
+use crate::git;
+use crate::model::*;
+use regex::Regex;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub state: Option<PathBuf>,
+    pub pid: Option<i32>,
+    pub log: Option<PathBuf>,
+    pub cwd: Option<PathBuf>,
+    pub demo: Option<DemoKind>,
+    pub dump: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoKind {
+    Running,
+    Ok,
+    Fail,
+}
+
+impl DemoKind {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "running" => Some(Self::Running),
+            "ok" => Some(Self::Ok),
+            "fail" => Some(Self::Fail),
+            _ => None,
+        }
+    }
+}
+
+pub struct Provider {
+    options: Options,
+}
+
+impl Provider {
+    pub fn new(options: Options) -> Self {
+        Self { options }
+    }
+
+    pub fn snapshot(&self) -> ViewModel {
+        if let Some(demo) = self.options.demo {
+            return demo_view(demo);
+        }
+        if let Some(state) = self.options.state.as_deref() {
+            if let Some(job) = load_state_view(state, &self.options) {
+                return ViewModel::Job(job);
+            }
+        }
+        if let Some(pid) = self.options.pid {
+            if let Some(view) = process_view(pid, &self.options) {
+                return view;
+            }
+        }
+        if let Some(cwd) = self.options.cwd.as_deref() {
+            return ViewModel::Shell(shell_view_from_cwd(cwd, ShellKind::Other, ""));
+        }
+        ViewModel::Placeholder(PlaceholderView {
+            message: "No terminal or job state".to_string(),
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawState {
+    id: Option<String>,
+    command: Option<String>,
+    pid: Option<i32>,
+    state: Option<String>,
+    started: Option<f64>,
+    finished: Option<f64>,
+    exit_code: Option<i32>,
+    duration: Option<f64>,
+    progress: Option<RawProgress>,
+    output: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProgress {
+    text: Option<String>,
+    fraction: Option<f64>,
+    percent: Option<f64>,
+    value: Option<f64>,
+    total: Option<f64>,
+}
+
+fn load_state_view(path: &Path, options: &Options) -> Option<JobView> {
+    let text = fs::read_to_string(path).ok()?;
+    let raw: RawState = serde_json::from_str(&text).ok()?;
+    let state = raw.state.as_deref()?;
+    let started = raw
+        .started
+        .filter(|value| value.is_finite() && *value >= 0.0)?;
+    let pid = raw.pid.or(options.pid);
+    let command = raw.command.unwrap_or_default();
+    let id = raw.id.unwrap_or_default();
+    let process = program_name(&command);
+    let process = if process.is_empty() { id } else { process };
+    let (job_state, exit_code) = match state {
+        "running" => (JobState::Running, None),
+        "exited" => (JobState::Exited, raw.exit_code),
+        _ => return None,
+    };
+    let now = now();
+    let elapsed = match job_state {
+        JobState::Running => Some((now - started).max(0.0)),
+        JobState::Exited => raw
+            .duration
+            .or_else(|| raw.finished.map(|finished| (finished - started).max(0.0))),
+    };
+    let progress = raw
+        .progress
+        .and_then(progress_from_raw)
+        .or_else(|| log_progress(options.log.as_deref()));
+    let cwd = pid.and_then(read_cwd).or_else(|| options.cwd.clone());
+    Some(JobView {
+        process,
+        command: command.clone(),
+        state: job_state,
+        pid,
+        started: Some(started),
+        elapsed,
+        exit_code,
+        progress,
+        details: details_for(&command, cwd.as_deref(), started),
+        output: raw.output.unwrap_or_default(),
+    })
+}
+
+fn progress_from_raw(raw: RawProgress) -> Option<Progress> {
+    if let Some(fraction) = raw.fraction {
+        let fraction = fraction.clamp(0.0, 1.0);
+        let text = raw
+            .text
+            .unwrap_or_else(|| format!("{:.0}%", fraction * 100.0));
+        return Some(Progress { text, fraction });
+    }
+    if let Some(percent) = raw.percent {
+        let percent = percent.clamp(0.0, 100.0);
+        return Some(Progress {
+            text: format_percent(percent),
+            fraction: percent / 100.0,
+        });
+    }
+    match (raw.value, raw.total) {
+        (Some(value), Some(total)) if total > 0.0 => Some(Progress {
+            text: format!("{value:.0}/{total:.0}"),
+            fraction: (value / total).clamp(0.0, 1.0),
+        }),
+        _ => raw.text.map(|text| Progress {
+            text,
+            fraction: 0.0,
+        }),
+    }
+}
+
+fn details_for(command: &str, cwd: Option<&Path>, started: f64) -> Details {
+    let path = cwd.map(display_path).unwrap_or_default();
+    let branch = cwd
+        .and_then(git::detect)
+        .and_then(|repo| repo.branch)
+        .unwrap_or_default();
+    Details {
+        command: command.to_string(),
+        path,
+        branch,
+        started: format_clock(started),
+    }
+}
+
+fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
+    let table = proc_table();
+    if !table.contains_key(&pid) {
+        return None;
+    }
+    let foreground = foreground_pid(pid, &table);
+    let comm = read_comm(foreground);
+    if let Some(shell) = ShellKind::from_comm(&comm) {
+        let cwd = read_cwd(foreground)
+            .or_else(|| options.cwd.clone())
+            .unwrap_or_default();
+        let branch = git::detect(&cwd)
+            .and_then(|repo| repo.branch)
+            .unwrap_or_default();
+        return Some(ViewModel::Shell(shell_view_from_cwd_with_branch(
+            &cwd, shell, &branch,
+        )));
+    }
+
+    let command = read_cmdline(foreground);
+    let process = {
+        let name = program_name(&command);
+        if name.is_empty() {
+            comm
+        } else {
+            name
+        }
+    };
+    let started = table
+        .get(&foreground)
+        .and_then(|info| start_epoch(info.starttime));
+    let elapsed = started.map(|started| (now() - started).max(0.0));
+    let cwd = read_cwd(foreground).or_else(|| options.cwd.clone());
+    let progress = log_progress(options.log.as_deref());
+    Some(ViewModel::Job(JobView {
+        process,
+        command: command.clone(),
+        state: JobState::Running,
+        pid: Some(foreground),
+        started,
+        elapsed,
+        exit_code: None,
+        progress,
+        details: details_for(&command, cwd.as_deref(), started.unwrap_or(now())),
+        output: Vec::new(),
+    }))
+}
+
+fn demo_view(kind: DemoKind) -> ViewModel {
+    let now = now();
+    let (process, command, state, exit_code, elapsed, progress) = match kind {
+        DemoKind::Running => (
+            "cargo",
+            "cargo build --release --all-features",
+            JobState::Running,
+            None,
+            83.0,
+            Some(Progress {
+                text: "83%".to_string(),
+                fraction: 0.83,
+            }),
+        ),
+        DemoKind::Ok => (
+            "rsync",
+            "rsync -a --delete ~/src /run/media/backup",
+            JobState::Exited,
+            Some(0),
+            247.0,
+            None,
+        ),
+        DemoKind::Fail => (
+            "cargo test",
+            "cargo test --all-features",
+            JobState::Exited,
+            Some(101),
+            193.0,
+            None,
+        ),
+    };
+    ViewModel::Job(JobView {
+        process: process.to_string(),
+        command: command.to_string(),
+        state,
+        pid: Some(4242),
+        started: Some(now - elapsed),
+        elapsed: Some(elapsed),
+        exit_code,
+        progress,
+        details: Details {
+            command: command.to_string(),
+            path: "ultrabolic / ports/umbriel".to_string(),
+            branch: "feat/widget-dark-band".to_string(),
+            started: format_clock(now - elapsed),
+        },
+        output: vec![
+            "Compiling ultrabolic v0.1.0".to_string(),
+            "[############------] 83% 120/163".to_string(),
+            "Finished dev [unoptimized + debuginfo]".to_string(),
+        ],
+    })
+}
+
+fn shell_view_from_cwd(cwd: &Path, shell: ShellKind, branch: &str) -> ShellView {
+    let branch = git::detect(cwd)
+        .and_then(|repo| repo.branch)
+        .unwrap_or_else(|| branch.to_string());
+    shell_view_from_cwd_with_branch(cwd, shell, &branch)
+}
+
+fn shell_view_from_cwd_with_branch(cwd: &Path, shell: ShellKind, branch: &str) -> ShellView {
+    if let Some(repo) = git::detect(cwd) {
+        let relative = cwd.strip_prefix(&repo.root).unwrap_or(Path::new(""));
+        let parts: Vec<String> = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().to_string())
+            .filter(|part| !part.is_empty())
+            .collect();
+        let (path, path_full, big_path, path_first) = if parts.is_empty() {
+            let parent = repo
+                .root
+                .parent()
+                .map(display_path)
+                .unwrap_or_else(|| "~".to_string());
+            (parent.clone(), parent, format!("/{}", repo.name), true)
+        } else {
+            (
+                shorten_parts(&parts, 2),
+                parts.join("/"),
+                format!("{}/", repo.name),
+                false,
+            )
+        };
+        return ShellView {
+            shell,
+            big: repo.name,
+            big_path,
+            path,
+            path_full,
+            path_first,
+            branch: branch.to_string(),
+            has_repo: true,
+        };
+    }
+
+    let display = display_path(cwd);
+    let parts: Vec<String> = display
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    let big = parts.last().cloned().unwrap_or_else(|| "~".to_string());
+    let parent: Vec<String> = if parts.len() > 1 {
+        parts[..parts.len() - 1].to_vec()
+    } else {
+        vec!["~".to_string()]
+    };
+    ShellView {
+        shell,
+        big: big.clone(),
+        big_path: format!("/{big}"),
+        path: shorten_parts(&parent, 2),
+        path_full: parent.join("/"),
+        path_first: true,
+        branch: branch.to_string(),
+        has_repo: false,
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy().to_string();
+    if let Ok(home) = std::env::var("HOME") {
+        if let Some(rest) = text.strip_prefix(&home) {
+            return format!("~{rest}");
+        }
+    }
+    text
+}
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn format_percent(percent: f64) -> String {
+    if (percent - percent.round()).abs() < 0.05 {
+        format!("{:.0}%", percent)
+    } else {
+        format!("{percent:.1}%")
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ProcInfo {
+    ppid: i32,
+    pgrp: i32,
+    tpgid: i32,
+    starttime: u64,
+}
+
+fn proc_table() -> HashMap<i32, ProcInfo> {
+    let mut table = HashMap::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return table;
+    };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some((_, rest)) = text.rsplit_once(')') else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.len() < 20 {
+            continue;
+        }
+        let Ok(ppid) = fields[1].parse() else {
+            continue;
+        };
+        let Ok(pgrp) = fields[2].parse() else {
+            continue;
+        };
+        let Ok(tpgid) = fields[5].parse() else {
+            continue;
+        };
+        let Ok(starttime) = fields[19].parse() else {
+            continue;
+        };
+        table.insert(
+            pid,
+            ProcInfo {
+                ppid,
+                pgrp,
+                tpgid,
+                starttime,
+            },
+        );
+    }
+    table
+}
+
+fn descendants(pid: i32, table: &HashMap<i32, ProcInfo>) -> Vec<i32> {
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    for (child, info) in table {
+        children.entry(info.ppid).or_default().push(*child);
+    }
+    let mut result = Vec::new();
+    let mut queue = vec![pid];
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(pid);
+    while let Some(parent) = queue.pop() {
+        if let Some(list) = children.get(&parent) {
+            for child in list {
+                if seen.insert(*child) {
+                    result.push(*child);
+                    queue.push(*child);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn tty_path(pid: i32) -> Option<String> {
+    fs::read_link(format!("/proc/{pid}/fd/0"))
+        .ok()
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+fn foreground_pid(pid: i32, table: &HashMap<i32, ProcInfo>) -> i32 {
+    if !table.contains_key(&pid) {
+        return pid;
+    }
+    let mut tty_pid = None;
+    for candidate in std::iter::once(pid).chain(descendants(pid, table)) {
+        if let Some(path) = tty_path(candidate) {
+            if path.starts_with("/dev/pts/") {
+                tty_pid = Some(candidate);
+                break;
+            }
+        }
+    }
+    let Some(tty_pid) = tty_pid else {
+        return pid;
+    };
+    let foreground = table.get(&tty_pid).map(|info| info.tpgid).unwrap_or(0);
+    if foreground <= 0 {
+        return tty_pid;
+    }
+    if table.contains_key(&foreground) {
+        return foreground;
+    }
+    for (candidate, info) in table {
+        if info.pgrp == foreground {
+            return *candidate;
+        }
+    }
+    tty_pid
+}
+
+fn read_comm(pid: i32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn read_cmdline(pid: i32) -> String {
+    fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|bytes| {
+            bytes
+                .split(|byte| *byte == 0)
+                .filter(|part| !part.is_empty())
+                .map(|part| String::from_utf8_lossy(part).to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default()
+}
+
+fn read_cwd(pid: i32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+fn start_epoch(starttime: u64) -> Option<f64> {
+    let uptime = fs::read_to_string("/proc/uptime")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()?;
+    let clock = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if clock <= 0 {
+        return None;
+    }
+    let started = starttime as f64 / clock as f64;
+    Some(now() - (uptime - started).max(0.0))
+}
+
+fn progress_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)(?:(\d{1,3}(?:\.\d+)?)\s*%|(\d+)\s*/\s*(\d+))").expect("progress regex")
+    })
+}
+
+fn parse_progress(line: &str) -> Option<Progress> {
+    let mut latest = None;
+    for captures in progress_regex().captures_iter(line) {
+        if let Some(percent) = captures.get(1) {
+            let value = percent.as_str().parse::<f64>().ok()?;
+            latest = Some(Progress {
+                text: format_percent(value),
+                fraction: (value / 100.0).clamp(0.0, 1.0),
+            });
+        } else if let (Some(done), Some(total)) = (captures.get(2), captures.get(3)) {
+            let done = done.as_str().parse::<f64>().ok()?;
+            let total = total.as_str().parse::<f64>().ok()?;
+            if total > 0.0 {
+                latest = Some(Progress {
+                    text: format!("{done:.0}/{total:.0}"),
+                    fraction: (done / total).clamp(0.0, 1.0),
+                });
+            }
+        }
+    }
+    latest
+}
+
+fn log_progress(path: Option<&Path>) -> Option<Progress> {
+    let path = path?;
+    let mut file = fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(256 * 1024);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let lines: Vec<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
+    for line in lines.iter().rev().take(200) {
+        if let Some(progress) = parse_progress(line) {
+            return Some(progress);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_percent_and_ratio() {
+        let percent = parse_progress("building [####----] 83% done").unwrap();
+        assert_eq!(percent.text, "83%");
+        assert!((percent.fraction - 0.83).abs() < 1e-9);
+
+        let ratio = parse_progress("files 120/163").unwrap();
+        assert_eq!(ratio.text, "120/163");
+        assert!((ratio.fraction - 120.0 / 163.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn uses_the_last_progress_match() {
+        let progress = parse_progress("10% ... 45/50 ... 83%").unwrap();
+        assert_eq!(progress.text, "83%");
+    }
+
+    #[test]
+    fn demo_is_a_job_view() {
+        let view = demo_view(DemoKind::Running);
+        match view {
+            ViewModel::Job(job) => {
+                assert_eq!(job.process, "cargo");
+                assert!(job.progress.is_some());
+            }
+            _ => panic!("expected a job view"),
+        }
+    }
+
+    #[test]
+    fn shell_path_uses_repo_root() {
+        let root = std::env::temp_dir().join(format!("widget-core-test-{}", std::process::id()));
+        let sub = root.join("ports").join("umbriel");
+        std::fs::create_dir_all(sub.join(".git")).unwrap();
+        std::fs::write(sub.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        // The repo root is `sub`; the cwd is below it.
+        let cwd = sub.join("src");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let view = shell_view_from_cwd(&cwd, ShellKind::Fish, "");
+        assert!(view.has_repo);
+        assert_eq!(view.big, "umbriel");
+        assert_eq!(view.branch, "main");
+        assert!(view.path_full.starts_with("src"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

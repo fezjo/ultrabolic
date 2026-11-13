@@ -1,0 +1,18 @@
+[package]
+name = "terminal-gtk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "terminal-gtk"
+path = "src/main.rs"
+
+[dependencies]
+widget-core = { path = "../widget-core" }
+widget-design = { path = "../widget-design" }
+widget-theme = { path = "../widget-theme" }
+gtk4.workspace = true
+pangocairo.workspace = true
+pango = { version = "0.22", features = ["v1_50"] }

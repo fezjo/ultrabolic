@@ -1,0 +1,17 @@
+[package]
+name = "music-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Provider-agnostic MPRIS now-playing backend (no GTK, no UI)"
+
+[dependencies]
+pollster = "0.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
+
+[[bin]]
+name = "music-dump"
+path = "src/bin/music-dump.rs"

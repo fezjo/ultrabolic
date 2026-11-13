@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/widget-core",
+    "crates/widget-design",
+    "crates/widget-theme",
+    "crates/terminal-gtk",
+    "crates/terminal-pango",
+    "crates/music-core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.92"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+gtk4 = "0.11"
+pangocairo = "0.22"
+
+# Startup-sensitive binaries: a smaller, fully linked release binary has fewer
+# pages to fault in before `main` and no lazy PLT work for the widget's own
+# calls. Debug builds and tests keep the default profile.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

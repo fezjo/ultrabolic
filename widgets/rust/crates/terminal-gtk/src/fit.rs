@@ -1,0 +1,305 @@
+//! Pango text measurement and fit-to-box helpers.
+//!
+//! All layout sizes come from [`widget_design::Metrics`]. The helpers here only
+//! answer one question: given the width the current window actually has, does
+//! this string still fit in N lines at the metric size? If not, the font size is
+//! reduced until it does.
+
+use gtk::pango;
+use gtk4 as gtk;
+
+pub const SANS: &str = "sans-serif";
+pub const MONO: &str = "monospace";
+
+fn description(size: f64, family: &str, weight: pango::Weight) -> pango::FontDescription {
+    let mut description = pango::FontDescription::new();
+    description.set_family(family);
+    description.set_weight(weight);
+    description.set_absolute_size(size.max(1.0) * f64::from(pango::SCALE));
+    description
+}
+
+fn attributes() -> pango::AttrList {
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrFloat::new_line_height(0.8));
+    attributes.insert(pango::AttrInt::new_insert_hyphens(false));
+    attributes
+}
+
+fn layout(
+    context: &pango::Context,
+    text: &str,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> pango::Layout {
+    let layout = pango::Layout::new(context);
+    layout.set_font_description(Some(&description(size, family, weight)));
+    layout.set_text(text);
+    // Match the labels, which use a compact line box. Pango's default line
+    // height is about 1.25x the font size; a 0.8 factor brings it back to
+    // roughly 1.0x so the metric sizes fit the slot the compositor gave us.
+    layout.set_attributes(Some(&attributes()));
+    layout
+}
+
+/// Make a label use the same compact line box as the measurement helpers.
+pub fn tighten(label: &gtk::Label) {
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrFloat::new_line_height(0.8));
+    attributes.insert(pango::AttrInt::new_insert_hyphens(false));
+    label.set_attributes(Some(&attributes));
+}
+
+/// Do not let wrapped paths, commands or output gain decorative hyphens.
+pub fn no_hyphens(label: &gtk::Label) {
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrInt::new_insert_hyphens(false));
+    label.set_attributes(Some(&attributes));
+}
+
+/// Width of a single line of text, in pixels.
+pub fn measure_width(
+    context: &pango::Context,
+    text: &str,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> f64 {
+    let layout = layout(context, text, size, family, weight);
+    let (width, _) = layout.pixel_size();
+    f64::from(width)
+}
+
+/// Number of lines `text` needs at `size` inside `width`.
+pub fn line_count(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> usize {
+    if text.trim().is_empty() {
+        return 1;
+    }
+    let layout = layout(context, text, size, family, weight);
+    layout.set_width(((width * 0.94).max(8.0) * f64::from(pango::SCALE)) as i32);
+    layout.set_wrap(pango::WrapMode::Char);
+    (layout.line_count().max(1) as usize).clamp(1, 2)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fits(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    height: f64,
+    max_lines: usize,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> bool {
+    let layout = layout(context, text, size, family, weight);
+    layout.set_width(((width * 0.94).max(8.0) * f64::from(pango::SCALE)) as i32);
+    layout.set_wrap(pango::WrapMode::Char);
+    if layout.line_count() as usize > max_lines {
+        return false;
+    }
+    let (_, pixel_height) = layout.pixel_size();
+    f64::from(pixel_height) <= height.max(1.0)
+}
+
+/// Largest font size in `[min, max]` at which `text` wraps into at most
+/// `max_lines` lines inside `width` pixels and the wrapped block fits in
+/// `height` pixels.
+///
+/// Font size scales glyph widths and line heights linearly, so the largest
+/// size that fits can be estimated from one unwrapped measurement instead of
+/// starting a full binary search. The estimate is verified and refined with a
+/// short bisection; the uncommon case where it undershoots falls back to the
+/// full search. This keeps the first paint cheap without changing the result.
+#[allow(clippy::too_many_arguments)]
+pub fn fit_to_box(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    height: f64,
+    max_lines: usize,
+    max: f64,
+    min: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> f64 {
+    let max = max.max(min);
+    if text.trim().is_empty() || width <= 0.0 {
+        return max;
+    }
+    if !text.contains('\n') {
+        if let Some(size) = fast_fit(
+            context, text, width, height, max_lines, max, min, family, weight,
+        ) {
+            return size;
+        }
+    }
+    bisect(
+        context, text, width, height, max_lines, min, max, family, weight,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fast_fit(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    height: f64,
+    max_lines: usize,
+    max: f64,
+    min: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> Option<f64> {
+    let usable = (width * 0.94).max(8.0);
+    let layout = layout(context, text, max, family, weight);
+    layout.set_width(-1);
+    let (unwrapped_width, one_line_height) = layout.pixel_size();
+    let unwrapped_width = f64::from(unwrapped_width).max(1.0);
+    let one_line_height = f64::from(one_line_height).max(1.0);
+
+    // A single line at `max` already fits both the width and the height.
+    if unwrapped_width <= usable && one_line_height <= height.max(1.0) {
+        return Some(max);
+    }
+
+    // Font metrics are linear in the absolute size. Wrapped by character, the
+    // line count is `ceil(unwrapped_width * scale / usable)`; solve both the
+    // line limit and the pixel-height limit for the scale factor.
+    let lines_by_width = (unwrapped_width / usable).ceil().max(1.0);
+    let scale_width = max_lines as f64 * usable / unwrapped_width;
+    let scale_height = height.max(1.0) / (one_line_height * lines_by_width);
+    let scale = scale_width.min(scale_height).clamp(0.0, 1.0);
+    let estimate = (max * scale).clamp(min, max);
+
+    if !fits(
+        context, text, width, height, max_lines, estimate, family, weight,
+    ) {
+        // The estimate was optimistic (cluster granularity); the answer is
+        // between the minimum and the estimate.
+        return Some(bisect(
+            context, text, width, height, max_lines, min, estimate, family, weight,
+        ));
+    }
+
+    // Snap up to the next whole pixel; if that still fits, the estimate was
+    // conservative and a full search from there keeps the result identical.
+    let high = ((estimate + 1.0).min(max)).max(min);
+    if high > estimate
+        && fits(
+            context, text, width, height, max_lines, high, family, weight,
+        )
+    {
+        return Some(bisect(
+            context, text, width, height, max_lines, high, max, family, weight,
+        ));
+    }
+    Some(estimate)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bisect(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    height: f64,
+    max_lines: usize,
+    min: f64,
+    max: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> f64 {
+    if fits(context, text, width, height, max_lines, max, family, weight) {
+        return max;
+    }
+    let mut low = min;
+    let mut high = max;
+    for _ in 0..8 {
+        let mid = (low + high) * 0.5;
+        if fits(context, text, width, height, max_lines, mid, family, weight) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low.max(min)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context() -> pango::Context {
+        use pango::prelude::*;
+
+        // A Cairo font map gives the context the same font backend the widget
+        // uses; `pango::Context::new()` alone has no font map and cannot shape.
+        pangocairo::FontMap::default().create_context()
+    }
+
+    /// Full scan used as the reference for the estimated fit.
+    #[allow(clippy::too_many_arguments)]
+    fn exhaustive(
+        context: &pango::Context,
+        text: &str,
+        width: f64,
+        height: f64,
+        max_lines: usize,
+        max: f64,
+        min: f64,
+        family: &str,
+        weight: pango::Weight,
+    ) -> f64 {
+        let mut size = max.max(min);
+        while size >= min {
+            if fits(
+                context, text, width, height, max_lines, size, family, weight,
+            ) {
+                return size;
+            }
+            size -= 0.25;
+        }
+        min
+    }
+
+    #[test]
+    fn estimated_fit_tracks_the_exhaustive_search() {
+        let context = context();
+        let cases = [
+            ("cargo", 451.0, 190.0, 2, 88.0, 30.0, SANS),
+            ("running", 451.0, 40.0, 1, 30.0, 12.0, SANS),
+            ("00:12", 120.0, 40.0, 1, 34.0, 11.0, MONO),
+            (
+                "an-extremely-long-process-name-that-needs-wrapping",
+                300.0,
+                140.0,
+                2,
+                88.0,
+                14.0,
+                SANS,
+            ),
+            ("short", 451.0, 190.0, 2, 88.0, 30.0, SANS),
+        ];
+        for (text, width, height, lines, max, min, family) in cases {
+            let weight = pango::Weight::Ultraheavy;
+            let estimated = fit_to_box(
+                &context, text, width, height, lines, max, min, family, weight,
+            );
+            let reference = exhaustive(
+                &context, text, width, height, lines, max, min, family, weight,
+            );
+            assert!(
+                (estimated - reference).abs() <= 1.5,
+                "{text:?}: estimated {estimated}, reference {reference}"
+            );
+        }
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "widget-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+widget-design = { path = "../widget-design" }
+gtk4.workspace = true

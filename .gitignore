@@ -6,3 +6,6 @@ common/test-client/build/
 # Python helper caches
 __pycache__/
 *.pyc
+
+# Rust widget build output
+widgets/rust/target/
