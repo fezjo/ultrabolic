@@ -11,3 +11,5 @@
 pub mod clamp;
 pub mod clip;
 pub mod fit;
+pub mod layers;
+pub mod marquee;
