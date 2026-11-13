@@ -432,13 +432,12 @@ namespace ultrabolic {
         // Only the horizontal screen edges are protected, and only on a side
         // that actually has a stash band. Vertical movement and the focus band
         // keep the compositor's normal behaviour.
-        Vector2D clampScaledX(PHLWINDOW window, const Vector2D& pos, const Vector2D& mousePos) {
+        Vector2D clampDrawnX(PHLWINDOW window, const Vector2D& pos, const Vector2D& mousePos) {
             const auto MONITOR = window->m_monitor.lock();
             if (!MONITOR)
                 return pos;
 
-            const double scale = windowScale(window);
-            if (scale >= 0.999)
+            if (windowScale(window) >= 0.999)
                 return pos;
 
             // Let the drag leave the monitor horizontally when the cursor does,
@@ -446,9 +445,35 @@ namespace ultrabolic {
             if (mousePos.x < MONITOR->m_position.x || mousePos.x > MONITOR->m_position.x + MONITOR->m_size.x)
                 return pos;
 
-            const Vector2D size = window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-            Vector2D       out  = pos;
-            out.x = math::clampScaledX(g_cfg.shape, pos.x, size.x, size.x * scale, MONITOR->m_position.x, MONITOR->m_size.x);
+            const CBox FIELD = windowFieldBox(window);
+            if (FIELD.w <= 0)
+                return pos;
+
+            const SUsableEdges EDGES = horizontalUsable(MONITOR);
+            if (!EDGES.clampLeft && !EDGES.clampRight)
+                return pos;
+
+            // The effective scale keeps the drawn box inside the usable edge by
+            // pinning its outer edge and shrinking it. Stop the real centre when
+            // even the minimum scale can no longer fit; this is the fully
+            // squeezed position at the edge, not the old 1:1 position.
+            const Vector2D CURRENT     = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+            const double   fieldOffset = CURRENT.x - FIELD.x;
+            const double   minS        = math::minScale(g_cfg.shape, MONITOR->m_size.x);
+            const double   centreLocal = pos.x - MONITOR->m_position.x - fieldOffset + FIELD.w / 2.0;
+            const double   minCentre   = EDGES.left + FIELD.w * minS / 2.0;
+            const double   maxCentre   = EDGES.right - FIELD.w * minS / 2.0;
+
+            double clampedCentre = centreLocal;
+            if (EDGES.clampLeft && EDGES.clampRight)
+                clampedCentre = maxCentre < minCentre ? (minCentre + maxCentre) / 2.0 : std::clamp(centreLocal, minCentre, maxCentre);
+            else if (EDGES.clampLeft)
+                clampedCentre = std::max(centreLocal, minCentre);
+            else
+                clampedCentre = std::min(centreLocal, maxCentre);
+
+            Vector2D out = pos;
+            out.x        = clampedCentre + MONITOR->m_position.x + fieldOffset - FIELD.w / 2.0;
             return out;
         }
 
@@ -468,8 +493,10 @@ namespace ultrabolic {
 
         SDragGrab g_dragGrab;
 
-        double solveFieldScale(double anchorX, double a, PHLMONITOR monitor, double previous) {
-            return math::solveDragScale(g_cfg.shape, anchorX - monitor->m_position.x, a, monitor->m_size.x, previous);
+        double solveFieldScale(double anchorX, double a, PHLMONITOR monitor, double previous, double fieldWidth) {
+            const SUsableEdges EDGES = horizontalUsable(monitor);
+            return math::solveDragScale(g_cfg.shape, anchorX - monitor->m_position.x, a, monitor->m_size.x, previous, fieldWidth, EDGES.left, EDGES.right,
+                                        EDGES.clampLeft, EDGES.clampRight);
         }
 
         void storeDragHotspot(PHLWINDOW window) {
@@ -718,7 +745,7 @@ namespace ultrabolic {
                 // point at a different branch/root and make the first pixel
                 // jump; subsequent motions then look fine.
                 const double previous = g_dragGrab.scale;
-                const double scale    = solveFieldScale(mousePos.x, a, MONITOR, previous);
+                const double scale    = solveFieldScale(mousePos.x, a, MONITOR, previous, extent.x);
                 g_dragGrab.scale      = scale;
 
 
@@ -728,7 +755,7 @@ namespace ultrabolic {
                 desired                = topLeft + fieldOffset;
             }
 
-            const Vector2D clamped = clampScaledX(WINDOW, desired, mousePos);
+            const Vector2D clamped = clampDrawnX(WINDOW, desired, mousePos);
 
             // Reconcile the drawn scale with the geometry that will actually be
             // written. Clamping at a screen edge moves the centre, which changes
@@ -740,7 +767,9 @@ namespace ultrabolic {
                     return;
                 const Vector2D fieldTopLeft = clamped - fieldOffset;
                 const Vector2D centre       = fieldTopLeft + extent / 2.0;
-                const double   finalScale = scaleAt(centre.x - MONITOR->m_position.x, MONITOR->m_size.x);
+                const SUsableEdges EDGES    = horizontalUsable(MONITOR);
+                const double   finalScale =
+                    math::effectiveScaleAt(g_cfg.shape, centre.x - MONITOR->m_position.x, MONITOR->m_size.x, extent.x, EDGES.left, EDGES.right, EDGES.clampLeft, EDGES.clampRight);
                 if (std::abs(finalScale - windowScale(WINDOW)) > 1e-4)
                     setWindowScaleOverride(WINDOW, finalScale);
             }

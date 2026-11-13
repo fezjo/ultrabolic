@@ -33,6 +33,40 @@ any future port. Each item should have a test, not just a manual check.
   old (override) box and new (field) box can differ; damaging only one leaves a
   stale full-size window behind.
 
+## Reserved edges (bars, docks, sidebars)
+
+- **The clamp edge is the usable edge.** When a bar, dock or sidebar reserves
+  space at the output's left or right side, the horizontal drag bound moves
+  inward by that reservation. Do not assume the surface touches `x = 0` or
+  `x = width`: gaps, margins and rounded bezels keep bars inset, while the
+  compositor still reports their exclusive zone.
+- **Read reservations, not identities.** A layer-shell namespace, window class
+  or process name is not a reliable "this is a sidebar" signal. Use the
+  compositor's reserved/strut area (or equivalent) and treat a reservation on
+  the stashed side as a bound.
+- **Exclude your own stash reservation.** The port's own reserved stash bands
+  must not feed back into the clamp, or a window can never be dragged all the
+  way into the stash. Static user reservations on the same edge do count.
+- **A reservation change is not a window move.** If a sidebar opens or closes
+  during a drag, update the bound on the next motion; never write window
+  geometry just because the reserved area changed.
+- **Clamp the drawn box at the final scale.** Pulling a window inward raises
+  its field scale and widens the drawn box. Clamping with the pre-clamp scale,
+  or with the content width instead of the decorated field-box width, leaves
+  the window past the edge. Iterate or solve the final drawn edge, and test
+  with a wide window, where the error is largest.
+- **A window wider than twice the stash band is pinned, not parked at 1:1.**
+  The scale is sampled at the centre, so a plain field scale would move the
+  centre inward and grow the window instead of shrinking it. Cap the effective
+  scale by the drawn-box fit (`2·(centre − edge)/W`), never below the minimum
+  scale: the outer edge stays pinned to the usable edge and the window shrinks
+  inward. The window may then be smaller than the grid scale at its centre;
+  that is intentional. Do not “fix” wide windows by allowing unbounded
+  off-screen overflow.
+- Test with: a bar inset by a gap; a sidebar on the stashed side; a sidebar on
+  the non-stashed side (it must not add a clamp when that band is zero);
+  `tiled_scope` on and off; and a sidebar toggled mid-drag.
+
 ## Tiled windows
 
 - **A tiled window is never a field window.** Do not write its geometry, do not

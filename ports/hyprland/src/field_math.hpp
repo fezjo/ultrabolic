@@ -67,17 +67,44 @@ namespace ultrabolic::math {
         return std::max(1.0, std::clamp(shape.edge, 0.02, 1.0));
     }
 
+    // Field scale with the outer-edge fit cap. The drawn field box has width
+    // `fieldWidth` and is centred on `centreX`. If it would cross a clamped
+    // usable edge, shrink until that outer edge is pinned to the bound. The cap
+    // only lowers the scale (never grows a window) and never goes below the
+    // minimum field scale.
+    //
+    // `centreX`, `usableLeft` and `usableRight` are in the same (monitor-local)
+    // coordinate space as `scaleAt`.
+    inline double effectiveScaleAt(const SShape& shape, double centreX, double width, double fieldWidth = 0, double usableLeft = 0, double usableRight = 0,
+                                   bool clampLeft = false, bool clampRight = false) {
+        double s = scaleAt(shape, centreX, width);
+
+        if (fieldWidth > 0.5) {
+            if (clampLeft)
+                s = std::min(s, 2.0 * (centreX - usableLeft) / fieldWidth);
+            if (clampRight)
+                s = std::min(s, 2.0 * (usableRight - centreX) / fieldWidth);
+        }
+
+        return std::clamp(s, minScale(shape, width), 1.0);
+    }
+
     // Exact equilibrium for a drag whose drawn hotspot is `a` box-units from
-    // the centre: centre = anchor + a*s and s = scaleAt(centre). The map can
-    // fold, so scan for roots and bisect; return the root nearest `previous`.
-    inline double solveDragScale(const SShape& shape, double anchorLocalX, double a, double width, double previous) {
+    // the centre: centre = anchor + a*s and s = effectiveScaleAt(centre). The
+    // map can fold, so scan for roots and bisect; return the root nearest
+    // `previous`. Pass a non-zero fieldWidth and usable edges to include the
+    // outer-edge fit cap (the sidebar/pinned behaviour).
+    inline double solveDragScale(const SShape& shape, double anchorLocalX, double a, double width, double previous, double fieldWidth = 0, double usableLeft = 0,
+                                 double usableRight = 0, bool clampLeft = false, bool clampRight = false) {
         const double edge = std::clamp(shape.edge, 0.02, 1.0);
         const double low  = std::min(1.0, edge);
         const double high = std::max(1.0, edge);
         if (high - low < 1e-9)
             return 1.0;
 
-        const auto error = [&](double s) { return scaleAt(shape, anchorLocalX + a * s, width) - s; };
+        const auto error = [&](double s) {
+            return effectiveScaleAt(shape, anchorLocalX + a * s, width, fieldWidth, usableLeft, usableRight, clampLeft, clampRight) - s;
+        };
 
         const double start = std::clamp(previous, low, high);
         double       best = start, bestErr = std::abs(error(start));
@@ -118,26 +145,6 @@ namespace ultrabolic::math {
         }
 
         return root >= 0 ? root : best;
-    }
-
-    // Horizontal clamp: only sides with a non-zero stash band are protected.
-    // `posX` is the real window x; returns the clamped real x.
-    inline double clampScaledX(const SShape& shape, double posX, double windowWidth, double visualWidth, double monitorX, double monitorWidth) {
-        const SBands BANDS = bands(shape, monitorWidth);
-        const bool   clampLeft  = BANDS.left > 0.5;
-        const bool   clampRight = BANDS.right > 0.5;
-        if (!clampLeft && !clampRight)
-            return posX;
-
-        const double offsetX = (windowWidth - visualWidth) / 2.0;
-        const double minX    = monitorX - offsetX;
-        const double maxX    = monitorX + monitorWidth - offsetX - visualWidth;
-
-        if (clampLeft && clampRight)
-            return maxX < minX ? (minX + maxX) / 2.0 : std::clamp(posX, minX, maxX);
-        if (clampLeft)
-            return std::max(posX, minX);
-        return std::min(posX, maxX);
     }
 
 }

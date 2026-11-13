@@ -62,8 +62,8 @@ namespace ultrabolic {
             const Vector2D SIZ = WINDOW->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             const double   CX  = BOX.middle().x - MONITOR->m_position.x;
 
-            return std::format("enabled={} x={:.0f} size={:.0f}x{:.0f} mon={:.0f} floating={} field={:.3f} {}", g_enabled, CX, SIZ.x, SIZ.y, MONITOR->m_size.x,
-                               WINDOW->isFloating(), scaleAt(CX, MONITOR->m_size.x), describeConfig());
+            return std::format("enabled={} x={:.0f} size={:.0f}x{:.0f} mon={:.0f} floating={} field={:.3f} curve={:.3f} {}", g_enabled, CX, SIZ.x, SIZ.y, MONITOR->m_size.x,
+                               WINDOW->isFloating(), windowScale(WINDOW), scaleAt(CX, MONITOR->m_size.x), describeConfig());
         }
 
         void reloadAll() {

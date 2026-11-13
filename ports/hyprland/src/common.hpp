@@ -56,6 +56,18 @@ namespace ultrabolic {
     double  minScale(double width);
     double  maxScale(double width);
 
+    // Usable horizontal edges for a monitor (monitor-local logical pixels).
+    // Composes static/user reservations and layer-shell exclusive zones, minus
+    // the plugin's own tiled_scope stash bands.
+    struct SUsableEdges {
+        double left      = 0;
+        double right     = 0;
+        bool   clampLeft = false;
+        bool   clampRight = false;
+    };
+
+    SUsableEdges horizontalUsable(PHLMONITOR monitor);
+
     // Drawn scale of a window, including a transient drag override.
     double windowScale(PHLWINDOW window);
     void   setWindowScaleOverride(PHLWINDOW window, double scale);

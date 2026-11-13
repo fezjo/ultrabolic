@@ -94,25 +94,42 @@ namespace {
         }
     }
 
-    void testClamp() {
+    void testEffectiveScale() {
         const SShape rightOnly{0.0, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
-        const double visual = 300.0;
-        const double w      = 1000.0;
+        const SShape leftQuarter{0.25, 0.75, 0.0, 0.25};
+        const SShape rightQuarter{0.0, 0.75, 0.25, 0.25};
 
-        // Left is unrestricted.
-        checkNear(clampScaledX(rightOnly, -500.0, w, visual, 0.0, MONITOR), -500.0, 1e-9, "left unrestricted");
-        // Right is clamped at MONITOR - offset - visual.
-        checkNear(clampScaledX(rightOnly, 5000.0, w, visual, 0.0, MONITOR), 1920.0 - 350.0 - 300.0, 1e-9, "right clamp");
+        // Without a cap the effective scale is exactly the field scale.
+        checkNear(effectiveScaleAt(rightOnly, 1700.0, MONITOR, 0.0, 0.0, MONITOR, false, false), scaleAt(rightOnly, 1700.0, MONITOR), 1e-12,
+                  "no cap matches field");
 
-        const SShape both{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
-        checkNear(clampScaledX(both, -5000.0, w, visual, 0.0, MONITOR), -350.0, 1e-9, "left clamp");
-        checkNear(clampScaledX(both, 5000.0, w, visual, 0.0, MONITOR), 1270.0, 1e-9, "both right clamp");
+        // A narrow window is below the fit cap and keeps the field scale.
+        const double NARROW = effectiveScaleAt(leftQuarter, 200.0, MONITOR, 500.0, 34.0, MONITOR, true, false);
+        checkNear(NARROW, scaleAt(leftQuarter, 200.0, MONITOR), 1e-9, "narrow uses field scale");
+        check(NARROW < 1.0, "narrow is in the stash", NARROW, 1.0);
 
-        const SShape none{0.0, 0.0, 0.0, 1.0 / 9.0};
-        checkNear(clampScaledX(none, -5000.0, w, visual, 0.0, MONITOR), -5000.0, 1e-9, "no bands no clamp");
+        // A wide window is capped: its drawn box stays pinned at the usable
+        // edge while it shrinks, instead of settling at 1:1.
+        const double WIDE_LEFT_CENTRES[] = {200.0, 300.0, 480.0};
+        for (const double centre : WIDE_LEFT_CENTRES) {
+            const double s = effectiveScaleAt(leftQuarter, centre, MONITOR, 1008.0, 34.0, MONITOR, true, false);
+            checkNear(centre - 1008.0 * s / 2.0, 34.0, 0.05, "wide left pinned");
+            check(s < 1.0, "wide left scaled", s, 1.0);
+        }
+        checkNear(effectiveScaleAt(leftQuarter, 700.0, MONITOR, 1008.0, 34.0, MONITOR, true, false), 1.0, 1e-12, "focus band uncapped");
 
-        // A visual box wider than the monitor is centred when both sides clamp.
-        checkNear(clampScaledX(both, 1234.0, w, MONITOR + 200.0, 0.0, MONITOR), 460.0, 1e-6, "oversized centred");
+        // Right mirror.
+        const double WIDE_RIGHT_CENTRES[] = {1720.0, 1600.0};
+        for (const double centre : WIDE_RIGHT_CENTRES) {
+            const double s = effectiveScaleAt(rightQuarter, centre, MONITOR, 1008.0, MONITOR, MONITOR - 34.0, false, true);
+            checkNear(centre + 1008.0 * s / 2.0, MONITOR - 34.0, 0.05, "wide right pinned");
+            check(s < 1.0, "wide right scaled", s, 1.0);
+        }
+
+        // The drag solver uses the same capped scale.
+        const double anchor = 300.0, a = 0.0;
+        const double s = solveDragScale(leftQuarter, anchor, a, MONITOR, 0.5, 1008.0, 34.0, MONITOR, true, false);
+        checkNear(s, effectiveScaleAt(leftQuarter, anchor + a * s, MONITOR, 1008.0, 34.0, MONITOR, true, false), 1e-4, "capped drag equilibrium");
     }
 
 }
@@ -123,7 +140,7 @@ int main() {
     testTwoSided();
     testSolveLeftEdge();
     testSolveRightEdge();
-    testClamp();
+    testEffectiveScale();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d test(s) failed\n", g_failures);

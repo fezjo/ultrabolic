@@ -35,6 +35,27 @@ namespace ultrabolic {
         return math::maxScale(g_cfg.shape, width);
     }
 
+    SUsableEdges horizontalUsable(PHLMONITOR monitor) {
+        if (!monitor)
+            return {};
+
+        const SBands B = bandsPx(monitor->m_size.x);
+        SUsableEdges edges;
+        edges.clampLeft  = B.left > 0.5;
+        edges.clampRight = B.right > 0.5;
+
+        double leftInset  = std::max(0.0, monitor->m_reservedArea.left());
+        double rightInset = std::max(0.0, monitor->m_reservedArea.right());
+        if (g_cfg.tiledScope == 1 && B.center > 0.5) {
+            leftInset  = std::max(0.0, leftInset - B.left);
+            rightInset = std::max(0.0, rightInset - B.right);
+        }
+
+        edges.left  = leftInset;
+        edges.right = monitor->m_size.x - rightInset;
+        return edges;
+    }
+
     void dbg(const std::string& line) {
         if (FILE* f = fopen("/tmp/ultrabolic-debug.log", "a")) {
             std::fprintf(f, "%s\n", line.c_str());
@@ -58,7 +79,9 @@ namespace ultrabolic {
             return 1.0;
 
         const CBox BOX = windowFieldBox(window);
-        return scaleAt(BOX.middle().x - MONITOR->m_position.x, MONITOR->m_size.x);
+        const auto EDGES = horizontalUsable(MONITOR);
+        return math::effectiveScaleAt(g_cfg.shape, BOX.middle().x - MONITOR->m_position.x, MONITOR->m_size.x, BOX.w, EDGES.left, EDGES.right,
+                                      EDGES.clampLeft, EDGES.clampRight);
     }
 
     void setWindowScaleOverride(PHLWINDOW window, double scale) {

@@ -164,20 +164,58 @@ The grid is a background layer drawn behind windows.
 
 ## 5. Drag bounds (scaled area)
 
-- [ ] Restrict only the **left/right** screen edges, and only while dragging in
+- [ ] Restrict only the **left/right usable edges**, and only while dragging in
       a scaled stash (`s < 1`). Vertical dragging is never restricted.
+- [ ] The horizontal bound is the **usable box**, not the raw monitor box. A
+      bar, dock or sidebar at an output edge reduces the usable width even when
+      it is inset by gaps, margins or rounded bezels and therefore never touches
+      the monitor edge. Read the compositor's reserved / strut area; do not
+      infer a sidebar from surface geometry, pixel-exact edge contact, app id or
+      namespace.
+- [ ] Reservations are per monitor and compose from all sources: layer-shell
+      exclusive zones, static user/monitor-rule reservations and equivalent
+      struts on other compositors. A reservation on another monitor has no
+      effect here.
+- [ ] Exclude **this port's own stash reservation** from the inset, otherwise a
+      floating window could not reach the stash it is being dragged into.
+      Static user reservations on the same edge still count.
 - [ ] A side is restricted only if its stash band is non-zero:
-      `band_left > 0` protects the left edge, `band_right > 0` protects the
-      right edge. If a band is 0, that side has no restriction; if both are 0,
-      there is no clamp at all.
-- [ ] Compute the horizontal bound from the visual box, not the real box:
+      `band_left > 0` protects the left usable edge, `band_right > 0` protects
+      the right usable edge. If a band is 0, that side has no restriction; if
+      both are 0, there is no clamp at all.
+- [ ] Compute the horizontal bound from the visual box and the usable box `U`:
 
-      VISW = W·s
-      realX ∈ [M.x − (W − VISW)/2,  M.x + M.w − (W + VISW)/2]
+      U.x = M.x + RL
+      U.w = M.w − RL − RR
 
-      Apply only the bound for a restricted side. If both sides are restricted
-      and the visual box is wider than the monitor (bounds crossed), centre it
-      instead.
+      VISW = E·s
+      realX ∈ [U.x + f − (E − VISW)/2,  U.x + U.w + f − (E + VISW)/2]
+
+      `M` is the monitor box. `E` is the drawn field-box width (surface plus
+      decorations) and `f` is the field-box left edge relative to the real
+      content origin. `RL` and `RR` are the left/right insets reserved by
+      everything except this port's own stash bands. With no reservations
+      `U = M` and the bounds are the monitor bounds. Apply only the bound for a
+      restricted side. If both sides are restricted and the visual box is wider
+      than the usable box (bounds crossed), centre it instead.
+- [ ] Clamp against the drawn box **at the scale the window will actually be
+      drawn with**. Use one effective scale everywhere (render, hit-test,
+      pointer mapping, drag solve and clamp): the field scale capped by the fit
+      rule below. Do not use the pre-clamp scale or the content width.
+- [ ] **Pin the outer edge for wide windows.** If the drawn field box would
+      cross a protected usable edge, cap the scale at
+
+      left:  s ≤ 2·(centre − U.left)/E
+      right: s ≤ 2·(U.right − centre)/E
+
+      and never below the minimum field scale. The drawn outer edge then stays
+      pinned to the usable edge while the window shrinks inward. This is what
+      lets a field box wider than the stash band still stash without settling at
+      1:1; the window may be drawn smaller than the grid scale at its centre.
+- [ ] Re-evaluate the usable box on every motion. A bar or sidebar may open,
+      close or change size during a drag: the moving window must stop at the
+      new bound instead of being pushed, and a changed reservation by itself
+      must never write window geometry.
 - [ ] Do **not** clamp when the cursor leaves the monitor **horizontally**:
       dragging toward another output must still work. The cursor moving above
       or below the monitor does not disable the horizontal clamp.
@@ -366,8 +404,25 @@ Observable tests on a live session:
       edge and in the parts not covered by the dragged window, and disappears
       cleanly on release.
 - [ ] In a non-zero stash, the drawn window cannot be dragged past the
-      left/right monitor edge; it can still move above and below the screen and
-      be dragged to another output. A side with `band_* = 0` has no restriction.
+      left/right **usable edge**; it can still move above and below the screen
+      and be dragged to another output. A side with `band_* = 0` has no
+      restriction. With no bars, docks or sidebars the usable edge is the
+      monitor edge.
+- [ ] With a sidebar reserving space on a stashed side (including one inset by
+      gaps or margins), the drawn box stops at the sidebar's inner edge. With
+      `tiled_scope = focus` and no other reservation, it still reaches the
+      monitor edge: the port's own stash reservation is not treated as a
+      sidebar.
+- [ ] The drawn box ends at the bound within 1 px, including after the
+      post-clamp scale change: a window pulled inward by the clamp must not
+      grow past the edge. This is checked with a wide window, where the error
+      is largest.
+- [ ] A window wider than the usable stash band still shrinks instead of
+      parking at 1:1: its drawn outer edge stays pinned at the usable edge and
+      its scale goes below 1. It is allowed to be drawn smaller than the grid
+      scale at its centre.
+- [ ] Opening or closing a sidebar during a drag tightens or relaxes the bound
+      without moving the window on the reservation change itself.
 - [ ] Grabbing a scaled window at a corner or any off-centre point keeps that
       exact drawn point under the cursor for the whole drag, including while
       the scale changes; no jump at drag start.
@@ -595,10 +650,12 @@ readable, appropriately sized form.
 - [ ] A switch can only happen while a floating window is being dragged in a
       stash band (never for tiled or fullscreen windows).
 - [ ] Trigger when the drawn window reaches the outer edge of the stash: its
-      visual box touches or crosses the monitor edge (with a configurable
-      tolerance), or its centre passes the band's outer threshold. The window
-      must still be on the monitor before the switch; the switch is deliberate,
-      not accidental.
+      visual box touches or crosses the **usable edge** (with a configurable
+      tolerance), or its centre passes the band's outer threshold. The usable
+      edge follows the drag-bounds rule in §5: a reserved bar or sidebar moves
+      the trigger inward, and the port's own stash reservation does not. The
+      window must still be on the monitor before the switch; the switch is
+      deliberate, not accidental.
 - [ ] The trigger is opt-in per matching rule; a window with no rule stays a
       scaled window.
 
