@@ -120,13 +120,21 @@ Working:
   repeated ignoring that window, so the dead area around the scaled body reaches
   whatever is behind instead of sending bogus coordinates to the scaled client.
 - **drag clamping.** A hook on `CDragStateController::mouseMove` pulls the real
-  box back so the drawn (scaled) box stays inside the left/right monitor edges
-  on sides that have a non-zero stash band. Vertical movement is never clamped,
-  a zero stash band disables that side, and the clamp is skipped once the cursor
-  leaves the monitor horizontally, so moving a window to another output still
-  works. After moving a window, damage the transformed box with the final scale
-  override: the layout's own position damage can use the previous scale and
-  leave stale border strips when the window is partly off-screen.
+  box back so the **drawn field box** stays inside the left/right usable edges
+  on sides that have a non-zero stash band. The usable edge is the monitor minus
+  foreign reserved area (static user reservations plus layer-shell exclusive
+  zones) with the plugin's own stash bands excluded, so a sidebar moves the
+  bound inward while `tiled_scope` alone does not. The scale is the field scale
+  capped by the drawn-box fit (`math::effectiveScaleAt`), used by rendering,
+  hit-testing, pointer mapping, the drag solver and the clamp. When a window is
+  wider than the remaining stash, its drawn outer edge pins to the usable edge
+  and it shrinks inward instead of settling at 1:1. Vertical movement is never
+  clamped, a zero stash band disables that side, and the clamp is skipped once
+  the cursor leaves the monitor horizontally, so moving a window to another
+  output still works. After moving a window, damage the transformed box with
+  the final scale override: the layout's own position damage can use the
+  previous scale and leave stale border strips when the window is partly
+  off-screen.
 - **drag grab point.** The point grabbed on screen is a point on the drawn
   window, so the real drag hotspot is not the right anchor. `dragBegin` records
   it in drawn-box-local coordinates; each `mouseMove` places the real box so

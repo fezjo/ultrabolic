@@ -126,13 +126,18 @@ outside the drawn box does not hit the scaled window, so the dead area around it
 falls through to whatever is behind. Subsurfaces are resolved to their root
 surface and their local offset is accounted for.
 
-Dragging keeps the grabbed *drawn* point under the pointer, clamps only the
-left/right drawn edge on sides that have a non-zero stash band (vertical
-movement is free), and animates the scale through field branches that would
-otherwise jump (right-edge grabs crossing the horizon). Resizing from a drawn
-corner or edge starts a normal Hyprland resize, with the delta divided by the
-field scale so the drawn edge follows the pointer. Touch and drag-and-drop
-coordinate hooks are installed; they still need a device/DnD end-to-end check.
+Dragging keeps the grabbed *drawn* point under the pointer and clamps the
+left/right **drawn field box** on sides that have a non-zero stash band
+(vertical movement is free). The bound is the usable edge (monitor minus
+foreign reserved area, with the plugin's own stash bands excluded). The
+effective scale is the field scale capped so the drawn box fits: when a window
+is wider than the remaining stash, its outer edge pins to the usable edge and
+it shrinks inward instead of parking at 1:1. It animates the scale through
+field branches that would otherwise jump (right-edge grabs crossing the
+horizon). Resizing from a drawn corner or edge starts a normal Hyprland resize,
+with the delta divided by the field scale so the drawn edge follows the
+pointer. Touch and drag-and-drop coordinate hooks are installed; they still
+need a device/DnD end-to-end check.
 
 The grid is drawn once into a monitor-sized Cairo texture
 (`RENDER_POST_WALLPAPER`) and emitted as one `CTexPassElement` per frame. While
@@ -178,7 +183,23 @@ highlight_thickness = 2.6
 [layout]
 tiled_scope = "full"     # full | focus (confine tiled windows to the band)
 
-# [widgets] is reserved for the switch-to-widget mechanic; it is not read yet.
+# Switch-to-widget is opt-in (requirements §12). Rules are ordered and the
+# first match wins; patterns are case-insensitive regular expressions.
+# [widgets]
+# enabled = true
+# edge_threshold = 24     # logical px from the usable edge
+# detach_fraction = 0.05  # fraction of the stash band: pull a widget this far to restore the window
+# push_fraction = 0.01    # fraction of the monitor width: push a window this far past the clamp
+# dwell_ms = 150          # hold the edge + minimum scale + push state this long
+# Widgets render at 1:1, may grow on hover, and rise to the front while hovered.
+#
+# [[widgets.rules]]
+# match_app_id    = "foot"
+# match_title     = ""
+# match_process   = ""
+# widget          = "python3 /path/to/widgets/terminal/terminal_widget.py"
+# width           = 320
+# height          = 200
 ```
 
 Reload without restarting Hyprland:

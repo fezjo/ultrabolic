@@ -12,8 +12,19 @@ below are open.
 - [x] **Automated tests.** Pure field/drag/clamp math extracted to
       `ports/hyprland/src/field_math.hpp`; CTest target covers curve anchors, band
       normalisation, zero-band cases, exact drag-scale solving, left-edge
-      continuity, right-edge fold handling, and the left/right-only clamp.
+      continuity, right-edge fold handling, left/right-only clamping, and the
+      effective-scale cap that pins wide field boxes to the usable edge. The
+      live suite covers `layer-edge`, `clamp-reserved`, `clamp-overflow` and
+      `clamp-wide-pin`.
       New bugs start with a failing test, then the fix.
+- [x] **Reproduction (red) checks.** `layer-edge` was run against the pre-fix
+      03:50 plugin: the bar was at `x=320` instead of `x=0` and the test
+      failed. `clamp-wide-pin` against the same plugin failed with `scale=1.0`
+      (the wide terminal did not shrink). The unit test was compiled against a
+      no-cap `effectiveScaleAt` variant and failed six wide-box assertions.
+      All pass with the current code. `clamp-overflow` is the regression for
+      the original overflow; the pre-fix binary predating the first clamp fix
+      was not kept, so that case is backed by the numeric unit reproduction.
 - [x] **Live test harness.** Private nested Hyprland on a host headless output,
       solid background, reusable test-pattern client, virtual pointer and
       window-capture client. `mise run test:live:hyprland` / `mise run test`;
@@ -21,7 +32,31 @@ below are open.
 
 ## Core issues
 
-- [x] **Popup coordinates on scaled windows.** Top-level popups are translated
+- [x] **Clamp to reserved edges, not the monitor edge.** A bar, dock or
+      sidebar that reserves space on a stashed side (including one inset by
+      gaps/margins) moves the drag bound inward. `horizontalUsable()` composes
+      static rule + layer-shell exclusive zones minus the plugin's own
+      `tiled_scope` bands; the drag clamp, effective scale and render all use
+      it. The live suite has `layer-edge` (bar stays at the monitor edge
+      instead of the stash horizon and reserves its exclusive zone) and
+      `clamp-reserved` (a window stops at the bar's inner edge; after removing
+      the bar the same drag reaches the monitor edge). The switch-to-widget
+      trigger must use the same usable edge when widgets land (§12.1).
+- [x] **Clamp follows the drawn field box and final scale.** The old clamp used
+      the content width and the pre-clamp scale. Pulling a window inward raises
+      its scale, so the drawn box still grew past the edge: the bug reproduced
+      at ~37 px overflow for a 1900 px field box. `math::effectiveScaleAt` now
+      caps the field scale by the drawn-box fit; `windowScale`, hit-testing,
+      pointer mapping, the drag solver and the clamp all use it. Unit tests
+      cover the cap on both sides; live `clamp-overflow` drags a 1000 px window
+      to the right edge and asserts the drawn box stays inside.
+- [x] **Wide windows pin the outer edge.** A field box wider than twice the
+      stash band would otherwise settle at 1:1 at the edge. The fit cap makes it
+      shrink with its drawn outer edge pinned to the usable edge instead (the
+      1008 px terminal with `band_left = 0.25`). Live `clamp-wide-pin` covers
+      it. The window is intentionally allowed to be smaller than the grid scale
+      at its centre.
+- [ ] **Popup coordinates on scaled windows.** Top-level popups are translated
       to the drawn parent anchor; nested popups inherit their parent's shift.
       Covered by the `popup` live test.
 - [x] **Stashed window grows while a menu/dialog is open.** Field scale, anchor,
@@ -68,12 +103,34 @@ below are open.
 
 ## Widgets / other ports (after core)
 
-- [~] Switch-to-widget mechanic: implemented in `ports/umbriel/` with ordered
-      app-id/title/process regex rules, hide without unmap, placement in the
-      original slot, focus/hit-test exclusion, supervision, and restore on
-      drag-back/exit/rule change. Live tests cover the switch, non-matches,
-      process matching and the real terminal widget. Hyprland and KDE still
-      need it.
+- [x] **Switch-to-widget mechanic (Hyprland).** `src/widgets.cpp` implements
+      ordered case-insensitive app-id/title/process regex rules, launches the
+      widget with an exec `float;no_initial_focus` rule so it never re-tiles the
+      workspace, correlates it by an inherited `ULTRABOLIC_WIDGET_TOKEN`, hides
+      the original with `setHidden()` without unmapping it, pins the widget to
+      the usable stash edge, passes `ULTRABOLIC_WIDGET_PID`, excludes the
+      original from focus/hit tests, and restores on widget drag-back, widget
+      exit, rule change, plugin disable and unload. Window→widget happens while
+      the drag is live and requires the window to be at its **effective minimum
+      scale for that window**, a small push past the usable edge and a
+      continuous dwell (`edge_threshold`, `push_fraction`, `dwell_ms`, default
+      `100`). Widgets render at 1:1, not field-scaled, so the card stays sharp
+      and keeps its authored size. A hover-time minimum-size request grows the
+      card inward while the outer edge stays pinned; releasing it shrinks back
+      to the rule base. Hovering raises the card to the front without stealing
+      keyboard focus. A width/height rule change resizes the live card; a
+      removed rule, disabled feature or changed command restores the original.
+      A widget is not a free-floating window: an
+      in-stash nudge snaps back to the outer edge, and pulling it inward by
+      `detach_fraction` of the stash band ends
+      the widget drag and starts a move drag of the restored original at the
+      same pointer. Both distances are relative so they scale with resolution.
+      Live `widget-switch` covers the switch, a tiled neighbour keeping its
+      geometry, the pinned placement, 1:1 rendering, hover growth/shrink with
+      the outer edge pinned, in-stash snap-back, the mid-drag swap continuing
+      to the target, release-without-dwell and rule-removal restore. KDE
+      implements the older constant-threshold flow and has not been retuned
+      yet.
 - [x] Umbriel visual field: grid, floating scaling, pointer remap/hit test,
       highlight/clamp, config seeding (`ports/umbriel/`).
 - [ ] KDE/KWin port: implemented in `ports/kde/`; nested render, grid with a
@@ -85,6 +142,22 @@ below are open.
       and left/two-sided clamp still need a pass.
 - [ ] Real Spotify test; real terminal drag-to-stash test with a wrapped job
       (the terminal widget itself runs in the Umbriel live suite).
+
+## Widget follow-ups
+
+- [ ] **`terminal-gtk` pins a 480x300 minimum at startup.** It calls
+      `set_size_request(480, 300)` in `configure_window` and never relaxes it,
+      so a rule with `width = 120, height = 80` cannot be honoured: the
+      compositor keeps the client at its minimum and hover expands from
+      480x300. `terminal-pango` relaxes its first-map request after 250 ms.
+      Fix the GTK frontend to relax the request, or use the Pango frontend in
+      the rule.
+- [x] **Hover raise loop.** Raising from `setPointerFocus` made two overlapping
+      widgets alternately steal pointer focus and raise each other. The raise
+      now happens on actual pointer motion and only when the hovered widget
+      changes.
+- [x] **A widget could become tiled.** The supervision tick now forces a slot
+      widget back to floating before pinning and resizing it.
 
 ## Review leftovers
 
@@ -109,12 +182,37 @@ below are open.
       per-frame grid/highlight pass, and the transformed-window offscreen pass
       separately.
 - [x] **KDE headless benchmark.** `mise run kde:bench`: 1920×1080, 60 fps
-      animating client, 8 s × 2. KWin CPU 5.7% loaded-off, 6.2% grid-only,
-      6.2% scaled, 6.0% scaled+grid, 6.0% scaled+grid without mips; no frame
-      drops. Differences are within noise at this workload.
+      animating client, 8 s × 2. KWin CPU 5.9% loaded-off, 6.1% grid-only,
+      6.5% scaled, 6.4% scaled+grid, 6.2% scaled+grid without mips; 60 fps
+      throughout. The benchmark asserts that scaling is active before
+      measuring.
 
 ## Hyprland open bugs (reported live, latest build)
 
+- [x] **A window under two overlapping dead areas is unfocusable and
+      undraggable.** Reported first as Spotify, then a terminal and a widget
+      card: visible and drawn, but no click, hover focus or Super+drag reached
+      it. Root cause: the dead-area fallthrough re-queried the compositor with
+      `windowAt(pos, props, window)`, and that `ignore` argument excludes only
+      one window. With two overlapping dead areas the query returned the same
+      pair (`A, B, A, B, …`) until the 16-step guard returned `nullptr`, so the
+      window that *was* drawn at that point was never visited. Removing one
+      neighbour broke the 2-cycle, which is why the report looked intermittent.
+      Fixed by walking `Desktop::windowState()->windows()` down from the first
+      hit instead of re-querying with `ignore`, applying the same guards as
+      `CViewHitTester::windowAt()` (`mapped`, `acceptsInput`, hidden,
+      `no_focus`, modal-child blocking, workspace visibility, pinned; tiled via
+      `layoutBox()`, floating via `getWindowBoxUnified()` + `hasPopupAt()`),
+      and keeping `FOCUS_PRIORITY` queries as-is. Regression: live case
+      `exposed-two-dead`
+      (`test_exposed_lower_window_between_two_dead_areas`) — two upper windows
+      whose real boxes cover the visible window's drawn centre while their drawn
+      boxes sit above and below it. It fails on the old loop (`the visible lower
+      window received no click: []`) and passes after the fix; `exposed-lower`
+      covers the single-dead-area case. `hyprctl ultrabolic hittest <x> <y>`
+      was added to print the decision and the raw candidate chain (drawn box,
+      scale, `inDrawn`, `hasPopup`, `noFocus`, modal) without moving the
+      pointer.
 - [x] **Release inside the stash grows the window; Super+click jumps; first
       1 px drag moves toward the centre.** Root cause: the drag position write
       added `fieldBox.pos - windowPos` to a value already in field-box
