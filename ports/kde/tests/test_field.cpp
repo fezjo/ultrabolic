@@ -113,6 +113,52 @@ int main()
         }
     }
 
+    // Every band layout covers the output exactly once.
+    for (const Config *candidate : {&config, &open, &weighted}) {
+        const Bands b = bandsPx(width, *candidate);
+        CHECK(near(b.left + b.center + b.right, width, 1e-9));
+        // The focus band is exactly 1:1.
+        CHECK(near(scaleAt(b.left, width, *candidate), 1.0));
+        CHECK(near(scaleAt(b.left + b.center, width, *candidate), 1.0));
+    }
+
+    // An equal two-sided field is mirror-symmetric.
+    Config mirrored;
+    mirrored.shape.left = 0.5;
+    mirrored.shape.center = 0.0;
+    mirrored.shape.right = 0.5;
+    for (int x = 0; x <= 1200; x += 25) {
+        CHECK(near(scaleAt(x, width, mirrored), scaleAt(width - x, width, mirrored), 1e-9));
+    }
+
+    // The edge scale is clamped into the usable range.
+    Config extreme;
+    extreme.shape.edge = 5.0;
+    CHECK(near(scaleAt(width, width, extreme), 1.0));
+    extreme.shape.edge = 0.0;
+    CHECK(near(scaleAt(width, width, extreme), 0.02));
+
+    // The solver must be idempotent: feeding back its own result selects the
+    // same branch. This catches discontinuities at the horizon and at roots
+    // that land exactly on a sample.
+    for (double anchor = 0.0; anchor <= width; anchor += 37.0) {
+        for (double a = -260.0; a <= 260.0; a += 65.0) {
+            for (const double previous : {0.15, 0.4, 0.7, 0.95}) {
+                const double solved = solveFieldScale(anchor, a, width, config, previous, true);
+                CHECK(std::isfinite(solved));
+                CHECK(solved >= config.shape.edge - 1e-9);
+                CHECK(solved <= 1.0 + 1e-9);
+                const double again = solveFieldScale(anchor, a, width, config, solved, true);
+                if (!near(again, solved, 1e-9)) {
+                    std::fprintf(stderr,
+                                 "not idempotent anchor=%.1f a=%.1f previous=%.3f solved=%.9f again=%.9f\n",
+                                 anchor, a, previous, solved, again);
+                }
+                CHECK(near(again, solved, 1e-9));
+            }
+        }
+    }
+
     if (g_failures != 0) {
         std::fprintf(stderr, "%d field-math check(s) failed\n", g_failures);
         return 1;
