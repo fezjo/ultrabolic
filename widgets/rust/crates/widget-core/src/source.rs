@@ -3,7 +3,6 @@ use crate::model::*;
 use regex::Regex;
 use serde::Deserialize;
 use std::fs;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -118,10 +117,12 @@ fn load_state_view(path: &Path, options: &Options) -> Option<ViewModel> {
             .duration
             .or_else(|| raw.finished.map(|finished| (finished - started).max(0.0))),
     };
-    let progress = raw
-        .progress
-        .and_then(progress_from_raw)
-        .or_else(|| log_progress(options.log.as_deref()));
+    let capture = terminal_capture::capture(options.log.as_deref(), options.pid);
+    let progress = raw.progress.and_then(progress_from_raw).or_else(|| {
+        capture
+            .as_ref()
+            .and_then(|capture| lines_progress(&capture.progress_lines))
+    });
     let state_cwd = raw.cwd.filter(|value| !value.is_empty()).map(PathBuf::from);
     // An exited PID may already belong to another process, so trust the cwd
     // the wrapper recorded instead of reading that PID's cwd.
@@ -133,6 +134,19 @@ fn load_state_view(path: &Path, options: &Options) -> Option<ViewModel> {
             .or_else(|| options.cwd.clone()),
     };
     let output = raw.output.unwrap_or_default();
+    let output = if output.is_empty() {
+        capture
+            .as_ref()
+            .map(|capture| capture.lines.clone())
+            .unwrap_or_default()
+    } else {
+        output
+    };
+    let exit_code = if job_state == JobState::Exited {
+        exit_code.or_else(|| capture.as_ref().and_then(|capture| capture.exit_code))
+    } else {
+        None
+    };
     if job_state == JobState::Running {
         if let Some(editor) =
             editor_view(&process, &command, cwd.as_deref(), started, output.clone())
@@ -197,10 +211,24 @@ fn details_for(command: &str, cwd: Option<&Path>, started: f64) -> Details {
 
 fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
     let own_info = read_stat(pid)?;
-    let (foreground, foreground_start) = foreground_pid(pid, own_info);
-    let comm = read_comm(foreground);
+    let (mut foreground, mut foreground_start) = foreground_pid(pid, own_info);
+    let capture = terminal_capture::capture(options.log.as_deref(), options.pid);
+    if let Some(api_pid) = capture.as_ref().and_then(|capture| capture.foreground_pid) {
+        if api_pid != foreground {
+            foreground = api_pid;
+            foreground_start = read_stat(foreground).map(|info| info.starttime);
+        }
+    }
+    let api_process = capture
+        .as_ref()
+        .and_then(|capture| capture.process.clone())
+        .filter(|process| !process.is_empty());
+    let api_cwd = capture.as_ref().and_then(|capture| capture.cwd.clone());
+    let comm = api_process.clone().unwrap_or_else(|| read_comm(foreground));
     if let Some(shell) = ShellKind::from_comm(&comm) {
-        let cwd = read_cwd(foreground)
+        let cwd = api_cwd
+            .clone()
+            .or_else(|| read_cwd(foreground))
             .or_else(|| options.cwd.clone())
             .unwrap_or_default();
         let branch = git::detect(&cwd)
@@ -211,28 +239,45 @@ fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
         )));
     }
 
-    let command = read_cmdline(foreground);
+    let command = capture
+        .as_ref()
+        .and_then(|capture| capture.command_line.clone())
+        .filter(|command| !command.is_empty())
+        .unwrap_or_else(|| read_cmdline(foreground));
     let process = {
-        let name = program_name(&command);
-        if name.is_empty() {
-            comm
-        } else {
+        let name = api_process.unwrap_or_default();
+        if !name.is_empty() {
             name
+        } else {
+            let name = program_name(&command);
+            if name.is_empty() {
+                comm
+            } else {
+                name
+            }
         }
     };
     let started = foreground_start.and_then(start_epoch);
     let elapsed = started.map(|started| (now() - started).max(0.0));
-    let cwd = read_cwd(foreground).or_else(|| options.cwd.clone());
+    let cwd = api_cwd
+        .or_else(|| read_cwd(foreground))
+        .or_else(|| options.cwd.clone());
+    let progress = capture
+        .as_ref()
+        .and_then(|capture| lines_progress(&capture.progress_lines));
+    let output = capture
+        .as_ref()
+        .map(|capture| capture.lines.clone())
+        .unwrap_or_default();
     if let Some(editor) = editor_view(
         &process,
         &command,
         cwd.as_deref(),
         started.unwrap_or_else(now),
-        Vec::new(),
+        output.clone(),
     ) {
         return Some(ViewModel::Editor(editor));
     }
-    let progress = log_progress(options.log.as_deref());
     Some(ViewModel::Job(JobView {
         process,
         command: command.clone(),
@@ -243,7 +288,7 @@ fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
         exit_code: None,
         progress,
         details: details_for(&command, cwd.as_deref(), started.unwrap_or(now())),
-        output: Vec::new(),
+        output,
     }))
 }
 
@@ -698,19 +743,8 @@ fn parse_progress(line: &str) -> Option<Progress> {
     latest
 }
 
-fn log_progress(path: Option<&Path>) -> Option<Progress> {
-    let path = path?;
-    let mut file = fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let start = len.saturating_sub(256 * 1024);
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let lines: Vec<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
-    for line in lines.iter().rev().take(200) {
-        if let Some(progress) = parse_progress(line) {
-            return Some(progress);
-        }
-    }
-    None
+fn lines_progress(lines: &[String]) -> Option<Progress> {
+    lines.iter().rev().find_map(|line| parse_progress(line))
 }
 
 #[cfg(test)]
@@ -842,6 +876,47 @@ mod tests {
         assert_eq!(view.editor, EditorKind::Neovim);
         assert_eq!(view.file, "untitled");
         assert_eq!(view.directory, "/tmp");
+    }
+
+    #[test]
+    fn progress_uses_the_newest_line() {
+        let lines = vec!["10%".to_string(), "done".to_string(), "83%".to_string()];
+        assert_eq!(lines_progress(&lines).unwrap().text, "83%");
+    }
+
+    #[test]
+    fn a_relay_log_fills_the_job_output() {
+        if !terminal_capture::Terminal::available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("widget-core-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("relay.log");
+        std::fs::write(
+            &log,
+            "Script started on now\r\nhello\r\nworld\r\nScript done on now\r\n",
+        )
+        .unwrap();
+
+        let options = Options {
+            log: Some(log),
+            ..Options::default()
+        };
+        let state = dir.join("state.json");
+        std::fs::write(
+            &state,
+            format!(
+                r#"{{"id":"build","command":"cargo build","state":"running","started":{}}}"#,
+                now()
+            ),
+        )
+        .unwrap();
+
+        match load_state_view(&state, &options).expect("state view") {
+            ViewModel::Job(job) => assert_eq!(job.output, ["hello", "world"]),
+            _ => panic!("expected a job view"),
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

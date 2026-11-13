@@ -76,6 +76,42 @@ The compositor still owns placement and the edge pin. When the card expands on
 hover, the compositor should re-pin on the client's new size so the larger card
 does not run off the stash edge; the widget itself only requests the size.
 
+## Terminal output
+
+The cards show recent terminal output when the terminal runs under
+[the relay](../../terminal-capture/README.md), or when an existing kitty,
+WezTerm, or tmux session exposes its text through its own API:
+
+```sh
+cargo build --release --manifest-path terminal-capture/Cargo.toml --bin ultrabolic-pty
+terminal-capture/target/release/ultrabolic-pty          # interactive shell
+terminal-capture/target/release/ultrabolic-pty cargo build
+```
+
+The relay is terminal-independent; set it as the command of foot, kitty,
+alacritty, ghostty, WezTerm, Konsole, GNOME Terminal, or xterm. The card finds
+the relay log from `ULTRABOLIC_WIDGET_PID` and the outer pty; the compositor's
+`ULTRABOLIC_WIDGET_TITLE` selects the matching log when several windows share
+the terminal PID. `--log` and `ULTRABOLIC_WIDGET_LOG` override that discovery.
+The relay always wins when it is present.
+
+Existing kitty, WezTerm, and tmux sessions are read without the relay. kitty
+needs remote control enabled and a listening socket; WezTerm uses its CLI; tmux
+uses the active pane of the client found in the terminal's process tree. The
+compositor title selects the kitty or WezTerm window first, then the
+focused/active window, then the first candidate. tmux follows the terminal's
+pane tty or the tmux client. API results are cached for 500 ms. Missing or
+identical titles can still select the wrong window when one terminal process
+hosts several.
+
+With OSC 133 shell integration the parser keeps only the last command's output;
+without it, it shows the last screen lines. Parsing uses the system
+`libghostty-vt`; when the headers and library are absent, the card builds and
+omits output. Ghostty, foot, alacritty, xterm, Konsole, GNOME Terminal, and
+similar terminals remain relay-only. See
+[terminal-capture/TODO.md](../../terminal-capture/TODO.md) for the remaining
+coverage.
+
 ## Theme
 
 The card follows the desktop light/dark preference live:

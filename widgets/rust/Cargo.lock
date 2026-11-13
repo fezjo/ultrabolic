@@ -966,6 +966,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "terminal-capture"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "terminal-gtk"
 version = "0.1.0"
 dependencies = [
@@ -1170,6 +1179,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "terminal-capture",
 ]
 
 [[package]]
