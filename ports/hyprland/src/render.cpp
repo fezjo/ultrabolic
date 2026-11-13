@@ -1,0 +1,235 @@
+#include "common.hpp"
+#include "window_box.hpp"
+
+#include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/render/OpenGL.hpp>
+#include <hyprland/src/render/Texture.hpp>
+#include <hyprland/src/render/pass/TexPassElement.hpp>
+#include <hyprland/src/render/transformer/Transformer.hpp>
+#include <hyprland/src/render/transformer/TransformerList.hpp>
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace ultrabolic {
+
+    namespace {
+
+        // The window keeps its real geometry. Hyprland renders its whole pass
+        // (surface and decorations) into an offscreen buffer; this transformer
+        // draws that buffer back into the field-scaled, centre-anchored box.
+        class CFieldTransformer : public Render::IWindowTransformer {
+          public:
+            explicit CFieldTransformer(PHLWINDOWREF window) : m_window(std::move(window)) {}
+
+            Render::SWindowTransformBuffer transform(Render::CRenderContext& ctx, const Render::SWindowTransformBuffer& in,
+                                                      const Render::SWindowTransformContext& context) override;
+            int                            priority() const override;
+            bool                           active() const override;
+            CBox                           transformedExtents(const CBox& currentBox) const override;
+            CBox                           sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const override;
+
+            void                           setSuppressed(bool suppressed) {
+                m_suppressed = suppressed;
+            }
+
+          private:
+            PHLWINDOWREF m_window;
+            bool         m_suppressed = false;
+        };
+
+        Render::SWindowTransformBuffer CFieldTransformer::transform(Render::CRenderContext& ctx, const Render::SWindowTransformBuffer& in,
+                                                                    const Render::SWindowTransformContext& context) {
+            if (!context.monitor || !in.success || !in.framebuffer || !in.framebuffer->getTexture() || context.standalone || context.renderingSnapshot)
+                return in;
+
+            const double deviceScale = context.monitor->m_scale;
+            const double padding     = 1.0 / deviceScale;
+
+            const CBox outputCanvas = Render::pixelBoxForLogical(context.outputBox.copy().expand(padding), deviceScale);
+            const CBox outputBox    = transformedExtents(context.currentBox).copy().scale(deviceScale);
+            if (outputCanvas.empty() || outputBox.empty())
+                return in;
+
+            auto output = g_pHyprRenderer->getWorkBuffer(ctx, outputCanvas.size());
+            if (!output)
+                return {.framebuffer = in.framebuffer, .box = in.box, .success = false};
+
+            const CBox localOutputBox = outputBox.copy().translate(-outputCanvas.pos());
+
+            if (!g_pHyprRenderer->glBackend())
+                return in;
+
+            Render::GL::CFramebufferBindingGuard bindings{g_pHyprRenderer->glBackend()};
+            auto                                 state      = ctx.saveDrawState();
+            auto&                                renderData = ctx.m_data;
+
+            g_pHyprRenderer->bindFB(ctx, output);
+            renderData.damage          = CRegion{0, 0, outputCanvas.w, outputCanvas.h};
+            renderData.transformDamage = false;
+            renderData.fbSize          = outputCanvas.size();
+            renderData.clipBox         = {};
+            g_pHyprRenderer->setProjectionType(ctx, Render::RPT_EXPORT);
+
+            g_pHyprRenderer->draw(ctx, CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)});
+
+            const auto   sourceTexture = in.framebuffer->getTexture();
+            const auto   savedMin      = sourceTexture->minFilter;
+            const auto   savedMag      = sourceTexture->magFilter;
+            const double minification  = outputBox.w / std::max(1.0, windowFieldBox(m_window.lock()).w * deviceScale);
+            if (minification < 0.95) {
+                // The client renders at 1x; a mip chain cannot add detail, but it
+                // turns the downscale into a box filter instead of sparse
+                // bilinear taps, which keeps glyph shapes legible at mid scales.
+                sourceTexture->bind();
+                glGenerateMipmap(GL_TEXTURE_2D);
+                sourceTexture->minFilter = GL_LINEAR_MIPMAP_LINEAR;
+                sourceTexture->magFilter = GL_LINEAR;
+            }
+
+            CTexPassElement::SRenderData data;
+            data.tex               = sourceTexture;
+            data.box               = localOutputBox;
+            data.a                 = 1.F;
+            data.damage            = renderData.damage;
+            data.useProvidedDamage = true;
+            g_pHyprRenderer->draw(ctx, data, renderData.damage);
+
+            // Work buffers are shared; restore both filters.
+            sourceTexture->minFilter = savedMin;
+            sourceTexture->magFilter = savedMag;
+
+            return {
+                .framebuffer = output,
+                .box         = outputCanvas,
+            };
+        }
+
+        int CFieldTransformer::priority() const {
+            return 50;
+        }
+
+        bool CFieldTransformer::active() const {
+            if (g_unloading || !g_enabled || m_suppressed)
+                return false;
+
+            const auto W = m_window.lock();
+            if (!W || !W->isFloating())
+                return false;
+            if (Fullscreen::controller()->isFullscreen(W))
+                return false;
+
+            return windowScale(W) < 0.999;
+        }
+
+        CBox CFieldTransformer::transformedExtents(const CBox& currentBox) const {
+            const auto W = m_window.lock();
+            if (!W)
+                return currentBox;
+
+            const auto MON = W->m_monitor.lock();
+            if (!MON)
+                return currentBox;
+
+            const double S = windowScale(W);
+            if (S >= 0.999)
+                return currentBox;
+
+            // Scale the field box, not the full bounding box: the latter also
+            // contains popups, so a menu would move and grow the drawn window.
+            CBox field = windowFieldBox(W);
+            field.translate(currentBox.pos() - W->getFullWindowBoundingBox().pos());
+
+            CBox out = field;
+            out.x += (1.0 - S) * field.w / 2.0;
+            out.y += (1.0 - S) * field.h / 2.0;
+            out.w = field.w * S;
+            out.h = field.h * S;
+            return out;
+        }
+
+        // The source canvas must contain only the field box, not the popup
+        // extents: the transform maps that canvas onto the scaled field box.
+        // Map the requested visible output back through the same centre-anchored
+        // scale to get the real region that has to be rendered.
+        CBox CFieldTransformer::sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const {
+            const auto W = m_window.lock();
+            if (!W)
+                return outputBox;
+
+            const double S = windowScale(W);
+            if (S >= 0.999)
+                return outputBox;
+
+            CBox field = windowFieldBox(W);
+            field.translate(inputBox.pos() - W->getFullWindowBoundingBox().pos());
+
+            const Vector2D centre = field.middle();
+            CBox           out;
+            out.x = centre.x + (outputBox.x - centre.x) / S;
+            out.y = centre.y + (outputBox.y - centre.y) / S;
+            out.w = outputBox.w / S;
+            out.h = outputBox.h / S;
+            return out;
+        }
+
+        using FnRenderWindow = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW, PHLMONITOR, const Render::SWindowRenderPresentation&,
+                                        const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
+        FnRenderWindow g_origRenderWindow = nullptr;
+
+        void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW window, PHLMONITOR monitor,
+                              const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time, bool decorate, Render::eRenderPassMode mode,
+                              bool ignorePosition, bool standalone) {
+            CFieldTransformer* field = nullptr;
+            if (window && g_enabled && window->isFloating() && !Fullscreen::controller()->isFullscreen(window)) {
+                const auto& TRANSFORMERS = window->effects().transformers();
+                field                    = TRANSFORMERS->get<CFieldTransformer>();
+                if (!field)
+                    field = TRANSFORMERS->emplace<CFieldTransformer>(window);
+            }
+
+            // A window capture or a snapshot is a pristine render. Suppress the
+            // field transform for the whole call: with ignorePosition the
+            // window is drawn at the capture origin, while the transformed pass
+            // would still use the on-screen box and draw outside the buffer.
+            if (field)
+                field->setSuppressed(standalone || ignorePosition || ctx.m_renderingSnapshot);
+
+            g_origRenderWindow(self, ctx, window, monitor, presentation, time, decorate, mode, ignorePosition, standalone);
+
+            if (field)
+                field->setSuppressed(false);
+        }
+
+    }
+
+    bool installRenderHook(HANDLE handle) {
+        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "renderWindow")) {
+            if (!match.demangled.contains("IHyprRenderer::renderWindow"))
+                continue;
+
+            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookRenderWindow));
+            if (hook && hook->hook()) {
+                g_origRenderWindow = reinterpret_cast<FnRenderWindow>(hook->m_original);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void removeTransformers() {
+        if (!Desktop::windowState())
+            return;
+        for (const auto& window : Desktop::windowState()->windows()) {
+            if (!window)
+                continue;
+            const auto& TRANSFORMERS = window->effects().transformers();
+            if (TRANSFORMERS->get<CFieldTransformer>())
+                TRANSFORMERS->removeInactive();
+        }
+        clearWindowScaleOverrides();
+    }
+
+}

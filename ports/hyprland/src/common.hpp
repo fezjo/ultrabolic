@@ -1,0 +1,91 @@
+#pragma once
+
+#include <hyprland/src/Compositor.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/helpers/Color.hpp>
+#include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/render/Renderer.hpp>
+#include <hyprland/src/state/MonitorState.hpp>
+
+#include "field_math.hpp"
+
+#include <string>
+
+namespace ultrabolic {
+
+    // Grid geometry: one cell is CELL logical pixels in the focus band, where
+    // the field is 1:1. Rows are sampled at STEP logical pixels.
+    constexpr double CELL = 100.0;
+    constexpr double STEP = 4.0;
+
+    using SShape = math::SShape;
+    using SBands = math::SBands;
+
+    struct SConfig {
+        SShape     shape;
+        int        gridMode = 2; // 0 none, 1 grid, 2 grid + highlight
+        CHyprColor gridColor{1.0F, 1.0F, 1.0F, 1.0F};
+        double     gridAlpha     = 0.105;
+        double     gridThickness = 2.25; // device px
+        CHyprColor highlightColor{1.0F, 180.0F / 255.0F, 84.0F / 255.0F, 1.0F};
+        double     highlightAlpha     = 0.55;
+        double     highlightThickness = 2.6; // device px
+        int        tiledScope         = 0;   // 0 full monitor, 1 focus band only
+    };
+
+    extern SConfig g_cfg;
+    extern bool    g_enabled;
+    extern bool    g_unloading;
+
+    // Active config file (empty when none), and whether native Hyprland
+    // values override it.
+    extern std::string g_configFile;
+    extern bool         g_nativeOverrides;
+
+    enum class EFileConfig {
+        None,
+        Loaded,
+        Error,
+    };
+
+    double  exponent(double u);
+    SBands  bandsPx(double width);
+    double  scaleAt(double x, double width);
+    double  minScale(double width);
+    double  maxScale(double width);
+
+    // Drawn scale of a window, including a transient drag override.
+    double windowScale(PHLWINDOW window);
+    void   setWindowScaleOverride(PHLWINDOW window, double scale);
+    void   clearWindowScaleOverride(PHLWINDOW window);
+    void   clearWindowScaleOverrides();
+
+    void dbg(const std::string& line);
+    void damageAllMonitors();
+
+    void        registerConfig(HANDLE handle);
+    void        refreshConfig();
+    void        resetConfig();
+    EFileConfig loadFileConfig(SConfig& config);
+    // True at most every 500 ms when the active config file changed on disk.
+    bool configFileChanged();
+
+    void drawField(Render::CRenderContext& ctx, PHLMONITOR mon);
+    void damageAllHighlights();
+    void clearHighlights();
+    void clearOverlayCaches();
+    void forgetOverlayMonitor(Monitor::CMonitor* mon);
+
+    bool installRenderHook(HANDLE handle);
+    bool installInputHooks(HANDLE handle);
+    bool installLayoutHook(HANDLE handle);
+    void removeTransformers();
+    void clearDragHotspot();
+
+    void applyTiledReservations();
+    void dropTiledReservations();
+    void forgetLayoutMonitor(Monitor::CMonitor* mon);
+
+}

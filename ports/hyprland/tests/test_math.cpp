@@ -1,0 +1,135 @@
+#include "field_math.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+namespace {
+
+    int g_failures = 0;
+
+    void check(bool condition, const char* what, double got, double want) {
+        if (condition)
+            return;
+        std::fprintf(stderr, "FAIL %s: got %.9f want %.9f\n", what, got, want);
+        g_failures++;
+    }
+
+    void checkNear(double got, double want, double epsilon, const char* what) {
+        check(std::abs(got - want) <= epsilon, what, got, want);
+    }
+
+    void checkEq(double got, double want, const char* what) {
+        check(got == want, what, got, want);
+    }
+
+    using namespace ultrabolic::math;
+
+    constexpr double MONITOR = 1920.0;
+    constexpr double WINDOW  = 939.0;
+
+    void testCurve() {
+        const SShape shape;
+        checkNear(exponent(0.0), 0.0, 1e-12, "p(0)");
+        checkNear(exponent(0.5), 0.5, 1e-12, "p(0.5)");
+        checkNear(exponent(1.0), 1.0, 1e-12, "p(1)");
+
+        checkNear(scaleAt(shape, 0, MONITOR), 1.0, 1e-12, "s(0)");
+        checkNear(scaleAt(shape, MONITOR * 2.0 / 3.0, MONITOR), 1.0, 1e-12, "s(horizon)");
+        checkNear(scaleAt(shape, 1600.0, MONITOR), 1.0 / 3.0, 1e-9, "s(mid stash)");
+        checkNear(scaleAt(shape, MONITOR, MONITOR), 1.0 / 9.0, 1e-9, "s(edge)");
+    }
+
+    void testBands() {
+        const SShape shape{0.0, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
+        const auto   bands = ultrabolic::math::bands(shape, MONITOR);
+        checkNear(bands.left, 0.0, 1e-9, "bands.left");
+        checkNear(bands.center, 1280.0, 1e-9, "bands.center");
+        checkNear(bands.right, 640.0, 1e-9, "bands.right");
+
+        const SShape leftOnly{1.0, 0.0, 1.0, 1.0 / 9.0};
+        const auto   normalised = ultrabolic::math::bands(leftOnly, 1000.0);
+        checkNear(normalised.left, 500.0, 1e-9, "normalised left");
+        checkNear(normalised.center, 0.0, 1e-9, "normalised center");
+        checkNear(normalised.right, 500.0, 1e-9, "normalised right");
+
+        const SShape empty{0.0, 0.0, 0.0, 1.0 / 9.0};
+        const auto   allCenter = ultrabolic::math::bands(empty, 1000.0);
+        checkNear(allCenter.center, 1000.0, 1e-9, "empty shape fills center");
+    }
+
+    void testTwoSided() {
+        const SShape shape{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
+        checkNear(scaleAt(shape, 0, MONITOR), 1.0 / 9.0, 1e-9, "left edge");
+        checkNear(scaleAt(shape, 640, MONITOR), 1.0, 1e-9, "left horizon");
+        checkNear(scaleAt(shape, 1280, MONITOR), 1.0, 1e-9, "right horizon");
+        checkNear(scaleAt(shape, 1920, MONITOR), 1.0 / 9.0, 1e-9, "right edge");
+    }
+
+    void testSolveLeftEdge() {
+        const SShape shape;
+        const double centreA = WINDOW / 2.0 - 5.0; // grabbed near the left edge
+        double       previous = scaleAt(shape, 900 + centreA, MONITOR);
+
+        for (double anchor = 900; anchor <= 1500; anchor += 10) {
+            const double scale = solveDragScale(shape, anchor, centreA, MONITOR, previous);
+            check(scale >= 0.02 && scale <= 1.0, "left-edge scale range", scale, 1.0);
+            checkNear(scaleAt(shape, anchor + centreA * scale, MONITOR), scale, 1e-4, "left-edge equilibrium");
+            check(std::abs(scale - previous) < 0.2, "left-edge continuity", scale, previous);
+            previous = scale;
+        }
+    }
+
+    void testSolveRightEdge() {
+        const SShape shape;
+        const double centreA = WINDOW / 2.0 - (WINDOW - 5.0); // grabbed near the right edge
+        double       previous = scaleAt(shape, 1800 + centreA, MONITOR);
+
+        for (double anchor = 1800; anchor >= 1200; anchor -= 10) {
+            const double scale = solveDragScale(shape, anchor, centreA, MONITOR, previous);
+            check(scale >= 0.02 && scale <= 1.0, "right-edge scale range", scale, 1.0);
+            const double error = std::abs(scaleAt(shape, anchor + centreA * scale, MONITOR) - scale);
+            check(error < 1e-3, "right-edge equilibrium", error, 0.0);
+            previous = scale;
+        }
+    }
+
+    void testClamp() {
+        const SShape rightOnly{0.0, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
+        const double visual = 300.0;
+        const double w      = 1000.0;
+
+        // Left is unrestricted.
+        checkNear(clampScaledX(rightOnly, -500.0, w, visual, 0.0, MONITOR), -500.0, 1e-9, "left unrestricted");
+        // Right is clamped at MONITOR - offset - visual.
+        checkNear(clampScaledX(rightOnly, 5000.0, w, visual, 0.0, MONITOR), 1920.0 - 350.0 - 300.0, 1e-9, "right clamp");
+
+        const SShape both{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
+        checkNear(clampScaledX(both, -5000.0, w, visual, 0.0, MONITOR), -350.0, 1e-9, "left clamp");
+        checkNear(clampScaledX(both, 5000.0, w, visual, 0.0, MONITOR), 1270.0, 1e-9, "both right clamp");
+
+        const SShape none{0.0, 0.0, 0.0, 1.0 / 9.0};
+        checkNear(clampScaledX(none, -5000.0, w, visual, 0.0, MONITOR), -5000.0, 1e-9, "no bands no clamp");
+
+        // A visual box wider than the monitor is centred when both sides clamp.
+        checkNear(clampScaledX(both, 1234.0, w, MONITOR + 200.0, 0.0, MONITOR), 460.0, 1e-6, "oversized centred");
+    }
+
+}
+
+int main() {
+    testCurve();
+    testBands();
+    testTwoSided();
+    testSolveLeftEdge();
+    testSolveRightEdge();
+    testClamp();
+
+    if (g_failures != 0) {
+        std::fprintf(stderr, "%d test(s) failed\n", g_failures);
+        return 1;
+    }
+
+    std::puts("all math tests passed");
+    return 0;
+}
