@@ -37,8 +37,12 @@ lock_name() {
 
 for f in "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/terminal-widget-*.pid \
          "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/music-widget-*.pid \
+         /run/user/*/ultrabolic/terminal-widget-*.pid \
+         /run/user/*/ultrabolic/music-widget-*.pid \
          /run/user/*/u/*/ultrabolic/terminal-widget-*.pid \
-         /run/user/*/u/*/ultrabolic/music-widget-*.pid; do
+         /run/user/*/u/*/ultrabolic/music-widget-*.pid \
+         "${ULTRABOLIC_RUNTIME_ROOT:-/nonexistent}"/ultrabolic/terminal-widget-*.pid \
+         "${ULTRABOLIC_RUNTIME_ROOT:-/nonexistent}"/ultrabolic/music-widget-*.pid; do
     [ -f "$f" ] || continue
     pid=$(cat "$f" 2>/dev/null || true)
     expected=$(lock_name "$f")

@@ -160,7 +160,7 @@ impl ShellCard {
             theme.shell_name_lines,
             theme.shell_name_size,
             SANS,
-            pango::Weight::Ultraheavy,
+            pango::Weight::Heavy,
         );
         let path_text = fit_middle(
             &context,

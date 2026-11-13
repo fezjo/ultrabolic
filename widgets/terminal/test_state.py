@@ -3,6 +3,7 @@
 
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -78,6 +79,27 @@ class ParseTests(unittest.TestCase):
         )
         self.assertEqual(state["exit_code"], 0)
         self.assertEqual(state["duration"], 3.5)
+
+
+class WrapperTests(unittest.TestCase):
+    def test_control_characters_in_cwd_produce_valid_json(self):
+        with tempfile.TemporaryDirectory() as root:
+            cwd = os.path.join(root, 'a\x1b"b\\c\nd')
+            os.mkdir(cwd)
+            state = os.path.join(root, "job.json")
+            env = dict(os.environ, ULTRABOLIC_JOB_STATE=state)
+            wrapper = os.path.join(os.path.dirname(__file__), "job-wrapper.sh")
+            subprocess.run(
+                [wrapper, "esc", "true"],
+                cwd=cwd,
+                env=env,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            with open(state, encoding="utf-8") as handle:
+                data = json.load(handle)
+            self.assertEqual(data["cwd"], cwd)
 
 
 class DisplayTests(unittest.TestCase):

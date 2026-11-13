@@ -289,6 +289,10 @@ def load_process_state(pid):
         started = time.time() - (uptime - info["starttime"] / clock)
     except (OSError, ValueError, IndexError):
         started = time.time()
+    try:
+        cwd = os.readlink(f"/proc/{target}/cwd")
+    except OSError:
+        cwd = ""
     return {
         "id": comm,
         "command": command,
@@ -298,6 +302,7 @@ def load_process_state(pid):
         "finished": None,
         "exit_code": None,
         "duration": None,
+        "cwd": cwd,
     }, None
 
 

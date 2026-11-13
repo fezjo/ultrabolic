@@ -831,6 +831,29 @@ mod tests {
     }
 
     #[test]
+    fn running_state_prefers_the_job_pid_cwd() {
+        let dir = std::env::temp_dir().join(format!("widget-core-job-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("job.json");
+        std::fs::write(
+            &state,
+            format!(
+                r#"{{"id":"build","command":"sleep 5","pid":{},"state":"running","started":1000.0,"cwd":"{}"}}"#,
+                std::process::id(),
+                dir.display()
+            ),
+        )
+        .unwrap();
+        let view = load_state_view(&state, &Options::default()).unwrap();
+        let ViewModel::Job(job) = view else {
+            panic!("expected a job view");
+        };
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(job.details.path, display_path(&here));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn empty_state_cwd_falls_back_to_the_cli_cwd() {
         let dir = std::env::temp_dir().join(format!("widget-core-cli-cwd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
