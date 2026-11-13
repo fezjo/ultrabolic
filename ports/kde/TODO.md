@@ -175,7 +175,12 @@ under “code present, not re-exercised”, not under “done”.
       usable edge is the placement area, so it works with no panel/sidebar.
       A widget stays 1:1 for the whole drag gesture; the field solver is
       skipped until `switchBackDuringMove()` swaps the original window in under
-      the cursor, so un-sticking no longer shrinks the card first.
+      the cursor, so un-sticking no longer shrinks the card first. Detach uses
+      the pull distance from the usable edge (`detach_fraction` of the stash
+      band), matching the Hyprland port, rather than waiting for the focus
+      horizon. The source window is hidden before the card is placed and a
+      settled repaint is deferred, so the original's last frame cannot linger
+      behind the card.
       `push_fraction` widens the edge tolerance. A real noctalia/dux widget
       process and multiple simultaneous slots are still unexercised.
 - [ ] **Rotation verification.** The overlay damage clip and the "upper window

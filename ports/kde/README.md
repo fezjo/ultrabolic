@@ -362,11 +362,13 @@ full Plasma desktop or a power measurement.
   edge rather than a minimum field scale, so wide windows switch even when
   their centre stays above `edge_scale`, and there is no dependency on a
   panel/sidebar. A widget stays at 1:1 while it is dragged; when it leaves the
-  stash the original is swapped in under the cursor. Verified in the nest with
-  `terminal-gtk` (old window hidden, 160×110 card at the usable edge, drag-back
-  restored). `state` reports `widgets=true rules=N`; a running KWin keeps the
-  old plugin library mapped after the file is replaced, so restart the
-  compositor after installing a new build.
+  stash (by `detach_fraction` of the band from the usable edge) the original is
+  swapped in under the cursor. The source is hidden before the card is placed
+  and a settled repaint is deferred, so no stale body remains behind the card.
+  Verified in the nest with `terminal-gtk` (old window hidden, 160×110 card at
+  the usable edge, drag-back restored). `state` reports `widgets=true rules=N`;
+  a running KWin keeps the old plugin library mapped after the file is
+  replaced, so restart the compositor after installing a new build.
 - **Mip filtering** is implemented by replacing KWin's private offscreen path
   with a mipmapped texture. The client still renders at 1x, so text cannot
   exceed its source resolution, but downscales use a box-filtered mip level.

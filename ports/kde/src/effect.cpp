@@ -1797,9 +1797,17 @@ bool UltrabolicEffect::isWidgetWindow(Window *window) const
     if (!window) {
         return false;
     }
-    return std::any_of(m_widgetSlots.cbegin(), m_widgetSlots.cend(), [window](const WidgetSlot &slot) {
-        return slot.widget == window;
-    });
+    if (std::any_of(m_widgetSlots.cbegin(), m_widgetSlots.cend(), [window](const WidgetSlot &slot) {
+            return slot.widget == window;
+        })) {
+        return true;
+    }
+    // The launched window is 1:1 from its first frame, before it has been
+    // placed and registered as a slot. Use the direct PID here: this runs for
+    // every window on every scale query, so the full descendant walk stays in
+    // widgetWindowAdded().
+    return m_pendingWidget && m_pendingWidget->pid > 0
+        && window->pid() == m_pendingWidget->pid;
 }
 
 bool UltrabolicEffect::widgetTriggerEdge(Window *window, LogicalOutput *output, bool *atRight) const
@@ -1874,19 +1882,31 @@ bool UltrabolicEffect::widgetLeavingStash(Window *widget, LogicalOutput *output)
     const Config &config = m_config->config();
     const Bands bands = bandsPx(output->geometry().width(), config);
     const double band = slot->atRight ? bands.right : bands.left;
+    if (band <= 0.5) {
+        return scaleFor(widget) >= 0.999;
+    }
+
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+
+    // The widget is pinned at the usable edge. Pulling it inward by the detach
+    // fraction of the band is enough to restore the original; it does not have
+    // to travel all the way to the focus horizon.
     const double margin = std::max(1.0, band * config.widgetDetachFraction);
     const RectF drawn = drawnFrameBox(widget, scaleFor(widget));
-    const double localLeft = drawn.left() - output->geometry().x();
-    const double localRight = drawn.right() - output->geometry().x();
-
-    if (slot->atRight && bands.right > 0.5) {
-        const double focusEnd = output->geometry().width() - bands.right;
-        return localLeft < focusEnd - margin;
-    }
-    if (!slot->atRight && bands.left > 0.5) {
-        return localRight > bands.left + margin;
-    }
-    return scaleFor(widget) >= 0.999;
+    const double pulled = slot->atRight ? area.right() - drawn.right() : drawn.left() - area.left();
+    qCDebug(lcUltrabolic) << "widget detach check" << widget->caption()
+                          << "right" << slot->atRight
+                          << "edge" << area.right()
+                          << "drawn" << drawn
+                          << "pulled" << pulled
+                          << "margin" << margin;
+    return pulled >= margin;
 }
 
 void UltrabolicEffect::repinWidget(WidgetSlot &slot)
@@ -1954,6 +1974,9 @@ bool UltrabolicEffect::switchBackDuringMove(Window *widget, const QPointF &point
     setScaleOverride(original, m_moveScale);
 
     effects->addRepaintFull();
+    // The scene may still have the widget's old box queued in this paint cycle;
+    // repaint again once the swap has settled.
+    QTimer::singleShot(0, this, [this]() { damageAll(); });
     qCDebug(lcUltrabolic) << "widget: swap under cursor to" << original->caption();
     return true;
 }
@@ -1975,19 +1998,7 @@ void UltrabolicEffect::widgetMoveFinished(Window *window)
     });
 
     if (widgetSlot != m_widgetSlots.end()) {
-        const Bands bands = bandsPx(output->geometry().width(), config);
-        const RectF drawn = drawnFrameBox(window, scaleFor(window));
-        const double localLeft = drawn.left() - output->geometry().x();
-        const double localRight = drawn.right() - output->geometry().x();
-        bool unstashed = false;
-        if (widgetSlot->atRight && bands.right > 0.5) {
-            unstashed = localLeft < bands.left + bands.center;
-        } else if (!widgetSlot->atRight && bands.left > 0.5) {
-            unstashed = localRight > bands.left;
-        } else {
-            unstashed = scaleFor(window) >= 0.999;
-        }
-        if (unstashed) {
+        if (widgetLeavingStash(window, output)) {
             restoreWidgetSlot(*widgetSlot);
             m_widgetSlots.erase(widgetSlot);
         } else {
@@ -2160,11 +2171,17 @@ void UltrabolicEffect::widgetWindowAdded(EffectWindow *effectWindow)
     if (!output) {
         output = window->output();
     }
-    if (output) {
-        placeWidget(window, output, atRight, centreY, width, height);
+    if (!output) {
+        window->closeWindow();
+        m_pendingWidget.reset();
+        return;
     }
 
+    // Hide the source before placing the card so no frame can show both the
+    // large original and the widget, which otherwise leaves a large body
+    // behind the card until the next repaint.
     original->setHidden(true);
+    placeWidget(window, output, atRight, centreY, width, height);
 
     WidgetSlot slot;
     slot.original = original;
@@ -2178,6 +2195,10 @@ void UltrabolicEffect::widgetWindowAdded(EffectWindow *effectWindow)
 
     m_pendingWidget.reset();
     effects->addRepaintFull();
+    // The original's last painted frame and the new card can be in the same
+    // queued scene update; schedule one settled frame so no stale body remains
+    // behind the card.
+    QTimer::singleShot(0, this, [this]() { damageAll(); });
 
     qCInfo(lcUltrabolic) << "widget up for" << original->caption() << "right" << atRight;
 }
