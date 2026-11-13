@@ -1808,11 +1808,10 @@ bool UltrabolicEffect::widgetTriggerEdge(Window *window, LogicalOutput *output, 
         return false;
     }
 
-    const double edge = std::clamp(config.shape.edge, 0.02, 1.0);
-    if (scaleFor(window) > edge + 0.02) {
-        return false;
-    }
-
+    // Trigger on the drawn frame edge, not on the field scale at the window
+    // centre. A wide window's centre never reaches edge_scale while its drawn
+    // edge is pinned to the usable edge, so a minimum-scale gate would make
+    // widgets unreachable for exactly the windows that need them.
     RectF area = output->geometryF();
     if (workspace()) {
         const RectF usable = workspace()->clientArea(PlacementArea, output);

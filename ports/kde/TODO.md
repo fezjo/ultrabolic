@@ -170,6 +170,9 @@ under “code present, not re-exercised”, not under “done”.
       `detach_fraction`), widget deletion, rule change, disable and unload.
       Verified in the nested KWin: hold-trigger launch, 1:1 widget, drag-back
       restore, and an immediate release that correctly does not trigger.
+      The trigger uses the drawn frame edge rather than a minimum field scale,
+      so wide windows whose centre stays above `edge_scale` still switch; the
+      usable edge is the placement area, so it works with no panel/sidebar.
       `push_fraction` widens the edge tolerance. A real noctalia/dux widget
       process and multiple simultaneous slots are still unexercised.
 - [ ] **Rotation verification.** The overlay damage clip and the "upper window
