@@ -75,7 +75,7 @@ fn print_help() {
            --state PATH   job state JSON (default: $ULTRABOLIC_JOB_STATE)\n\
            --log PATH     file whose last lines are scanned for 83% / 120/163\n\
            --cwd PATH     working directory when no PID is available\n\
-           --demo KIND    running | ok | fail\n\
+           --demo KIND    running | editor | ok | fail\n\
            --dump         print the data model as JSON and exit"
     );
 }

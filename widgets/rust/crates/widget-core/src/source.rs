@@ -22,6 +22,7 @@ pub struct Options {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemoKind {
     Running,
+    Editor,
     Ok,
     Fail,
 }
@@ -30,6 +31,7 @@ impl DemoKind {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "running" => Some(Self::Running),
+            "editor" => Some(Self::Editor),
             "ok" => Some(Self::Ok),
             "fail" => Some(Self::Fail),
             _ => None,
@@ -51,8 +53,8 @@ impl Provider {
             return demo_view(demo);
         }
         if let Some(state) = self.options.state.as_deref() {
-            if let Some(job) = load_state_view(state, &self.options) {
-                return ViewModel::Job(job);
+            if let Some(view) = load_state_view(state, &self.options) {
+                return view;
             }
         }
         if let Some(pid) = self.options.pid {
@@ -92,7 +94,7 @@ struct RawProgress {
     total: Option<f64>,
 }
 
-fn load_state_view(path: &Path, options: &Options) -> Option<JobView> {
+fn load_state_view(path: &Path, options: &Options) -> Option<ViewModel> {
     let text = fs::read_to_string(path).ok()?;
     let raw: RawState = serde_json::from_str(&text).ok()?;
     let state = raw.state.as_deref()?;
@@ -121,7 +123,15 @@ fn load_state_view(path: &Path, options: &Options) -> Option<JobView> {
         .and_then(progress_from_raw)
         .or_else(|| log_progress(options.log.as_deref()));
     let cwd = pid.and_then(read_cwd).or_else(|| options.cwd.clone());
-    Some(JobView {
+    let output = raw.output.unwrap_or_default();
+    if job_state == JobState::Running {
+        if let Some(editor) =
+            editor_view(&process, &command, cwd.as_deref(), started, output.clone())
+        {
+            return Some(ViewModel::Editor(editor));
+        }
+    }
+    Some(ViewModel::Job(JobView {
         process,
         command: command.clone(),
         state: job_state,
@@ -131,8 +141,8 @@ fn load_state_view(path: &Path, options: &Options) -> Option<JobView> {
         exit_code,
         progress,
         details: details_for(&command, cwd.as_deref(), started),
-        output: raw.output.unwrap_or_default(),
-    })
+        output,
+    }))
 }
 
 fn progress_from_raw(raw: RawProgress) -> Option<Progress> {
@@ -209,6 +219,15 @@ fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
         .and_then(|info| start_epoch(info.starttime));
     let elapsed = started.map(|started| (now() - started).max(0.0));
     let cwd = read_cwd(foreground).or_else(|| options.cwd.clone());
+    if let Some(editor) = editor_view(
+        &process,
+        &command,
+        cwd.as_deref(),
+        started.unwrap_or_else(now),
+        Vec::new(),
+    ) {
+        return Some(ViewModel::Editor(editor));
+    }
     let progress = log_progress(options.log.as_deref());
     Some(ViewModel::Job(JobView {
         process,
@@ -224,9 +243,159 @@ fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
     }))
 }
 
+/// Build an editor card when the foreground process is a known editor with a
+/// file argument. Returns `None` for an editor with no file (an empty buffer
+/// keeps the job card and its timer).
+fn editor_view(
+    process: &str,
+    command: &str,
+    cwd: Option<&Path>,
+    started: f64,
+    output: Vec<String>,
+) -> Option<EditorView> {
+    let editor = EditorKind::from_process(process)?;
+    let argument = editor_file_argument(editor, command)?;
+    let file_path = resolve_editor_path(&argument, cwd);
+    let file = file_path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| basename(&argument));
+    let directory = file_path.parent().map(display_path).unwrap_or_default();
+    let location = location_label(&directory);
+    let details = details_for(command, cwd, started);
+    Some(EditorView {
+        editor,
+        process: process.to_string(),
+        file,
+        directory,
+        location,
+        branch: details.branch.clone(),
+        details,
+        output,
+    })
+}
+
+/// The first argument that names a file, skipping editor options and `+cmd`
+/// position arguments.
+fn editor_file_argument(editor: EditorKind, command: &str) -> Option<String> {
+    let mut args = command.split_whitespace().skip(1);
+    while let Some(argument) = args.next() {
+        if argument == "--" {
+            return args.next().map(strip_line_suffix).map(str::to_string);
+        }
+        if argument == "--goto" {
+            return args.next().map(strip_line_suffix).map(str::to_string);
+        }
+        if argument.starts_with('+') || argument.contains('"') || argument.contains('\'') {
+            continue;
+        }
+        if argument.starts_with('-') {
+            if editor_option_takes_value(editor, argument) {
+                args.next();
+            }
+            continue;
+        }
+        return Some(strip_line_suffix(argument).to_string());
+    }
+    None
+}
+
+fn editor_option_takes_value(editor: EditorKind, argument: &str) -> bool {
+    match editor {
+        EditorKind::Vim | EditorKind::Neovim => matches!(
+            argument,
+            "-c" | "--cmd"
+                | "-u"
+                | "-U"
+                | "-t"
+                | "-S"
+                | "-s"
+                | "--startuptime"
+                | "--servername"
+                | "--remote-expr"
+                | "--remote-send"
+                | "--remote-tab"
+                | "--remote"
+        ),
+        EditorKind::Helix => matches!(argument, "-c" | "--config"),
+        EditorKind::Emacs => matches!(
+            argument,
+            "-l" | "--load" | "-f" | "--funcall" | "--eval" | "-T"
+        ),
+        EditorKind::Nano => matches!(
+            argument,
+            "-T" | "-Y" | "-E" | "-X" | "-r" | "-o" | "-Q" | "--operatingdir"
+        ),
+        EditorKind::Code => matches!(
+            argument,
+            "--user-data-dir" | "--extensions-dir" | "--locale" | "--log" | "--profile"
+        ),
+        EditorKind::Micro => matches!(argument, "-plugin" | "-options"),
+    }
+}
+
+/// Strip a `file:line[:column]` suffix used by editors and `code --goto`.
+fn strip_line_suffix(argument: &str) -> &str {
+    if let Some((base, last)) = argument.rsplit_once(':') {
+        if !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) {
+            if let Some((head, middle)) = base.rsplit_once(':') {
+                if !middle.is_empty() && middle.chars().all(|c| c.is_ascii_digit()) {
+                    return head;
+                }
+            }
+            return base;
+        }
+    }
+    argument
+}
+
+/// Last one or two path components, for the compact band. The full directory
+/// stays in the hover details.
+fn location_label(directory: &str) -> String {
+    let parts: Vec<&str> = directory
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    parts[parts.len().saturating_sub(2)..].join("/")
+}
+
+fn resolve_editor_path(argument: &str, cwd: Option<&Path>) -> PathBuf {
+    let path = Path::new(argument);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(cwd) = cwd {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 fn demo_view(kind: DemoKind) -> ViewModel {
+    if let DemoKind::Editor = kind {
+        let details = Details {
+            command: "hx src/main.rs".to_string(),
+            path: "~/src/ultrabolic".to_string(),
+            branch: "feat/editor-card".to_string(),
+            started: "07:51".to_string(),
+        };
+        return ViewModel::Editor(EditorView {
+            editor: EditorKind::Helix,
+            process: "hx".to_string(),
+            file: "main.rs".to_string(),
+            directory: "~/src/ultrabolic/src".to_string(),
+            location: "ultrabolic/src".to_string(),
+            branch: "feat/editor-card".to_string(),
+            details,
+            output: Vec::new(),
+        });
+    }
     let now = now();
     let (process, command, state, exit_code, elapsed, progress) = match kind {
+        DemoKind::Editor => unreachable!("handled above"),
         DemoKind::Running => (
             "cargo",
             "cargo build --release --all-features",
@@ -594,6 +763,52 @@ mod tests {
             }
             _ => panic!("expected a job view"),
         }
+    }
+
+    #[test]
+    fn detects_editor_file_arguments() {
+        let file = |editor, command| editor_file_argument(editor, command);
+        assert_eq!(
+            file(EditorKind::Neovim, "nvim +42 src/main.rs"),
+            Some("src/main.rs".to_string())
+        );
+        assert_eq!(
+            file(EditorKind::Helix, "hx src/main.rs:12"),
+            Some("src/main.rs".to_string())
+        );
+        assert_eq!(
+            file(EditorKind::Code, "code --goto src/lib.rs:12:3"),
+            Some("src/lib.rs".to_string())
+        );
+        assert_eq!(
+            file(EditorKind::Nano, "nano -w notes.txt"),
+            Some("notes.txt".to_string())
+        );
+        assert_eq!(
+            file(EditorKind::Emacs, "emacs -nw notes.org"),
+            Some("notes.org".to_string())
+        );
+        assert_eq!(file(EditorKind::Vim, "vim +PlugInstall"), None);
+        assert_eq!(
+            file(EditorKind::Neovim, "nvim -c 'set nu' file.rs"),
+            Some("file.rs".to_string())
+        );
+        assert_eq!(strip_line_suffix("src/main.rs:12:3"), "src/main.rs");
+        assert_eq!(strip_line_suffix("src/main.rs"), "src/main.rs");
+    }
+
+    #[test]
+    fn editor_detection_ignores_other_programs() {
+        assert_eq!(EditorKind::from_process("nvim"), Some(EditorKind::Neovim));
+        assert_eq!(
+            EditorKind::from_process("/usr/bin/hx"),
+            Some(EditorKind::Helix)
+        );
+        assert_eq!(
+            EditorKind::from_process("code-insiders"),
+            Some(EditorKind::Code)
+        );
+        assert_eq!(EditorKind::from_process("cargo"), None);
     }
 
     #[test]

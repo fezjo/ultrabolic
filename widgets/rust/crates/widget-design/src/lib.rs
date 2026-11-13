@@ -60,6 +60,12 @@ pub fn job_color(job: &JobView) -> Color {
     }
 }
 
+/// Editors use a fixed violet accent so the card reads as "editing" rather
+/// than "running a job" (amber) or "shell" (blue/grey).
+pub fn editor_color(_editor: widget_core::EditorKind) -> Color {
+    VIOLET
+}
+
 pub fn shell_color(shell: ShellKind) -> Color {
     match shell {
         ShellKind::Fish => SKY,
@@ -71,6 +77,7 @@ pub fn shell_color(shell: ShellKind) -> Color {
 pub fn accent(view: &ViewModel) -> Color {
     match view {
         ViewModel::Job(job) => job_color(job),
+        ViewModel::Editor(editor) => editor_color(editor.editor),
         ViewModel::Shell(shell) => shell_color(shell.shell),
         ViewModel::Placeholder(_) => GREY,
     }
@@ -301,6 +308,20 @@ impl JobMark {
     pub fn uses_nerd_font(self) -> bool {
         matches!(self, Self::Glyph(_))
     }
+}
+
+/// Resolve a program mark without a job status. Editor cards use this: a
+/// known editor gets its logo, anything else its initial.
+pub fn program_mark(program: &str, glyphs: bool) -> JobMark {
+    if glyphs {
+        if let Some(glyph) = program_glyph(program) {
+            return JobMark::Glyph(glyph);
+        }
+    }
+    if let Some(first) = program.trim().chars().find(|c| c.is_alphanumeric()) {
+        return JobMark::Monogram(first.to_ascii_uppercase());
+    }
+    JobMark::Status('●')
 }
 
 /// Resolve a job's background mark. Known programs get their logo, other

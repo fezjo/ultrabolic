@@ -13,7 +13,7 @@ use widget_core::{ShellKind, ShellView};
 use widget_design::{shell_symbol, Color, Metrics, ShellSymbol};
 
 use crate::clamp::WidthClamp;
-use crate::fit::{line_count, tighten, MONO, SANS};
+use crate::fit::tighten;
 use crate::style::Theme;
 
 pub struct ShellCard {
@@ -161,23 +161,8 @@ impl ShellCard {
         self.path.set_visible(!shell.path_full.is_empty());
 
         let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
-        let context = self.name.pango_context();
-        self.name.set_lines(line_count(
-            &context,
-            &shell.big_path,
-            text_width,
-            theme.shell_name_size,
-            SANS,
-            pango::Weight::Ultraheavy,
-        ) as i32);
-        self.path.set_lines(line_count(
-            &context,
-            &shell.path_full,
-            text_width,
-            theme.shell_path_size,
-            MONO,
-            pango::Weight::Ultrabold,
-        ) as i32);
+        self.name.set_lines(theme.shell_name_lines as i32);
+        self.path.set_lines(theme.shell_path_lines as i32);
 
         self.name_clamp.set_max_width(text_width as i32);
         self.path_clamp.set_max_width(text_width as i32);

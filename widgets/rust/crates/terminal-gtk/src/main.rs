@@ -18,10 +18,14 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use gtk4 as gtk;
-use widget_core::{format_duration, run_cli, Options, Provider, ViewModel};
-use widget_design::{accent, branch_color_for, palette, Metrics, Theme as DesignTheme};
 
-use job::JobCard;
+mod clip;
+use widget_core::{format_duration, run_cli, Options, Provider, ViewModel};
+use widget_design::{
+    accent, branch_color_for, job_mark, palette, program_mark, Metrics, Theme as DesignTheme,
+};
+
+use job::{JobCard, JobContent};
 use placeholder::PlaceholderCard;
 use shell::ShellCard;
 use style::Theme;
@@ -64,18 +68,22 @@ impl Card {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update(
         &self,
         context: &pango::Context,
+        content: Option<&JobContent>,
         view: &ViewModel,
         theme: &Theme,
         metrics: Metrics,
         hovered: bool,
-        glyphs: bool,
+        detail_fade: f64,
     ) {
         match (self, view) {
-            (Self::Job(card), ViewModel::Job(job)) => {
-                card.update(context, job, theme, metrics, hovered, glyphs)
+            (Self::Job(card), ViewModel::Job(_) | ViewModel::Editor(_)) => {
+                if let Some(content) = content {
+                    card.update(context, content, theme, metrics, hovered, detail_fade);
+                }
             }
             (Self::Shell(card), ViewModel::Shell(shell)) => {
                 card.update(shell, theme, metrics, hovered)
@@ -91,7 +99,7 @@ impl Card {
 impl CardKind {
     fn of(view: &ViewModel) -> Self {
         match view {
-            ViewModel::Job(_) => Self::Job,
+            ViewModel::Job(_) | ViewModel::Editor(_) => Self::Job,
             ViewModel::Shell(_) => Self::Shell,
             ViewModel::Placeholder(_) => Self::Placeholder,
         }
@@ -108,6 +116,10 @@ struct App {
     /// True when a Nerd Font is installed; otherwise program marks fall back
     /// to monograms instead of private-use boxes.
     glyphs: bool,
+    /// Set after the card has been on screen for a moment. A card that maps
+    /// under the cursor that created it must not treat the drag's leftover
+    /// motion events as a hover.
+    hover_ready: Cell<bool>,
     base: Cell<(f64, f64)>,
     desired: Cell<(f64, f64)>,
     last_expanded: Cell<(f64, f64)>,
@@ -119,6 +131,11 @@ struct App {
     /// the expanded metrics, so the collapse is one size change instead of a
     /// compact reflow at the expanded size followed by a second reflow.
     settling: Cell<bool>,
+    /// Detail-block opacity during the hover fade. The block stays allocated
+    /// until the fade reaches zero, so the card shrinks once at the end.
+    detail_fade: Cell<f64>,
+    /// Cancels an in-flight fade when a new one starts.
+    fade_serial: Cell<u64>,
     last_css: RefCell<String>,
     system_theme: Cell<DesignTheme>,
 }
@@ -159,12 +176,15 @@ impl App {
             card: RefCell::new(None),
             hovered: Cell::new(false),
             glyphs,
+            hover_ready: Cell::new(false),
             base: Cell::new(initial),
             desired: Cell::new(initial),
             last_expanded: Cell::new((0.0, 0.0)),
             last_alloc: Cell::new((0, 0)),
             shrink_pending: Cell::new(false),
             settling: Cell::new(false),
+            detail_fade: Cell::new(0.0),
+            fade_serial: Cell::new(0),
             last_css: RefCell::new(String::new()),
             system_theme: Cell::new(system_theme),
         }
@@ -203,16 +223,26 @@ impl App {
         }
     }
 
-    fn set_hovered(&self, hovered: bool) {
-        if hovered == self.hovered.get() {
-            return;
-        }
-        if hovered && !matches!(&*self.view.borrow(), ViewModel::Job(_)) {
+    fn set_hovered(self: &Rc<Self>, hovered: bool) {
+        if hovered
+            && !matches!(
+                &*self.view.borrow(),
+                ViewModel::Job(_) | ViewModel::Editor(_)
+            )
+        {
             // The shell and placeholder cards have no expanded detail block.
             return;
         }
         if hovered {
-            let base = self.compact_base();
+            if self.hovered.get() && self.detail_fade.get() > 0.99 {
+                return;
+            }
+            let was_hovered = self.hovered.get();
+            let base = if was_hovered {
+                self.base.get()
+            } else {
+                self.compact_base()
+            };
             self.base.set(base);
             self.shrink_pending.set(false);
             self.settling.set(false);
@@ -221,16 +251,63 @@ impl App {
             self.hovered.set(true);
             self.desired.set(expanded);
             self.request_size(expanded);
+            if !was_hovered {
+                self.detail_fade.set(0.0);
+            }
+            self.render();
+            self.fade_details(1.0, 140);
         } else {
-            self.hovered.set(false);
-            self.shrink_pending.set(true);
-            self.settling.set(true);
-            let base = self.base.get();
-            self.desired.set(base);
-            // One resize request for the whole collapse; the resize timer
-            // skips intermediate renders while `settling` is set.
-            self.request_size(base);
+            if !self.hovered.get() && self.detail_fade.get() <= 0.0 {
+                return;
+            }
+            // Fade the details out first; the surface shrinks once at the end
+            // so there is no clipped intermediate layout.
+            self.fade_details(0.0, 110);
         }
+    }
+
+    fn fade_details(self: &Rc<Self>, to: f64, duration_ms: u64) {
+        let serial = self.fade_serial.get() + 1;
+        self.fade_serial.set(serial);
+        let from = self.detail_fade.get();
+        let steps = (duration_ms / 16).max(1);
+        let step = Cell::new(0u64);
+        let app = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            let Some(app) = app.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if app.fade_serial.get() != serial {
+                return glib::ControlFlow::Break;
+            }
+            let done = step.get() + 1;
+            step.set(done);
+            let t = (done as f64 / steps as f64).clamp(0.0, 1.0);
+            let eased = t * t * (3.0 - 2.0 * t);
+            app.detail_fade.set(from + (to - from) * eased);
+            if t >= 1.0 {
+                app.detail_fade.set(to);
+                app.render();
+                if to <= 0.0 {
+                    app.collapse_now();
+                }
+                glib::ControlFlow::Break
+            } else {
+                app.render();
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    /// Finish a hover-out after the detail block has faded away: hide it and
+    /// shrink the surface in one step.
+    fn collapse_now(&self) {
+        self.hovered.set(false);
+        self.shrink_pending.set(true);
+        self.settling.set(true);
+        let base = self.base.get();
+        self.desired.set(base);
+        self.request_size(base);
         self.render();
     }
 
@@ -243,6 +320,60 @@ impl App {
         self.settling.set(false);
         self.shrink_pending.set(false);
         self.render();
+    }
+
+    /// Show the card only once the compositor has settled the slot, then fade
+    /// it in. The window maps at its default size and the rule resizes it a
+    /// frame or two later; presenting those intermediate layouts is the
+    /// creation jitter this avoids.
+    fn reveal(self: &Rc<Self>) {
+        self.window.set_opacity(0.0);
+        // A compositor-managed widget maps at its default size and is resized
+        // to the rule slot a frame or two later. Hold the card invisible until
+        // that size arrives so the user never sees the default-size layout.
+        let managed = std::env::var_os("ULTRABOLIC_WIDGET_PID").is_some();
+        let app = Rc::downgrade(self);
+        let first = Cell::new((self.window.width(), self.window.height()));
+        let changed = Cell::new(!managed);
+        let stable = Cell::new(0u32);
+        let waited = Cell::new(0u32);
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            let Some(app) = app.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let size = (app.window.width(), app.window.height());
+            waited.set(waited.get() + 1);
+            if size != first.get() {
+                changed.set(true);
+                first.set(size);
+                stable.set(0);
+                return glib::ControlFlow::Continue;
+            }
+            if changed.get() {
+                stable.set(stable.get() + 1);
+            }
+            if (!changed.get() && waited.get() < 20) || (changed.get() && stable.get() < 2) {
+                return glib::ControlFlow::Continue;
+            }
+            let window = app.window.clone();
+            let app = Rc::downgrade(&app);
+            let step = Cell::new(0u32);
+            glib::timeout_add_local(Duration::from_millis(16), move || {
+                let Some(_) = app.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let done = step.get() + 1;
+                step.set(done);
+                let t = (done as f64 / 6.0).clamp(0.0, 1.0);
+                window.set_opacity(t * t * (3.0 - 2.0 * t));
+                if t >= 1.0 {
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                }
+            });
+            glib::ControlFlow::Break
+        });
     }
 
     fn request_size(&self, size: (f64, f64)) {
@@ -282,8 +413,30 @@ impl App {
         let accent_color = accent(&view);
         let branch_name = match &*view {
             ViewModel::Job(job) => job.details.branch.as_str(),
+            ViewModel::Editor(editor) => editor.branch.as_str(),
             ViewModel::Shell(shell) => shell.branch.as_str(),
             ViewModel::Placeholder(_) => "",
+        };
+        let content = match &*view {
+            ViewModel::Job(job) => Some(JobContent {
+                name: job.process.clone(),
+                mark: job_mark(job, self.glyphs),
+                status: job.status_label(),
+                right: format_duration(job.elapsed),
+                details: job.details.clone(),
+                output: job.output.clone(),
+                progress: job.progress.clone(),
+            }),
+            ViewModel::Editor(editor) => Some(JobContent {
+                name: editor.file.clone(),
+                mark: program_mark(&editor.process, self.glyphs),
+                status: editor.editor.label().to_string(),
+                right: editor.location.clone(),
+                details: editor.details.clone(),
+                output: editor.output.clone(),
+                progress: None,
+            }),
+            _ => None,
         };
         let system_theme = self.system_theme.get();
         let current_palette = palette(system_theme);
@@ -295,11 +448,19 @@ impl App {
 
         let pad = type_metrics.pad();
         let text_width = (width - pad * 2.0).max(24.0);
-        let (process_size, shell_name_size, shell_path_size, timer_size, status_size) = match &*view
-        {
-            ViewModel::Job(job) => {
-                let timer_text = format_duration(job.elapsed);
-                let status_text = job.status_label();
+        let (
+            process_size,
+            shell_name_size,
+            shell_path_size,
+            timer_size,
+            status_size,
+            shell_name_lines,
+            shell_path_lines,
+        ) = match &*view {
+            ViewModel::Job(_) | ViewModel::Editor(_) => {
+                let content = content.as_ref().expect("job or editor content");
+                let timer_text = content.right.clone();
+                let status_text = content.status.clone();
                 let measure_status = |size: f64| {
                     fit::measure_width(
                         &context,
@@ -328,7 +489,7 @@ impl App {
                     measure_status(status_size)
                 };
                 let timer_width = (text_width - status_width - status_size * 0.45 - gaps).max(24.0);
-                let progress_extra = if job.progress.is_some() {
+                let progress_extra = if content.progress.is_some() {
                     type_metrics.progress_height()
                         + type_metrics.gap() * 1.4
                         + type_metrics.percentage() * 1.1
@@ -337,14 +498,14 @@ impl App {
                 };
                 let details_extra = if self.hovered.get() {
                     let rows = [
-                        !job.details.command.is_empty(),
-                        !job.details.path.is_empty(),
-                        !job.details.branch.is_empty() || !job.details.started.is_empty(),
+                        !content.details.command.is_empty(),
+                        !content.details.path.is_empty(),
+                        !content.details.branch.is_empty() || !content.details.started.is_empty(),
                     ]
                     .into_iter()
                     .filter(|visible| *visible)
                     .count() as f64;
-                    let output_lines = job
+                    let output_lines = content
                         .output
                         .iter()
                         .rev()
@@ -367,7 +528,7 @@ impl App {
                     (height - type_metrics.pad() * 2.0 - band_height).max(metrics.process() * 0.55);
                 let process_size = fit::fit_to_box(
                     &context,
-                    &job.process,
+                    &content.name,
                     text_width,
                     process_height,
                     2,
@@ -387,43 +548,46 @@ impl App {
                     fit::MONO,
                     pango::Weight::Ultraheavy,
                 );
-                (process_size, 0.0, 0.0, timer_size, status_size)
+                (process_size, 0.0, 0.0, timer_size, status_size, 2, 2)
             }
             ViewModel::Shell(shell) => {
                 let band_height =
                     type_metrics.band_pad() * 0.85 * 2.0 + type_metrics.shell_branch() * 1.15;
                 let content_height = (height - type_metrics.pad() * 2.0 - band_height).max(40.0);
                 let usable = (content_height - type_metrics.gap() * 1.5).max(20.0);
-                let name_size = fit::fit_to_box(
+                // Prefer one line: a narrow card should shrink the path stack
+                // slightly instead of wrapping out an orphan. Two lines are
+                // still allowed when one line would need an unreadable size.
+                let name_fit = fit::fit_prefer_one_line(
                     &context,
                     &shell.big_path,
                     text_width,
                     usable * 0.64,
-                    2,
                     metrics.shell_name(),
-                    // A narrow card should shrink the path stack rather than
-                    // ellipsize it: the floor only keeps the name readable.
+                    (metrics.shell_name() * 0.55).max(12.0),
                     (metrics.shell_name() * 0.18).max(11.0),
                     fit::SANS,
                     pango::Weight::Ultraheavy,
                 );
-                let path_size = fit::fit_to_box(
+                let path_fit = fit::fit_prefer_one_line(
                     &context,
                     &shell.path_full,
                     text_width,
                     usable * 0.30,
-                    2,
                     metrics.shell_path(),
+                    (metrics.shell_path() * 0.75).max(10.0),
                     (metrics.shell_path() * 0.22).max(8.0),
                     fit::MONO,
                     pango::Weight::Ultrabold,
                 );
                 (
                     metrics.process(),
-                    name_size,
-                    path_size,
+                    name_fit.size,
+                    path_fit.size,
                     type_metrics.timer(),
                     type_metrics.status(),
+                    name_fit.lines,
+                    path_fit.lines,
                 )
             }
             ViewModel::Placeholder(_) => (
@@ -432,6 +596,8 @@ impl App {
                 metrics.shell_path(),
                 type_metrics.timer(),
                 type_metrics.status(),
+                2,
+                2,
             ),
         };
 
@@ -441,6 +607,8 @@ impl App {
             process_size,
             shell_name_size,
             shell_path_size,
+            shell_name_lines,
+            shell_path_lines,
             timer_size,
             status_size,
             detail_size: type_metrics.detail(),
@@ -465,22 +633,27 @@ impl App {
             .unwrap_or(true);
         if rebuild {
             let card = match &*view {
-                ViewModel::Job(_) => Card::Job(JobCard::new()),
+                ViewModel::Job(_) | ViewModel::Editor(_) => Card::Job(JobCard::new()),
                 ViewModel::Shell(_) => Card::Shell(ShellCard::new()),
                 ViewModel::Placeholder(_) => Card::Placeholder(PlaceholderCard::new()),
             };
-            self.window.set_child(Some(card.root()));
+            // Keep the window slot authoritative even when the card's current
+            // text needs more room; the fit re-runs for the new size.
+            let clip = clip::Clip::default();
+            clip.set_child(Some(card.root()));
+            self.window.set_child(Some(&clip));
             *self.card.borrow_mut() = Some(card);
         }
 
         if let Some(card) = self.card.borrow().as_ref() {
             card.update(
                 &context,
+                content.as_ref(),
                 &view,
                 &theme,
                 theme.metrics,
                 self.hovered.get(),
-                self.glyphs,
+                self.detail_fade.get(),
             );
         }
 
@@ -518,6 +691,9 @@ impl App {
                     format!("Ultrabolic · {}", job.process)
                 }
             }
+            ViewModel::Editor(editor) => {
+                format!("Ultrabolic · {} · {}", editor.file, editor.editor.label())
+            }
             ViewModel::Shell(shell) => {
                 format!("Ultrabolic · {} · {}", shell.big, shell.shell.label())
             }
@@ -534,16 +710,26 @@ fn approx(left: (f64, f64), right: (f64, f64)) -> bool {
 fn install(app: &Rc<App>) {
     {
         let motion = gtk::EventControllerMotion::new();
-        let enter_app = Rc::clone(app);
-        motion.connect_enter(move |_, _, _| enter_app.set_hovered(true));
+        // Expand on pointer movement, not merely on entering the surface: a
+        // widget that replaces a terminal lowers the cursor onto the new card,
+        // and that enter must not read as a deliberate hover.
+        let motion_app = Rc::clone(app);
+        motion.connect_motion(move |_, _, _| {
+            if motion_app.hover_ready.get() && !motion_app.hovered.get() {
+                motion_app.set_hovered(true);
+            }
+        });
         let leave_app = Rc::clone(app);
         motion.connect_leave(move |_| {
             leave_app.set_hovered(false);
             // The surface resize normally ends the collapse first; this is the
             // fallback for a compositor that keeps the expanded size.
             let weak = Rc::downgrade(&leave_app);
-            glib::timeout_add_local_once(Duration::from_millis(280), move || {
+            glib::timeout_add_local_once(Duration::from_millis(420), move || {
                 if let Some(app) = weak.upgrade() {
+                    if app.detail_fade.get() <= 0.0 && app.hovered.get() {
+                        app.collapse_now();
+                    }
                     app.finish_collapse();
                 }
             });
@@ -583,6 +769,13 @@ fn install(app: &Rc<App>) {
                     }
                 }
                 app.render();
+                app.reveal();
+                let ready = Rc::downgrade(&app);
+                glib::timeout_add_local_once(Duration::from_millis(600), move || {
+                    if let Some(app) = ready.upgrade() {
+                        app.hover_ready.set(true);
+                    }
+                });
             }
         });
     }

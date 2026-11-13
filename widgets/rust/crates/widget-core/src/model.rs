@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ViewModel {
     Job(JobView),
+    /// A foreground editor with a file open. The file, not the elapsed time,
+    /// is the interesting part of the card.
+    Editor(EditorView),
     Shell(ShellView),
     Placeholder(PlaceholderView),
 }
@@ -35,6 +38,62 @@ impl JobView {
     pub fn is_ok(&self) -> bool {
         self.exit_code == Some(0)
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EditorKind {
+    Vim,
+    Neovim,
+    Helix,
+    Emacs,
+    Nano,
+    Code,
+    Micro,
+}
+
+impl EditorKind {
+    /// Detect a commonly used editor from a process name.
+    pub fn from_process(process: &str) -> Option<Self> {
+        let name = process.rsplit('/').next().unwrap_or(process).trim();
+        match name {
+            "vi" | "vim" | "vimdiff" | "vimtutor" | "gvim" => Some(Self::Vim),
+            "nvim" | "neovim" | "nvim-qt" => Some(Self::Neovim),
+            "hx" | "helix" => Some(Self::Helix),
+            "emacs" | "emacsclient" => Some(Self::Emacs),
+            "nano" | "pico" => Some(Self::Nano),
+            "code" | "codium" | "code-insiders" | "vscodium" => Some(Self::Code),
+            "micro" => Some(Self::Micro),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vim => "VIM",
+            Self::Neovim => "NVIM",
+            Self::Helix => "HELIX",
+            Self::Emacs => "EMACS",
+            Self::Nano => "NANO",
+            Self::Code => "CODE",
+            Self::Micro => "MICRO",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EditorView {
+    pub editor: EditorKind,
+    /// The executable name, used for the program mark.
+    pub process: String,
+    /// The file's name, the card's headline.
+    pub file: String,
+    /// The file's full directory, used in the hover details.
+    pub directory: String,
+    /// A short tail of the directory for the compact band.
+    pub location: String,
+    pub branch: String,
+    pub details: Details,
+    pub output: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

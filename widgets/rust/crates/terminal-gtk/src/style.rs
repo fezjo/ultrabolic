@@ -12,6 +12,8 @@ pub struct Theme {
     pub process_size: f64,
     pub shell_name_size: f64,
     pub shell_path_size: f64,
+    pub shell_name_lines: usize,
+    pub shell_path_lines: usize,
     pub timer_size: f64,
     pub status_size: f64,
     pub detail_size: f64,
@@ -84,7 +86,6 @@ window.terminal-window {{
     font-size: {process};
     font-weight: 900;
     letter-spacing: {process_spacing};
-    line-height: 1.0;
     color: {surface};
 }}
 .ghost {{
@@ -149,7 +150,6 @@ window.terminal-window {{
     font-size: {shell_name};
     font-weight: 900;
     letter-spacing: {shell_name_spacing};
-    line-height: 1.0;
     color: {surface};
 }}
 .shell-path {{
@@ -157,7 +157,6 @@ window.terminal-window {{
     font-size: {shell_path};
     font-weight: 800;
     letter-spacing: {shell_path_spacing};
-    line-height: 1.0;
     color: {surface};
 }}
 .shell-band {{

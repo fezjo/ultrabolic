@@ -9,12 +9,25 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{cairo, pango};
 use gtk4 as gtk;
-use widget_core::{format_duration, JobView};
-use widget_design::{job_mark, Color, JobMark, Metrics, NERD_FONT};
+use widget_core::{Details, Progress};
+use widget_design::{Color, JobMark, Metrics, NERD_FONT};
 
 use crate::clamp::WidthClamp;
 use crate::fit::{measure_width, no_hyphens, tighten, SANS};
 use crate::style::Theme;
+
+/// The text and state a job-like card draws. Running jobs and editor cards
+/// share the layout; only the headline, right-hand value and progress differ.
+pub struct JobContent {
+    pub name: String,
+    pub mark: JobMark,
+    pub status: String,
+    /// Elapsed time for a job, file directory for an editor.
+    pub right: String,
+    pub details: Details,
+    pub output: Vec<String>,
+    pub progress: Option<Progress>,
+}
 
 pub struct JobCard {
     root: gtk::Box,
@@ -275,35 +288,29 @@ impl JobCard {
     pub fn update(
         &self,
         context: &pango::Context,
-        job: &JobView,
+        content: &JobContent,
         theme: &Theme,
         metrics: Metrics,
         hovered: bool,
-        glyphs: bool,
+        detail_fade: f64,
     ) {
-        self.name.set_text(&job.process);
+        self.name.set_text(&content.name);
         let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
         self.name_clamp.set_max_width(text_width as i32);
         self.details_clamp.set_max_width(text_width as i32);
-        let name_context = self.name.pango_context();
-        self.name.set_lines(crate::fit::line_count(
-            &name_context,
-            &job.process,
-            text_width,
-            theme.process_size,
-            SANS,
-            pango::Weight::Ultraheavy,
-        ) as i32);
+        // Keep the two-line allowance; the fit already chose a size that
+        // needs at most two lines.
+        self.name.set_lines(2);
 
-        self.ghost_mark.set(job_mark(job, glyphs));
+        self.ghost_mark.set(content.mark);
         self.ghost_size.set(metrics.symbol());
         self.ghost_area.queue_draw();
         self.accent_cell.set(theme.accent);
         self.ghost_ink.set(theme.palette.symbol);
         self.track_color.set(theme.palette.progress_track);
 
-        self.status_text.set_text(&job.status_label());
-        self.timer.set_text(&format_duration(job.elapsed));
+        self.status_text.set_text(&content.status);
+        self.timer.set_text(&content.right);
 
         let gap = metrics.gap();
         self.main_row.set_spacing((gap * 2.0).round() as i32);
@@ -339,22 +346,22 @@ impl JobCard {
             label.set_size_request(label_width, -1);
         }
 
-        self.command_value.set_text(&job.details.command);
-        self.path_value.set_text(&job.details.path);
-        self.branch_value.set_text(&job.details.branch);
-        self.started_value.set_text(&job.details.started);
+        self.command_value.set_text(&content.details.command);
+        self.path_value.set_text(&content.details.path);
+        self.branch_value.set_text(&content.details.branch);
+        self.started_value.set_text(&content.details.started);
 
         set_row_visible(
             &self.command_label,
             &self.command_value,
-            !job.details.command.is_empty(),
+            !content.details.command.is_empty(),
         );
         set_row_visible(
             &self.path_label,
             &self.path_value,
-            !job.details.path.is_empty(),
+            !content.details.path.is_empty(),
         );
-        let has_branch = !job.details.branch.is_empty();
+        let has_branch = !content.details.branch.is_empty();
         if has_branch != self.branch_row.get() {
             self.relayout_branch_row(has_branch);
         }
@@ -362,21 +369,24 @@ impl JobCard {
         set_row_visible(
             &self.started_label,
             &self.started_value,
-            !job.details.started.is_empty(),
+            !content.details.started.is_empty(),
         );
 
-        let output_text = recent_output(&job.output);
+        let output_text = recent_output(&content.output);
         self.output.set_text(&output_text);
         self.output.set_visible(!output_text.is_empty());
 
-        let has_details = !job.details.command.is_empty()
-            || !job.details.path.is_empty()
-            || !job.details.branch.is_empty()
-            || !job.details.started.is_empty()
+        let has_details = !content.details.command.is_empty()
+            || !content.details.path.is_empty()
+            || !content.details.branch.is_empty()
+            || !content.details.started.is_empty()
             || !output_text.is_empty();
-        self.details_clamp.set_visible(hovered && has_details);
+        let fade = detail_fade.clamp(0.0, 1.0);
+        self.details_clamp
+            .set_visible(has_details && (hovered || fade > 0.001));
+        self.details_clamp.set_opacity(fade);
 
-        match &job.progress {
+        match &content.progress {
             Some(progress) => {
                 self.progress_row.set_visible(true);
                 self.progress_fraction

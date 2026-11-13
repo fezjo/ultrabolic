@@ -21,7 +21,6 @@ fn description(size: f64, family: &str, weight: pango::Weight) -> pango::FontDes
 
 fn attributes() -> pango::AttrList {
     let attributes = pango::AttrList::new();
-    attributes.insert(pango::AttrFloat::new_line_height(0.8));
     attributes.insert(pango::AttrInt::new_insert_hyphens(false));
     attributes
 }
@@ -36,19 +35,17 @@ fn layout(
     let layout = pango::Layout::new(context);
     layout.set_font_description(Some(&description(size, family, weight)));
     layout.set_text(text);
-    // Match the labels, which use a compact line box. Pango's default line
-    // height is about 1.25x the font size; a 0.8 factor brings it back to
-    // roughly 1.0x so the metric sizes fit the slot the compositor gave us.
+    // Measure with the same line box the labels use. A `line-height` attribute
+    // here does not survive the CSS style pass, so the fit and the rendered
+    // label must both use Pango's natural line height; otherwise the fit
+    // underestimates the block height and the card clips its own text.
     layout.set_attributes(Some(&attributes()));
     layout
 }
 
-/// Make a label use the same compact line box as the measurement helpers.
+/// Make a label use the same line box as the measurement helpers.
 pub fn tighten(label: &gtk::Label) {
-    let attributes = pango::AttrList::new();
-    attributes.insert(pango::AttrFloat::new_line_height(0.8));
-    attributes.insert(pango::AttrInt::new_insert_hyphens(false));
-    label.set_attributes(Some(&attributes));
+    label.set_attributes(Some(&attributes()));
 }
 
 /// Do not let wrapped paths, commands or output gain decorative hyphens.
@@ -71,22 +68,19 @@ pub fn measure_width(
     f64::from(width)
 }
 
-/// Number of lines `text` needs at `size` inside `width`.
-pub fn line_count(
+/// Width a label actually gets for its text. An ellipsized GTK label reserves
+/// room for the ellipsis, so fitting against the full allocation lets a string
+/// that needed a few more pixels wrap or ellipsize even though the card looks
+/// wide enough.
+fn usable_width(
     context: &pango::Context,
-    text: &str,
     width: f64,
     size: f64,
     family: &str,
     weight: pango::Weight,
-) -> usize {
-    if text.trim().is_empty() {
-        return 1;
-    }
-    let layout = layout(context, text, size, family, weight);
-    layout.set_width(((width * 0.94).max(8.0) * f64::from(pango::SCALE)) as i32);
-    layout.set_wrap(pango::WrapMode::Char);
-    (layout.line_count().max(1) as usize).clamp(1, 2)
+) -> f64 {
+    let reserve = measure_width(context, "…", size, family, weight);
+    (width - reserve).max(8.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +95,8 @@ fn fits(
     weight: pango::Weight,
 ) -> bool {
     let layout = layout(context, text, size, family, weight);
-    layout.set_width(((width * 0.94).max(8.0) * f64::from(pango::SCALE)) as i32);
+    let usable = usable_width(context, width, size, family, weight);
+    layout.set_width((usable * f64::from(pango::SCALE)) as i32);
     layout.set_wrap(pango::WrapMode::Char);
     if layout.line_count() as usize > max_lines {
         return false;
@@ -147,6 +142,48 @@ pub fn fit_to_box(
     )
 }
 
+/// Result of a fit that prefers a single line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextFit {
+    pub size: f64,
+    pub lines: usize,
+}
+
+/// Fit `text` to one line when it stays readable, otherwise to two lines.
+///
+/// A card with a long path should shrink slightly to keep one line instead of
+/// wrapping out an orphan like `ultrabolic/` + `c`. Two lines are still used
+/// when one line would need a size below `min_one`.
+#[allow(clippy::too_many_arguments)]
+pub fn fit_prefer_one_line(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    height: f64,
+    max: f64,
+    min_one: f64,
+    min_two: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> TextFit {
+    let one = fit_to_box(
+        context, text, width, height, 1, max, min_one, family, weight,
+    );
+    if fits(context, text, width, height, 1, one, family, weight) {
+        TextFit {
+            size: one,
+            lines: 1,
+        }
+    } else {
+        TextFit {
+            size: fit_to_box(
+                context, text, width, height, 2, max, min_two, family, weight,
+            ),
+            lines: 2,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fast_fit(
     context: &pango::Context,
@@ -159,7 +196,7 @@ fn fast_fit(
     family: &str,
     weight: pango::Weight,
 ) -> Option<f64> {
-    let usable = (width * 0.94).max(8.0);
+    let usable = usable_width(context, width, max, family, weight);
     let layout = layout(context, text, max, family, weight);
     layout.set_width(-1);
     let (unwrapped_width, one_line_height) = layout.pixel_size();

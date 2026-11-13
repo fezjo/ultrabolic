@@ -137,24 +137,28 @@ Both frontends are verified in nested Umbriel:
 - branch job: BRANCH and STARTED share the last row
 - program mark: the Rust gear for `cargo`, the Python logo for `python3.12`,
   and a monogram for `helix`/`hx`; both frontends place it identically
-- shell card at the narrowest size the harness compositor presents (128 px):
-  `/ultrabolic` wraps into two lines instead of ellipsizing; the branch footer
-  still renders. The client minimum is 96×110 px, so a rule height below 110
-  presents at 110.
+- editor card: file name headline, directory tail, editor mark and hover
+  details (`--demo editor`)
+- shell card at 128–160 px: the big path shrinks slightly to keep one line
+  (`/ultrabolic` at 160 px) instead of ellipsizing or wrapping out an orphan;
+  two lines are still used when one line would be unreadable. The client
+  minimum is 96×110 px, so a rule height below 110 presents at 110.
 - widget-rule slot size is accepted at launch instead of being overridden by a
   480×300 size request: a 160×80 rule presents at 160×110 and stays there after
   hover.
 
-The GTK card now treats unhover as one transition: the detail block is hidden
-first and the card keeps its hover type metrics until the presented surface is
-back at the compact size. The resize timer does not rebuild CSS for
-intermediate sizes, and a 280 ms fallback ends the collapse if the compositor
-keeps the expanded size. The render trace for a leave is
+The GTK card treats hover as one transition: the detail block fades in over
+140 ms; on leave it fades out over 110 ms at the expanded size, then the surface
+shrinks in one step. The resize timer does not rebuild CSS for intermediate
+sizes, a 420 ms fallback ends a stuck collapse, and the card only expands after
+real pointer movement so the drag that creates it cannot trigger a hover. The
+render trace for a leave is
 
 ```
-643x570 hovered=true  type=643x300
-643x570 hovered=false type=643x300   (details hidden)
-480x300 hovered=false type=480x300   (one compact relayout)
+643x570 hovered=true  fade=1.0
+643x570 hovered=true  fade=0.4   (details fading out)
+643x570 hovered=false fade=0.0   (shrink request)
+480x300 hovered=false fade=0.0   (one compact relayout)
 ```
 
 so there is no frame with compact metrics on the expanded surface, or hover

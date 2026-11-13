@@ -135,6 +135,35 @@ frontends check the installed families once and fall back to monograms when no
 Nerd Font is present, so a missing font never paints boxes. Helix has no Nerd
 Font logo and uses its `H` monogram.
 
+## Editor cards
+
+When the foreground process is a known editor, the card shows the file instead
+of the running job:
+
+- editors: Vim, Neovim, Helix, Emacs, Nano, VS Code/Codium, Micro
+- the file name is the headline; the short directory tail takes the place of
+  the elapsed timer; the editor's mark is the background logo
+- hover shows the command, full path, branch and started time (GTK)
+- an editor with no file argument keeps the normal job card
+
+The editor file is the first non-option argument of the process's command line,
+with `file:line[:column]` and `code --goto` handled, and it is resolved against
+the editor's working directory. Detection lives in `widget-core`
+(`EditorKind`, `EditorView`, `editor_view`) and the rendering is shared with the
+job card.
+
+```bash
+cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo editor
+```
+
+## Hover transition
+
+GTK fades the detail block in over 140 ms on hover and out over 110 ms on
+leave, then shrinks the surface once. A pointer that merely lands on a newly
+created card does not expand it; the card requires actual movement after a
+short grace period, and it stays invisible until the compositor has applied the
+slot size.
+
 ## Music backend
 
 `music-core` is a GTK-free MPRIS backend. It works with any

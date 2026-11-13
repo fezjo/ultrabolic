@@ -11,8 +11,8 @@ use gtk4::pango;
 use pangocairo::functions::{create_layout, show_layout};
 use widget_core::{format_duration, JobView, ShellView, ViewModel};
 use widget_design::{
-    accent, branch_color_for, job_mark, palette, shell_symbol, Color, JobMark, Metrics, Palette,
-    ShellSymbol, Theme, NERD_FONT,
+    accent, branch_color_for, job_mark, palette, program_mark, shell_symbol, Color, JobMark,
+    Metrics, Palette, ShellSymbol, Theme, NERD_FONT,
 };
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -26,6 +26,9 @@ pub fn title(view: &ViewModel) -> String {
                 &job.process
             };
             format!("Ultrabolic · {name}")
+        }
+        ViewModel::Editor(editor) => {
+            format!("Ultrabolic · {} · {}", editor.file, editor.editor.label())
         }
         ViewModel::Shell(shell) => {
             let name = if shell.big.is_empty() {
@@ -66,6 +69,9 @@ pub fn draw(
     match view {
         ViewModel::Job(job) => draw_job(
             cr, width, height, job, accent, &metrics, expanded, theme, &palette, glyphs,
+        ),
+        ViewModel::Editor(editor) => draw_editor(
+            cr, width, height, editor, accent, &metrics, theme, &palette, glyphs,
         ),
         ViewModel::Shell(shell) => {
             draw_shell(cr, width, height, shell, accent, &metrics, theme, &palette)
@@ -765,6 +771,58 @@ fn draw_shell(
     theme: Theme,
     palette: &Palette,
 ) {
+    draw_shell_card(cr, width, height, shell, accent, m, theme, palette, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_editor(
+    cr: &cairo::Context,
+    width: f64,
+    height: f64,
+    editor: &widget_core::EditorView,
+    accent: Color,
+    m: &Metrics,
+    theme: Theme,
+    palette: &Palette,
+    glyphs: bool,
+) {
+    // Reuse the shell path stack: the file is the headline, its directory the
+    // second line and the branch the footer. The mark is the editor itself.
+    let shell = ShellView {
+        shell: widget_core::ShellKind::Other,
+        big: editor.file.clone(),
+        big_path: editor.file.clone(),
+        path: editor.directory.clone(),
+        path_full: editor.directory.clone(),
+        path_first: true,
+        branch: editor.branch.clone(),
+        has_repo: !editor.branch.is_empty(),
+    };
+    draw_shell_card(
+        cr,
+        width,
+        height,
+        &shell,
+        accent,
+        m,
+        theme,
+        palette,
+        Some(program_mark(&editor.process, glyphs)),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_shell_card(
+    cr: &cairo::Context,
+    width: f64,
+    height: f64,
+    shell: &ShellView,
+    accent: Color,
+    m: &Metrics,
+    theme: Theme,
+    palette: &Palette,
+    mark: Option<JobMark>,
+) {
     let pad = m.pad();
     let content_w = (width - pad * 2.0).max(12.0);
     let gap = (m.gap() * 1.6).max(2.0);
@@ -782,16 +840,29 @@ fn draw_shell(
     let symbol_h = (m.symbol() * 0.72).max(width * 0.16).min(height * 0.5);
     let symbol_w = (symbol_h * 1.75).min(width * 0.66);
     let symbol_h = symbol_h.min(symbol_w / 1.75);
-    draw_shell_symbol(
-        cr,
-        accent,
-        palette.symbol,
-        shell.shell,
-        width - pad * 0.7 - symbol_w,
-        pad * 0.15,
-        symbol_w,
-        symbol_h,
-    );
+    let symbol_x = width - pad * 0.7 - symbol_w;
+    if let Some(mark) = mark {
+        draw_shell_mark(
+            cr,
+            palette.symbol,
+            mark,
+            symbol_x,
+            pad * 0.15,
+            symbol_w,
+            symbol_h,
+        );
+    } else {
+        draw_shell_symbol(
+            cr,
+            accent,
+            palette.symbol,
+            shell.shell,
+            symbol_x,
+            pad * 0.15,
+            symbol_w,
+            symbol_h,
+        );
+    }
 
     // Branch footer in the dark band.
     let branch_size = m.shell_branch().max(9.0);
@@ -913,6 +984,35 @@ fn draw_shell(
     set_color(cr, palette.symbol);
     cr.set_line_width(1.0);
     let _ = cr.stroke();
+}
+
+fn draw_shell_mark(
+    cr: &cairo::Context,
+    ink: Color,
+    mark: JobMark,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) {
+    let nerd = mark.uses_nerd_font();
+    let size = (height * 0.82).max(10.0);
+    let layout = create_layout(cr);
+    let mut description = pango::FontDescription::new();
+    description.set_family(if nerd { NERD_FONT } else { "Sans" });
+    description.set_weight(if nerd {
+        pango::Weight::Normal
+    } else {
+        pango::Weight::Bold
+    });
+    description.set_absolute_size(size * pango::SCALE as f64);
+    layout.set_font_description(Some(&description));
+    layout.set_text(&mark.text().to_string());
+    let (text_w, text_h) = measure(&layout);
+    let left = x + width - text_w.min(width);
+    let top = y + (height - text_h).max(0.0) * 0.15;
+    set_color(cr, ink);
+    draw_text(cr, &layout, left, top);
 }
 
 fn draw_shell_symbol(

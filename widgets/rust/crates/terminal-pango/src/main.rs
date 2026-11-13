@@ -166,7 +166,8 @@ fn activate(window: &Window, options: Options) {
     let enter_window = window.clone();
     motion.connect_enter(move |_, _, _| {
         let mut state = enter_state.borrow_mut();
-        if state.hovering {
+        if state.hovering || !matches!(state.view, ViewModel::Job(_)) {
+            // Shell and editor cards have no expanded detail block.
             return;
         }
         let (current_w, current_h) = current_card_size(&enter_area);
