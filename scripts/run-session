@@ -394,6 +394,8 @@ start_session() {
     die "$comp is already running (pid $(session_pid), state $STATE); stop it first"
   fi
 
+  local inherited_config_home=${XDG_CONFIG_HOME:-}
+
   local host_wayland=
   if [ "$nested" = 1 ]; then
     if [ "$comp" = kde ]; then
@@ -407,7 +409,27 @@ start_session() {
     [ -S "$host_wayland" ] || die "host Wayland socket not found: $host_wayland"
   fi
 
+  # config-home is persisted for status/env/exec. A fresh start that does not
+  # ask for isolation must not inherit a previous --isolate-config/--config-home
+  # choice; otherwise a one-off isolated run makes every later start use the
+  # throwaway config instead of ~/.config.
+  if [ "$isolate_config" = 0 ] && [ -z "$config_home" ]; then
+    if [ "$dry" = 1 ]; then
+      # Dry runs must not modify state; override the value read below instead.
+      :
+    else
+      rm -f "$STATE/config-home"
+    fi
+  fi
+
   base_session_env "$STATE" "$RUNTIME" "$comp"
+  if [ "$isolate_config" = 0 ] && [ -z "$config_home" ]; then
+    if [ -n "$inherited_config_home" ]; then
+      export XDG_CONFIG_HOME="$inherited_config_home"
+    else
+      unset XDG_CONFIG_HOME
+    fi
+  fi
   unset DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS
   unset HYPRLAND_INSTANCE_SIGNATURE UMBRIEL_SOCKET WAYLAND_SOCKET LIBEI_SOCKET
   unset XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID

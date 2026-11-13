@@ -113,6 +113,12 @@ Port tasks use the runner too:
 the real `~/.config` is used, which is what a daily Hyprland/Umbriel session
 needs. `--config-home DIR` selects a specific config directory.
 
+The chosen config home is stored in `$STATE/config-home` for
+`status`/`env`/`exec`, but a new start without `--isolate-config` or
+`--config-home` forgets it and goes back to the current `XDG_CONFIG_HOME`
+(usually `~/.config`). A one-off isolated run therefore cannot silently make
+every later start use the throwaway config.
+
 `kde` cannot nest; use `kwin --nested` for a nested KDE compositor. `niri`
 nests through its winit backend when `WAYLAND_DISPLAY` is set. A full niri
 session is started with `niri --session`; a nested one is started without it.
