@@ -371,12 +371,15 @@ full Plasma desktop or a power measurement.
 - **Direct scanout**: a fullscreen window may take direct scanout when no window
   is scaled, in which case the grid is not visible. That matches “fullscreen
   windows are unaffected”; it is not treated as a bug.
-- **Window resize** from a scaled window's decoration edge is not custom-handled.
-  Move is custom because it needs the drawn hotspot; resize still uses KWin's
-  real-geometry path, if it reaches it.
+- **Window resize** from a scaled window's drawn decoration edge is handled by
+  a custom resize gesture. It uses the drawn frame box, clamps to the usable
+  area and the client minimum, and converts back through the shadow margins and
+  field scale. Move remains custom for the same drawn-hotspot reason.
 - **Multi-output**: geometry and caches are per output, but only a single
   headless output has been exercised.
-- **Rotation**: the overlay texture is built unrotated, as in the Hyprland port.
+- **Rotation**: the overlay damage and upper-window checks now use framebuffer
+  coordinates and the output transform, but the path is unverified because the
+  virtual nest has no rotated output.
 
 ## Why not QML
 
@@ -405,9 +408,9 @@ through:
 | Stashed window grows while a menu/dialog is open | **Not reproduced.** KDE derives the field box from the window's own frame/visible geometry; popups are separate windows and are not included. Needs a real menu/dialog test. |
 | Touch remapping | **Implemented, not runtime-tested.** A touch sequence that starts on a scaled window is mapped through `toReal()` and delivered with `notifyTouchDown/Motion/Up`; it is cancelled on window deletion or disable. The nest has no touch injector. |
 | Drag-and-drop remapping | **Not implemented.** DnD motion/coordinates use KWin's real geometry. |
-| Resize by drawn corner/edge | **Not implemented.** Custom resize is not hooked; KWin's real-geometry resize path remains. |
+| Resize by drawn corner/edge | **Done.** A press within 7 logical pixels of the drawn frame border starts a custom resize; the drawn edge tracks the pointer, clamped to the usable area and client minimum. Verified on the drawn right edge and bottom-right corner. |
 | Config watching | **Done.** `QFileSystemWatcher` watches the active file and its directory. |
-| Rotation and fractional scaling | Fractional scale is handled through `RenderViewport` coordinates; rotation is not. The grid texture is built unrotated. |
+| Rotation and fractional scaling | Fractional scale is handled through `RenderViewport` coordinates. The overlay damage and upper-window checks now use framebuffer coordinates and the output transform; rotation is unverified because the virtual nest has no rotated output. |
 | Mip filtering | **Done.** A custom offscreen texture carries a mip chain sampled with `GL_LINEAR_MIPMAP_LINEAR`. |
 | One-frame drag damage flash | Not separately verified; per-motion damage now covers old and new drawn boxes. |
 | Screencast/snapshot consistency | Full-output `ScreenShot2` captures include the grid and scaled windows in the nest. KWin's window captures follow KWin's pristine path. |
