@@ -31,6 +31,9 @@ from PIL import Image
 from harness import (
     CLIENT,
     CLIENT_DIR,
+    PIXEL_BL,
+    PIXEL_TL,
+    PIXEL_TR,
     PLUGIN,
     REPO,
     TEST_BG,
@@ -168,6 +171,211 @@ class LiveTests:
         return self.client
 
     # ── tests ──────────────────────────────────────────────────────────────
+
+    def test_widget_switch(self):
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, logical_h = self.session.logical_size()
+        # A wide window exercises the effective-minimum-scale gate: it must not
+        # switch while it is still shrinking, only once it has settled.
+        win_w, win_h = (900, 400) if logical_w >= 1000 else (200, 150)
+        y = (200 if logical_h >= 700 else 80) if logical_w >= 1000 else (100 if logical_h >= 500 else 40)
+        self.session.place(address, 200, y, win_w, win_h)
+        self.settle()
+
+        # A tiled window must not be re-arranged when the widget maps or the
+        # original is hidden. The widget is launched with an exec float rule so
+        # it never enters the layout.
+        other = self.session.launch_client(200, 150, app_id="ultrabolic-other", title="ultrabolic-other", log_name="widget-other")
+        self.settle(0.6)
+        other_before = self.window(other["address"])
+        other_geometry = (other_before["at"], other_before["size"])
+
+        config = self.session.runtime.parent / "ultrabolic.toml"
+        widget_command = (
+            f"{CLIENT} --width 220 --height 140 --grow-on-hover "
+            "--app-id ultrabolic-widget --title ultrabolic-widget"
+        )
+        config.write_text(
+            "[widgets]\n"
+            "enabled = true\n"
+            "edge_threshold = 32\n"
+            "detach_fraction = 0.05\n"
+            "push_fraction = 0.01\n"
+            "dwell_ms = 150\n"
+            "\n"
+            "[[widgets.rules]]\n"
+            'match_app_id = "ultrabolic-test"\n'
+            f'widget = "{widget_command}"\n'
+            "width = 220\n"
+            "height = 140\n"
+        )
+        self.session.ultrabolic("reload")
+        self.settle(0.5)
+
+        try:
+            self._drag_to_x(address, logical_w - 4)
+
+            def widget_window():
+                for client in self.session.clients():
+                    if client.get("class") == "ultrabolic-widget":
+                        return client
+                return None
+
+            def widget_gone():
+                return not any(client.get("class") == "ultrabolic-widget" for client in self.session.clients())
+
+            widget = wait_until(widget_window, timeout=8, what="widget window")
+            original = self.window(address)
+            assert original.get("hidden") is True, f"original not hidden: {original}"
+            other_after = self.window(other["address"])
+            assert (other_after["at"], other_after["size"]) == other_geometry, (
+                f"widget switch re-tiled another window: {other_geometry} -> {other_after['at'], other_after['size']}"
+            )
+
+            # The card maps under the pointer, so move away first and let it
+            # settle to its base size before checking the resting geometry.
+            self.session.pointer(f"move {logical_w // 2:.0f} {logical_h // 2:.0f}")
+            wait_until(
+                lambda: self.window(widget["address"])["size"] == [220, 140],
+                timeout=3,
+                what="widget to settle to its base size",
+            )
+
+            widget_client = self.window(widget["address"])
+            assert widget_client["size"] == [220, 140], f"widget has the wrong authored size: {widget_client['size']}"
+            assert abs((widget_client["at"][0] + widget_client["size"][0]) - logical_w) <= 8, (
+                f"widget not pinned to the right usable edge: {widget_client['at']} size={widget_client['size']}"
+            )
+            widget_line = self.session.ultrabolic(widget["address"])
+            assert "field=1.000" in widget_line, f"widget is field-scaled: {widget_line}"
+
+            # The card's own hover gesture raises its minimum size. The
+            # compositor must grow it inward while keeping the outer edge
+            # pinned, then shrink it back after the pointer leaves.
+            hover_x = widget_client["at"][0] + widget_client["size"][0] / 2.0
+            hover_y = widget_client["at"][1] + widget_client["size"][1] / 2.0
+            self.session.pointer(f"move {hover_x:.0f} {hover_y:.0f}")
+            grown = wait_until(
+                lambda: (lambda w: w if w["size"][0] > 250 else None)(self.window(widget["address"])),
+                timeout=3,
+                what="widget to grow on hover",
+            )
+            assert abs((grown["at"][0] + grown["size"][0]) - logical_w) <= 8, (
+                f"hover growth unpinned the widget: {grown['at']} size={grown['size']}"
+            )
+
+            self.session.pointer(f"move {logical_w // 2:.0f} {logical_h // 2:.0f}")
+            wait_until(
+                lambda: self.window(widget["address"])["size"] == [220, 140],
+                timeout=3,
+                what="widget to shrink after hover",
+            )
+
+            # A width/height rule change must resize the live widget without
+            # restoring the original or breaking the next hover.
+            config.write_text(
+                "[widgets]\n"
+                "enabled = true\n"
+                "edge_threshold = 32\n"
+                "detach_fraction = 0.05\n"
+                "push_fraction = 0.01\n"
+                "dwell_ms = 150\n"
+                "\n"
+                "[[widgets.rules]]\n"
+                'match_app_id = "ultrabolic-test"\n'
+                f'widget = "{widget_command}"\n'
+                "width = 260\n"
+                "height = 170\n"
+            )
+            self.session.ultrabolic("reload")
+            wait_until(
+                lambda: self.window(widget["address"])["size"] == [260, 170],
+                timeout=3,
+                what="live widget resize from the config",
+            )
+            assert self.window(address)["hidden"] is True, "config resize restored the original"
+            assert self.window(widget["address"])["address"] == widget["address"], "config resize replaced the widget"
+
+            resized_client = self.window(widget["address"])
+            hover_x = resized_client["at"][0] + resized_client["size"][0] / 2.0
+            hover_y = resized_client["at"][1] + resized_client["size"][1] / 2.0
+            self.session.pointer(f"move {hover_x:.0f} {hover_y:.0f}")
+            wait_until(
+                lambda: self.window(widget["address"])["size"][0] > 290,
+                timeout=3,
+                what="resized widget to grow on hover",
+            )
+            self.session.pointer(f"move {logical_w // 2:.0f} {logical_h // 2:.0f}")
+            wait_until(
+                lambda: self.window(widget["address"])["size"] == [260, 170],
+                timeout=3,
+                what="resized widget to shrink after hover",
+            )
+
+            # Drag the widget back into the focus band: the original must be
+            # restored and the widget must close.
+            # A widget cannot be parked anywhere else in the stash. Nudge it
+            # inward, release, and it must snap back to the outer edge.
+            self._drag_to_x(widget["address"], logical_w - 10)
+            self.settle(0.4)
+            nudged = self.window(widget["address"])
+            assert abs((nudged["at"][0] + nudged["size"][0]) - logical_w) <= 8, (
+                f"widget stayed away from the edge after an in-stash nudge: {nudged['at']} size={nudged['size']}"
+            )
+
+            # The swap happens mid-drag: the widget window is already gone
+            # while the button is still held and the original is moving.
+            target_x = logical_w // 2
+            self._drag_to_x(widget["address"], target_x, expect_window=False)
+            restored = wait_until(
+                lambda: self.window(address) if self.window(address).get("hidden") is False else None,
+                timeout=5,
+                what="original restored from a widget drag",
+            )
+            wait_until(widget_gone, timeout=5, what="widget to close after a drag back")
+
+            # The swap happens while the button is held: the same gesture must
+            # keep moving the restored original, not leave it at the boundary.
+            restored_scale = self.field(address)
+            restored_box = self.expected_content_box(restored, restored_scale)
+            restored_centre = restored_box[0] + restored_box[2] / 2.0
+            assert abs(restored_centre - target_x) <= 70, (
+                f"drag did not continue on the restored window: centre={restored_centre:.0f} target={target_x}"
+            )
+
+            # Dwell negative: reach the edge and release immediately. The
+            # window was pushed, but the dwell did not elapse, so it must stay a
+            # window.
+            client, scale, box = self._drawn_box(address)
+            grab_x = box[0] + box[2] / 2.0
+            grab_y = box[1] + box[3] / 2.0
+            super_proc = self.session.hold_super(9000)
+            time.sleep(0.35)
+            self.session.pointer(
+                f"move {grab_x:.0f} {grab_y:.0f}",
+                "press 272",
+                f"move {logical_w - 4:.0f} {grab_y:.0f}",
+                "release 272",
+            )
+            super_proc.terminate()
+            try:
+                super_proc.wait(timeout=2)
+            except Exception:
+                super_proc.kill()
+            self.settle(0.5)
+            assert widget_gone(), "edge release without the dwell switched to a widget"
+
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+
+            wait_until(widget_gone, timeout=8, what="widget to close after the rule is removed")
+            wait_until(lambda: self.window(address).get("hidden") is False, timeout=4, what="original to be restored")
+        finally:
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            self._restore_client(address)
+            self.session.close_client(other)
 
     def test_config(self):
         line = self.config_line()
@@ -550,6 +758,147 @@ class LiveTests:
 
         self.session.close_client(background)
 
+    def test_exposed_lower_window_receives_click(self):
+        """The inverse of the dead-area case: an upper window's real box also
+        covers the drawn box of the window below it. Where the lower window is
+        the one actually drawn, the press must reach it; only the upper
+        window's own dead area falls through."""
+        self.ensure_client()
+        below = self.client
+        below_address = below["address"]
+        logical_w, logical_h = self.session.logical_size()
+
+        # Park the lower window deep in the right stash: its real box stays
+        # large while the drawn box shrinks around the real centre.
+        bw = max(200, int(round(logical_w * 0.31)))
+        bh = max(150, int(round(logical_h * 0.42)))
+        bx = logical_w - bw
+        by = max(0, int(round(logical_h * 0.14)))
+        self.session.place(below_address, bx, by, bw, bh)
+        self.settle()
+
+        scale = self.field(below_address)
+        assert scale < 0.9, f"test setup: lower window is not scaled (field={scale})"
+        placed = self.window(below_address)
+        bcx = placed["at"][0] + bw / 2.0
+        bcy = placed["at"][1] + bh / 2.0
+
+        # Same x and width give the same field scale; a much taller frame whose
+        # centre sits below moves the drawn box away from the lower window's
+        # drawn centre while its real box still covers it.
+        above = self.session.launch_client(bw, 3 * bh, app_id="ultrabolic-test-above", title="ultrabolic-test-above", log_name="above")
+        try:
+            above_address = above["address"]
+            ah = 3 * bh
+            ay = int(round(bcy + 0.9 * bh - ah / 2.0))
+            self.session.place(above_address, bx, ay, bw, ah)
+            self.settle()
+
+            order = [c["address"] for c in self.session.clients()]
+            assert order.index(above_address) > order.index(below_address), "test setup: upper window is not above the lower one"
+
+            above_scale = self.field(above_address)
+            acy = ay + ah / 2.0
+            a_drawn_w, a_drawn_h = bw * above_scale, ah * above_scale
+            px, py = bcx, bcy
+
+            assert bx <= px < bx + bw and ay <= py < ay + ah, "test setup: upper real box does not cover the drawn centre of the lower window"
+            assert not (bcx - a_drawn_w / 2 <= px < bcx + a_drawn_w / 2 and acy - a_drawn_h / 2 <= py < acy + a_drawn_h / 2), (
+                f"test setup: upper drawn box covers the point (centre {bcx:.0f},{acy:.0f} size {a_drawn_w:.0f}x{a_drawn_h:.0f})"
+            )
+
+            below_events = below["events"]
+            above_events = above["events"]
+            b_off = below_events.stat().st_size if below_events.exists() else 0
+            a_off = above_events.stat().st_size if above_events.exists() else 0
+
+            self.session.pointer(f"move {px:.0f} {py:.0f}", "click 272")
+            self.settle(0.35)
+
+            b_new, _ = read_new_events(below_events, b_off)
+            a_new, _ = read_new_events(above_events, a_off)
+
+            b_buttons = [e for e in b_new if e.get("event") == "button"]
+            a_reach = [e for e in a_new if e.get("event") in ("enter", "motion", "button")]
+            assert b_buttons, f"the exposed lower window received no click: {b_new}"
+            assert not a_reach, f"the upper window's dead area consumed the click: {a_new}"
+        finally:
+            self.session.close_client(above)
+
+    def test_exposed_lower_window_between_two_dead_areas(self):
+        """Two dead areas above the same visible window.
+
+        windowAt(pos, ignore) can only exclude one window, so two overlapping
+        dead areas used to make the fallthrough alternate A, B, A, B until the
+        guard expired and return nullptr: the window that is actually drawn
+        there was unreachable. The press must reach it.
+        """
+        self.ensure_client()
+        below = self.client
+        below_address = below["address"]
+        logical_w, logical_h = self.session.logical_size()
+
+        bw = max(200, int(round(logical_w * 0.31)))
+        bh = max(150, int(round(logical_h * 0.42)))
+        bx = logical_w - bw
+        by = max(0, int(round(logical_h * 0.14)))
+        self.session.place(below_address, bx, by, bw, bh)
+        self.settle()
+
+        placed = self.window(below_address)
+        bcx = placed["at"][0] + bw / 2.0
+        bcy = placed["at"][1] + bh / 2.0
+        px, py = bcx, bcy
+
+        # One tall window per side, same x/width so they share the field scale.
+        # Both real boxes cover the point; their drawn boxes sit above and below
+        # it, so each is a dead area exactly at the visible window.
+        above_below = self.session.launch_client(bw, 3 * bh, app_id="ultrabolic-test-above1", title="ultrabolic-test-above1", log_name="above1")
+        above_above = self.session.launch_client(bw, bh, app_id="ultrabolic-test-above2", title="ultrabolic-test-above2", log_name="above2")
+        try:
+            ay1 = int(round(bcy + 0.9 * bh - 1.5 * bh))
+            self.session.place(above_below["address"], bx, ay1, bw, 3 * bh)
+            self.settle()
+
+            ay2 = int(round(bcy + 0.4 * bh - bh / 2.0))
+            self.session.place(above_above["address"], bx, ay2, bw, bh)
+            self.settle()
+
+            order = [c["address"] for c in self.session.clients()]
+            for name, info in (("above1", above_below), ("above2", above_above)):
+                assert order.index(info["address"]) > order.index(below_address), f"test setup: {name} is not above the lower window"
+
+            for name, info, top, height in (("above1", above_below, ay1, 3 * bh), ("above2", above_above, ay2, bh)):
+                s = self.field(info["address"])
+                centre_y = top + height / 2.0
+                drawn_w, drawn_h = bw * s, height * s
+                assert bx <= px < bx + bw and top <= py < top + height, f"test setup: {name} real box does not cover the point"
+                assert not (bcx - drawn_w / 2 <= px < bcx + drawn_w / 2 and centre_y - drawn_h / 2 <= py < centre_y + drawn_h / 2), (
+                    f"test setup: {name} drawn box covers the point"
+                )
+
+            below_events = below["events"]
+            b_off = below_events.stat().st_size if below_events.exists() else 0
+            a_offs = {}
+            for name, info in (("above1", above_below), ("above2", above_above)):
+                ev = info["events"]
+                a_offs[name] = ev.stat().st_size if ev.exists() else 0
+
+            self.session.pointer(f"move {px:.0f} {py:.0f}", "click 272")
+            self.settle(0.35)
+
+            b_new, _ = read_new_events(below_events, b_off)
+            b_buttons = [e for e in b_new if e.get("event") == "button"]
+            assert b_buttons, f"the visible lower window received no click: {b_new}"
+
+            for name, info in (("above1", above_below), ("above2", above_above)):
+                a_new, _ = read_new_events(info["events"], a_offs[name])
+                a_reach = [e for e in a_new if e.get("event") in ("enter", "motion", "button")]
+                assert not a_reach, f"{name}'s dead area consumed the click: {a_new}"
+        finally:
+            self.session.close_client(above_below)
+            self.session.close_client(above_above)
+
     def test_window_capture_full_res(self):
         self.ensure_client()
         address = self.client["address"]
@@ -721,6 +1070,435 @@ class LiveTests:
         found = find_window_box(image)
         expect_box_close(found, expected, 6.0, "fast drag settled box")
 
+    def _restore_client(self, address):
+        try:
+            self.session.place(address, 200, 200, 400, 300)
+        except Exception:
+            try:
+                self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+                self.session.dispatch("hl.dsp.window.resize({x=400,y=300})")
+                self.session.dispatch("hl.dsp.window.move({x=200,y=200})")
+            except Exception:
+                pass
+            self.settle(0.5)
+
+    def _find_layer(self, namespace):
+        for _monitor, data in (self.session.layers() or {}).items():
+            for _level, items in (data.get("levels") or {}).items():
+                for item in items:
+                    if item.get("namespace") == namespace:
+                        return item
+        return None
+
+    def _wait_for_config(self, expected, timeout=4.0):
+        # A config write can change tiled_scope, which changes the monitor
+        # reservation. The `config` query only refreshes the values; `reload`
+        # also re-applies the reservation.
+        self.session.ultrabolic("reload")
+        deadline = time.monotonic() + timeout
+        while expected not in self.config_line():
+            if time.monotonic() > deadline:
+                raise AssertionError(f"config did not reload: want {expected!r} in {self.config_line()!r}")
+            self.session.poke_clients()
+            time.sleep(0.15)
+
+    def _drawn_box(self, address):
+        client = self.window(address)
+        scale = self.field(address)
+        return client, scale, self.expected_content_box(client, scale)
+
+    def _drag_to_x(self, address, target_x, expect_window=True):
+        _client, _scale, box = self._drawn_box(address)
+        grab_x = box[0] + box[2] / 2.0
+        grab_y = box[1] + box[3] / 2.0
+
+        super_proc = self.session.hold_super(9000)
+        time.sleep(0.35)
+        commands = [f"move {grab_x:.0f} {grab_y:.0f}", "press 272"]
+        steps = 12
+        for i in range(1, steps + 1):
+            x = grab_x + (target_x - grab_x) * i / steps
+            commands.append(f"move {x:.0f} {grab_y:.0f}")
+        try:
+            self.session.pointer(*commands)
+            self.settle(0.6)
+            if not expect_window:
+                return None, None
+            return self.window(address), self.field(address)
+        finally:
+            self.session.pointer("release 272")
+            super_proc.terminate()
+            try:
+                super_proc.wait(timeout=2)
+            except Exception:
+                super_proc.kill()
+            self.settle(0.7)
+
+    def test_tiled_scope_keeps_layers_at_the_edge(self):
+        """A bar must not be pushed to the stash horizon by tiled_scope."""
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        config_path.write_text(
+            "[field]\n"
+            "band_left = 0.25\n"
+            "band_center = 0.75\n"
+            "band_right = 0.0\n"
+            "edge_scale = 0.25\n"
+            "\n[layout]\n"
+            'tiled_scope = "focus"\n'
+        )
+        self._wait_for_config("tiled=focus")
+
+        monitor = self.session.monitor()
+        width = monitor["width"]
+        band = width * 0.25
+        namespace = "ubt-edge-bar"
+        layer = self.session.start_layer(namespace, edge="left", exclusive=32, width=40)
+        try:
+            found = wait_until(lambda: self._find_layer(namespace), timeout=6, what="edge layer surface")
+            assert found["x"] == monitor["x"], f"bar pushed off the edge: {found}"
+            assert found["y"] == monitor["y"], f"bar not full-height: {found}"
+            assert found["w"] == 40, f"bar width changed: {found}"
+
+            reserved = self.session.monitor()["reserved"]
+            assert abs(reserved[0] - (band + 32)) <= 4, f"reserved={reserved}, band={band}, bar=32"
+        finally:
+            self.session._terminate(layer)
+            wait_until(lambda: self._find_layer(namespace) is None, timeout=4, what="edge layer surface removal")
+
+        reserved = self.session.monitor()["reserved"]
+        assert abs(reserved[0] - band) <= 4, f"reservation not restored: {reserved}, band={band}"
+        config_path.unlink(missing_ok=True)
+
+    def test_clamp_stops_at_reserved_edge(self):
+        """A sidebar with an exclusive zone moves the horizontal drag bound."""
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        config_path.write_text(
+            "[field]\n"
+            "band_left = 0.25\n"
+            "band_center = 0.75\n"
+            "band_right = 0.0\n"
+            "edge_scale = 0.25\n"
+            "\n[layout]\n"
+            'tiled_scope = "focus"\n'
+        )
+        self._wait_for_config("tiled=focus")
+        self.ensure_client()
+        address = self.client["address"]
+        # 900 px is much wider than the 40 px bar and the 280 px remaining
+        # stash: the effective-scale cap must pin its outer edge at the bar and
+        # shrink it, instead of parking it at 1:1.
+        width, height = 900, 500
+        self.session.place(address, 700, 150, width, height)
+        self.settle(0.5)
+
+        namespace = "ubt-clamp-bar"
+        layer = self.session.start_layer(namespace, edge="left", exclusive=32, width=40)
+        try:
+            wait_until(lambda: self._find_layer(namespace), timeout=6, what="clamp layer surface")
+            _client, scale = self._drag_to_x(address, 60)
+            assert scale < 0.9, f"window did not enter the stash: scale={scale}"
+
+            # The drawn content box stops at the bar's inner edge. The test
+            # client adds a small border extent to the field box, so allow a
+            # few logical px.
+            _client, _scale, drawn = self._drawn_box(address)
+            assert drawn[0] >= 32 - 4, f"window entered the bar: left={drawn[0]:.1f}"
+            assert drawn[0] <= 32 + 14, f"window stopped before the bar: left={drawn[0]:.1f}"
+
+            # Control: remove the bar and drag again; the same window must
+            # reach the monitor edge now.
+            self.session._terminate(layer)
+            wait_until(lambda: self._find_layer(namespace) is None, timeout=4, what="clamp layer removal")
+            self.session.place(address, 700, 150, width, height)
+            self.settle(0.4)
+            _client, scale = self._drag_to_x(address, 60)
+            assert scale < 0.9, f"control window did not enter the stash: scale={scale}"
+
+            _client, _scale, drawn = self._drawn_box(address)
+            assert drawn[0] <= 8, f"window did not reach the monitor edge: left={drawn[0]:.1f}"
+        finally:
+            self.session._terminate(layer)
+            config_path.unlink(missing_ok=True)
+            self._restore_client(address)
+
+    def test_clamp_drawn_box_does_not_overflow(self):
+        """The drawn box, not the real box, is the clamp invariant."""
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        config_path.write_text(
+            "[field]\n"
+            "band_left = 0.0\n"
+            "band_center = 0.667\n"
+            "band_right = 0.333\n"
+            "edge_scale = 0.111\n"
+            "\n[layout]\n"
+            'tiled_scope = "full"\n'
+        )
+        self._wait_for_config("bands=0.000/0.667/0.333")
+        try:
+            self.ensure_client()
+            address = self.client["address"]
+            logical_w, _ = self.session.logical_size()
+            width, height = 1000, 600
+            self.session.place(address, 150, 150, width, height)
+            self.settle(0.5)
+
+            client, scale = self._drag_to_x(address, logical_w - 2)
+            assert scale < 0.9, f"window did not enter the right stash: scale={scale} at={client['at']}"
+
+            _client, _scale, drawn = self._drawn_box(address)
+            right = drawn[0] + drawn[2]
+            assert right <= logical_w + 2.0, f"drawn box overflows the monitor: right={right:.1f}, monitor={logical_w}"
+            assert right >= logical_w - 10.0, f"window did not reach the right edge: right={right:.1f}"
+
+            self._restore_client(address)
+        finally:
+            config_path.unlink(missing_ok=True)
+
+    def _check_visible_case(self, address, x, y, win_w, win_h, pixel_scale):
+        """A fully visible window at any band position must be undistorted."""
+        self.session.place(address, x, y, win_w, win_h)
+        self.settle(0.3)
+
+        client = self.window(address)
+        scale = self.field(address)
+        expected = self.expected_content_box(client, scale, pixel_scale)
+        image, _ = self.screenshot(f"clip-static-x{x}")
+        box = find_window_box(image)
+        assert box is not None, "client is not visible"
+        expect_box_close(box, expected, 4.0, f"static drawn box x={x}")
+
+        marker = bbox_of(image, PIXEL_TL, tolerance=24)
+        assert marker is not None, "corner marker is missing"
+        marker_w = marker[2] - marker[0] + 1
+        marker_h = marker[3] - marker[1] + 1
+        size = 8.0 * scale * pixel_scale
+        print(f"  static x={x}: scale={scale:.2f} marker={marker_w}x{marker_h} expected={size:.1f}")
+        expect_close(marker_w, size, 2.5, "static marker width")
+        expect_close(marker_h, size, 2.5, "static marker height")
+
+    def _check_side_clip_case(self, address, x, logical_w, y, win_w, win_h, pixel_scale):
+        """A window placed past a side edge must keep a uniform scale too."""
+        self.session.place(address, x, y, win_w, win_h)
+        self.settle(0.35)
+
+        client = self.window(address)
+        scale = self.field(address)
+        drawn = self.expected_content_box(client, scale, pixel_scale)
+        if x < 0:
+            over = -drawn[0]
+            marker_colour = PIXEL_TR
+        else:
+            over = drawn[0] + drawn[2] - logical_w
+            marker_colour = PIXEL_TL
+        assert over > 20.0, f"window is not clipped past the side edge (over={over:.1f}px)"
+
+        image, _ = self.screenshot(f"clip-static-side-{x}")
+        marker = bbox_of(image, marker_colour, tolerance=24)
+        assert marker is not None, "corner marker is missing"
+        marker_w = marker[2] - marker[0] + 1
+        marker_h = marker[3] - marker[1] + 1
+        size = 8.0 * scale * pixel_scale
+        print(f"  side x={x}: over={over:.0f} scale={scale:.2f} marker={marker_w}x{marker_h} expected={size:.1f}")
+        expect_close(marker_w, size, 2.5, "side marker width (content must not stretch)")
+        expect_close(marker_h, size, 2.5, "side marker height")
+
+    def test_clamp_pins_wide_window(self):
+        """A window too wide for the stash shrinks with its outer edge pinned."""
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        config_path.write_text(
+            "[field]\n"
+            "band_left = 0.25\n"
+            "band_center = 0.75\n"
+            "band_right = 0.0\n"
+            "edge_scale = 0.25\n"
+            "\n[layout]\n"
+            'tiled_scope = "full"\n'
+        )
+        self._wait_for_config("bands=0.250/0.750/0.000")
+        try:
+            self.ensure_client()
+            address = self.client["address"]
+            logical_w, _ = self.session.logical_size()
+            width, height = 1008, 500
+            self.session.place(address, 700, 150, width, height)
+            self.settle(0.5)
+
+            _client, scale = self._drag_to_x(address, 60)
+            assert scale < 0.5, f"wide window did not shrink: scale={scale}"
+
+            _client, _scale, drawn = self._drawn_box(address)
+            assert drawn[0] <= 6, f"wide window did not pin its outer edge: left={drawn[0]:.1f}"
+            assert drawn[0] + drawn[2] <= logical_w + 2, f"wide window overflows right: {drawn}"
+
+            self._restore_client(address)
+        finally:
+            config_path.unlink(missing_ok=True)
+
+    def _check_vertical_clip_case(self, address, x, y, win_w, win_h, logical_h, direction, clip_fraction, pixel_scale):
+        """Drag the window past one vertical edge and measure a corner marker."""
+        # Grab near the edge opposite the drag direction so the window can be
+        # pushed almost fully out: grabbing the centre caps clipping at 50%.
+        grab_fraction = 0.15 if direction == "bottom" else 0.85
+
+        # The Super keybind can occasionally miss the press while the modifier
+        # is still registering. Retry the whole gesture once if the window did
+        # not move far enough to clip.
+        for attempt in range(2):
+            self.session.place(address, x, y, win_w, win_h)
+            self.settle(0.3)
+
+            client = self.window(address)
+            scale = self.field(address)
+            drawn = self.expected_content_box(client, scale, pixel_scale)
+            logical_x = (drawn[0] + drawn[2] / 2.0) / pixel_scale
+            logical_y = (drawn[1] + drawn[3] * grab_fraction) / pixel_scale
+
+            drawn_height = win_h * scale
+            clip_px = clip_fraction * drawn_height
+            if direction == "bottom":
+                target_y = logical_h + clip_px - (1.0 - grab_fraction) * drawn_height
+            else:
+                target_y = -clip_px + grab_fraction * drawn_height
+            target_y = min(max(target_y, 1.0), logical_h - 2.0)
+
+            super_proc = self.session.hold_super(7000)
+            time.sleep(0.35)
+            commands = [f"move {logical_x:.0f} {logical_y:.0f}", "press 272"]
+            steps = 10
+            for i in range(1, steps + 1):
+                commands.append(f"move {logical_x:.0f} {logical_y + (target_y - logical_y) * i / steps:.0f}")
+
+            try:
+                self.session.pointer(*commands)
+                self.settle(0.4)
+
+                live_client = self.window(address)
+                live_scale = self.field(address)
+                image, _ = self.screenshot(f"drag-clip-{direction}-x{x}")
+                live_drawn = self.expected_content_box(live_client, live_scale, pixel_scale)
+                if direction == "bottom":
+                    over = live_drawn[1] + live_drawn[3] - logical_h
+                else:
+                    over = -live_drawn[1]
+            finally:
+                self.session.pointer("release 272")
+                super_proc.terminate()
+                try:
+                    super_proc.wait(timeout=2)
+                except Exception:
+                    super_proc.kill()
+                self.settle(0.45)
+
+            if over > 5.0:
+                break
+            print(f"  retrying x={x} {direction} clip={clip_fraction:.2f}: drag did not clip (over={over:.1f}px)")
+
+        assert over > 5.0, f"window is not clipped past the {direction} edge (over={over:.1f}px)"
+
+        marker_colour = PIXEL_TL if direction == "bottom" else PIXEL_BL
+        marker = bbox_of(image, marker_colour, tolerance=24)
+        assert marker is not None, "corner marker is missing"
+        marker_w = marker[2] - marker[0] + 1
+        marker_h = marker[3] - marker[1] + 1
+        expected = 8.0 * live_scale * pixel_scale
+        print(f"  x={x} {direction} clip={clip_fraction:.2f}: over={over:.0f} scale={live_scale:.2f} marker={marker_w}x{marker_h} expected={expected:.1f}")
+        expect_close(marker_w, expected, 2.5, "marker width")
+        expect_close(marker_h, expected, 2.5, "marker height (content must not stretch)")
+
+    def test_drag_vertical_clip_keeps_uniform_scale(self):
+        """Field content must keep a uniform scale wherever the window is.
+
+        Hyprland renders a transformed window into a source buffer that covers
+        only the part of the window the monitor shows. The transformer has to
+        map that visible slice onto the matching slice of the drawn box. If it
+        stretches the slice over the whole drawn box instead, content grows
+        vertically the further a window is dragged past the top/bottom edge.
+
+        The sweep walks a 40 px grid across the monitor plus exact brackets
+        around each stash/focus horizon, so it covers deep stash, both horizons,
+        the focus band and the screen side edges. Vertical drags clip 40-75%
+        past both edges at every position; windows parked past each side edge at
+        two depths cover the same source-slice mapping horizontally. Fully
+        visible windows are checked at every position as well. A square 8x8
+        corner marker must stay square everywhere.
+        """
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, logical_h = self.session.logical_size()
+        win_w, win_h = 400, 300
+        y = 100
+
+        # Yellow-band layout: wide stash bands and a narrow focus band, so the
+        # sweep reaches deep into both stashes and both horizons. edge 0.6 keeps
+        # the corner marker large enough to measure at the deepest position.
+        band_left, band_center = 0.4, 0.2
+        left_horizon = logical_w * band_left
+        right_horizon = logical_w * (band_left + band_center)
+        positions = list(range(0, logical_w - win_w + 1, 40))
+        for x in (
+            int(left_horizon) - 212,
+            int(left_horizon) - 200,
+            int(left_horizon) - 188,
+            int(right_horizon) - 212,
+            int(right_horizon) - 200,
+            int(right_horizon) - 188,
+        ):
+            if 0 <= x <= logical_w - win_w and x not in positions:
+                positions.append(x)
+        positions.sort()
+        fractions = (0.4, 0.55, 0.75)
+
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        try:
+            config_path.write_text(
+                f"[field]\nband_left = {band_left}\nband_center = {band_center}\nband_right = {band_left}\nedge_scale = 0.6\n"
+            )
+            self._wait_for_config("edge=0.600")
+
+            self.session.place(address, positions[0], y, win_w, win_h)
+            self.settle(0.35)
+            reference, _ = self.screenshot("drag-clip-reference")
+            pixel_scale = reference.width / logical_w
+
+            problems = []
+
+            # Fully visible positions: middle, focus, horizons and side edges.
+            for x in positions:
+                try:
+                    self._check_visible_case(address, x, y, win_w, win_h, pixel_scale)
+                except (AssertionError, HarnessError) as exc:
+                    problems.append(f"static x={x}: {exc}")
+                    print(f"FAIL static x={x}: {exc}")
+
+            # Partly off each side edge: the source slice is clipped in x.
+            for x in (-100, -200, logical_w - 300, logical_w - 200):
+                try:
+                    self._check_side_clip_case(address, x, logical_w, y, win_w, win_h, pixel_scale)
+                except (AssertionError, HarnessError) as exc:
+                    problems.append(f"side x={x}: {exc}")
+                    print(f"FAIL side x={x}: {exc}")
+
+            for index, x in enumerate(positions):
+                for direction in ("bottom", "top"):
+                    fraction = fractions[(index + (1 if direction == "top" else 0)) % len(fractions)]
+                    try:
+                        self._check_vertical_clip_case(address, x, y, win_w, win_h, logical_h, direction, fraction, pixel_scale)
+                    except (AssertionError, HarnessError) as exc:
+                        problems.append(f"x={x} {direction} clip={fraction:.2f}: {exc}")
+                        print(f"FAIL case x={x} {direction} clip={fraction:.2f}: {exc}")
+
+            assert not problems, "clipping distorted the field content:\n" + "\n".join(problems)
+        finally:
+            config_path.unlink(missing_ok=True)
+            deadline = time.monotonic() + 4.0
+            while "edge=0.111" not in self.config_line():
+                if time.monotonic() > deadline:
+                    break
+                self.session.poke_clients()
+                time.sleep(0.15)
+            self.session.place(address, 200, 200, 400, 300)
+            self.settle(0.4)
+
     def test_unload(self):
         self.ensure_client()
         address = self.client["address"]
@@ -793,9 +1571,17 @@ def main():
             ("popup-csd", tests.test_popup_csd_anchor),
             ("window-capture", tests.test_window_capture_full_res),
             ("dead-area", tests.test_dead_area_fallthrough),
+            ("exposed-lower", tests.test_exposed_lower_window_receives_click),
+            ("exposed-two-dead", tests.test_exposed_lower_window_between_two_dead_areas),
             ("resize", tests.test_drawn_corner_resize),
             ("super-click", tests.test_super_click_no_jump),
             ("fast-drag", tests.test_fast_drag_settles),
+            ("widget-switch", tests.test_widget_switch),
+            ("drag-clip", tests.test_drag_vertical_clip_keeps_uniform_scale),
+            ("layer-edge", tests.test_tiled_scope_keeps_layers_at_the_edge),
+            ("clamp-reserved", tests.test_clamp_stops_at_reserved_edge),
+            ("clamp-overflow", tests.test_clamp_drawn_box_does_not_overflow),
+            ("clamp-wide-pin", tests.test_clamp_pins_wide_window),
             ("unload", tests.test_unload),
         ]
 

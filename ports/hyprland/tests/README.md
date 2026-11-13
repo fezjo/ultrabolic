@@ -31,6 +31,11 @@ the master session.
   window; CSD geometry inset is covered
 - Super+click with no movement changes nothing
 - fast drag is the right size while held, not only after release
+- the drawn content keeps a uniform scale at every band position: a 40 px grid
+  across the monitor with exact brackets around both stash/focus horizons, so
+  the middle, deep stash, horizons and side edges are all covered; windows
+  parked 33-121 px past each side edge; and windows dragged 40-75% past the
+  top/bottom edge at every position
 - drawing the corner/edge of a scaled window resizes it, with the drawn edge
   tracking the pointer
 - window capture (`ext-image-copy-capture`) returns the pristine 400×300
