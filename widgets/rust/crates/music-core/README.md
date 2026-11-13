@@ -4,9 +4,8 @@ Provider-agnostic MPRIS now-playing backend for Ultrabolic. It is pure data plus
 D-Bus: **no GTK, Cairo, Pango or any other UI dependency**.
 
 The model is generic on purpose. Spotify is not special: Firefox, Chromium, VLC,
-mpv, Rhythmbox and any other MPRIS v2 player produce the same shape. A future
-GTK4 or Pango frontend renders the data; this crate never draws and never opens
-a window.
+mpv, Rhythmbox and any other MPRIS v2 player produce the same shape. A GTK4
+frontend renders the data; this crate never draws and never opens a window.
 
 ## Layout
 
@@ -19,6 +18,7 @@ crates/music-core/
                         PlayerState, NowPlaying (all serde)
   src/mpris.rs          MprisSource: discovery, properties, metadata, controls
   src/selection.rs      override/playing/Spotify/bus-name selection policy
+  src/stream_volume.rs  pactl fallback for read-only MPRIS volume (Amberol)
   src/bin/music-dump.rs CLI for inspection and one-shot actions
 ```
 
@@ -45,7 +45,7 @@ ProviderInfo { bus_name, identity, desktop_entry, key }
 Track { title, artists: Vec<String>, album, art_url, duration, id }
 PlaybackStatus { Playing, Paused, Stopped, Unknown }
 Capabilities { play, pause, next, previous, control, seek }
-PlayerState { provider, status, track, position, capabilities }
+PlayerState { provider, status, track, position, volume, capabilities }
 NowPlaying::Available(PlayerState)
 NowPlaying::Unavailable { reason, provider }
 ```
@@ -53,6 +53,9 @@ NowPlaying::Unavailable { reason, provider }
 - MPRIS microseconds are converted to `f64` seconds in the public model.
 - `position` is `None` when the player cannot report it, and is clamped to the
   track duration when one exists.
+- `volume` is the MPRIS player volume clamped to `0.0..=1.0`, or `None` when the
+  player does not publish `Volume`. Players whose MPRIS property is read-only
+  report their PipeWire stream volume instead.
 - `Track::artists_display()` joins artists for single-line labels.
 - `PlayerState::progress()` returns a clamped `0.0..=1.0` fraction or `None`.
 - `format_time(Option<f64>)` / `format_seconds(f64)` render `m:ss` or `h:mm:ss`
@@ -73,6 +76,8 @@ let snapshot = source.snapshot();          // never panics on missing players
 let _ = source.previous();                 // Result<(), MusicError>
 let _ = source.play_pause();
 let _ = source.next();
+let _ = source.seek(42.0);                // seconds
+let _ = source.set_volume(0.65);           // 0.0..=1.0
 ```
 
 Every call rediscovers players, so a player that exits, restarts or changes its
@@ -83,6 +88,11 @@ action is not available, and a D-Bus error if the player disappears mid-call.
 need an error dialog for "Spotify is not running" or "no session bus".
 
 ## Selection policy
+
+`set_target_pid(Some(pid))` binds the source to the player owned by that
+process. With an override it only narrows the choice between instances that
+match the override. Without one, a missing bus owner reports
+`Unavailable` instead of following another player.
 
 1. `MprisSource::with_player_override(...)` / `set_player_override(...)`
    (CLI `--player`, environment `MUSIC_PLAYER`). Matches an exact bus name, a
@@ -100,7 +110,7 @@ None of the rules require Spotify to exist.
 
 - Bus names: `org.mpris.MediaPlayer2.*`, object path
   `/org/mpris/MediaPlayer2`.
-- Reads `PlaybackStatus`, `Metadata`, `Position`, `CanControl`, `CanPlay`,
+- Reads `PlaybackStatus`, `Metadata`, `Position`, `Volume`, `CanControl`, `CanPlay`,
   `CanPause`, `CanGoNext`, `CanGoPrevious`, `CanSeek`; also reads `Identity` and
   `DesktopEntry` from the root interface when available.
 - Metadata: `xesam:title`, `xesam:artist` (array or single string),
@@ -109,6 +119,8 @@ None of the rules require Spotify to exist.
 - Controls call `PlayPause`, `Next`, `Previous` on the Player interface after
   checking the relevant capability. `CanControl` is exposed but not used as a
   gate because players implement it inconsistently.
+- Seeking uses `SetPosition` with the reported `mpris:trackid`; if the id is not
+  a valid object path or `SetPosition` fails, it falls back to a relative `Seek`.
 
 ## CLI
 
@@ -145,6 +157,7 @@ Example (redacted):
       "id": "/com/spotify/track/..."
     },
     "position": 47.25,
+    "volume": 0.72,
     "capabilities": {
       "play": true, "pause": true, "next": true,
       "previous": true, "control": true, "seek": true
@@ -161,44 +174,41 @@ Unit tests need no player and no session bus:
 - provider key normalization from bus names;
 - selection policy (playing vs Spotify tie-break vs sorted fallback, overrides);
 - duration/position formatting and clamping;
+- seek target clamping and demo position updates;
+- volume clamping and round-trip;
 - `Unavailable` JSON shape and `PlayerState` round-trip.
 
 ```bash
-cd widgets/rust/crates/music-core
-cargo build
-cargo test
-cargo clippy --all-targets
-cargo fmt -- --check
+# from widgets/rust
+cargo test -p music-core
+cargo clippy -p music-core --all-targets
+cargo fmt --all -- --check
 ```
 
-The crate has its own `[workspace]` table and its own `Cargo.lock` while it is
-standalone, so the root workspace build is not affected. `target/` is ignored
-locally.
+The crate is a member of the `widgets/rust` workspace; the root `Cargo.lock`
+owns dependency versions. `target/` is ignored by the repository.
 
-## Integrating into the main workspace
+## Frontend
 
-After the terminal optimization work is merged:
-
-1. Delete the `[workspace]` table from `crates/music-core/Cargo.toml` (a member
-   must not be its own workspace root).
-2. Add `"crates/music-core"` to the root `members` list.
-3. Optionally move `serde`, `serde_json`, `pollster` and `zbus` into
-   `[workspace.dependencies]` and use `serde.workspace = true` etc.
-4. Delete the crate-local `Cargo.lock`; the root lockfile takes over.
-5. Build the new frontend crate against `music-core`; do not add GTK to
-   `music-core`.
+[`music-gtk`](../music-gtk/README.md) is the GTK4 frontend. It owns artwork
+download/caching, generates a fallback cover when a track has no art, and polls
+`snapshot()` on a worker thread every 500 ms. Rendering it does not add GTK to
+this crate.
 
 ## Limitations
 
-- **Artwork**: only the URL is exposed. Downloading, caching and image format
-  sniffing belong to the frontend; `artwork_cache_key` is just a stable naming
-  helper.
+- **Artwork**: only the URL is exposed. `music-gtk` downloads and caches it;
+  `artwork_cache_key` is just a stable naming helper.
 - **Polling**: there is no `PropertiesChanged`/`NameOwnerChanged` subscription.
   A frontend polls `snapshot()` (the old Python widget used 1 Hz). This keeps the
   API synchronous and avoids a second event loop, at the cost of freshness and
   a few D-Bus calls per tick. Selection changes are picked up on the next call.
 - **Position**: `GetAll` often omits it, so the backend falls back to an extra
   `Get` per snapshot. Some players only update position at coarse intervals.
+- **Volume**: a player that does not publish `Volume` reports `None`; the card
+  hides its speaker button. Amberol's MPRIS property is read-only, so its
+  PipeWire stream volume is used instead. A player that publishes the property
+  can still reject a write, which is returned as `MusicError::Dbus`.
 - **Player quirks**: `playerctld` is treated like any other MPRIS player and can
   appear as the selected provider. Firefox/Chromium may leave a stale bus name
   briefly after the media tab closes; the next snapshot drops it when the name

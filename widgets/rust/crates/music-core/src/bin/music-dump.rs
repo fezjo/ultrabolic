@@ -94,6 +94,10 @@ fn print_human(snapshot: &NowPlaying) {
             let position = music_core::format_time(state.position);
             let duration = music_core::format_time(state.track.duration);
             println!("time: {position} / {duration}");
+            match state.volume {
+                Some(volume) => println!("volume: {:.0}%", volume * 100.0),
+                None => println!("volume: unavailable"),
+            }
             if let Some(art_url) = &state.track.art_url {
                 println!("art: {art_url}");
             }

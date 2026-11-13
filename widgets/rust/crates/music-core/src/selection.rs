@@ -13,7 +13,7 @@
 use std::fmt;
 
 use crate::model::PlaybackStatus;
-use crate::provider_key;
+use crate::provider_key_for;
 
 /// A player discovered on the bus, before its full state is needed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,8 +31,8 @@ impl Candidate {
         status: PlaybackStatus,
     ) -> Self {
         let bus_name = bus_name.into();
-        let key = provider_key(&bus_name);
         let identity = identity.into();
+        let key = provider_key_for(&bus_name, &identity);
         Self {
             bus_name,
             identity,
@@ -112,6 +112,36 @@ pub fn select_provider<'a>(
     }
 
     Ok(sorted.first().copied())
+}
+
+/// Select within an explicit provider query, preferring `preferred_bus` when
+/// it is one of the matches. A card launched with an override never moves to a
+/// different provider, even when that provider is the one currently playing.
+pub fn select_for_override<'a>(
+    candidates: &'a [Candidate],
+    query: &str,
+    preferred_bus: Option<&str>,
+) -> Result<Option<&'a Candidate>, SelectionError> {
+    let mut matched: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|candidate| candidate_matches(candidate, query))
+        .collect();
+    matched.sort_by(|left, right| left.bus_name.cmp(&right.bus_name));
+    if let Some(preferred) = preferred_bus {
+        if let Some(candidate) = matched
+            .iter()
+            .copied()
+            .find(|candidate| candidate.bus_name == preferred)
+        {
+            return Ok(Some(candidate));
+        }
+    }
+    match matched.first().copied() {
+        Some(candidate) => Ok(Some(candidate)),
+        None => Err(SelectionError::NoMatch {
+            query: query.to_string(),
+        }),
+    }
 }
 
 fn candidate_matches(candidate: &Candidate, query: &str) -> bool {
@@ -216,6 +246,41 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(selected.key, "vlc");
+    }
+
+    #[test]
+    fn override_ignores_a_playing_other_provider() {
+        let candidates = vec![
+            candidate("spotify", "Spotify", PlaybackStatus::Paused),
+            candidate("firefox", "Firefox", PlaybackStatus::Playing),
+        ];
+        let selected = select_for_override(&candidates, "spotify", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.key, "spotify");
+    }
+
+    #[test]
+    fn target_bus_disambiguates_the_same_provider() {
+        let candidates = vec![
+            candidate("spotify", "Spotify", PlaybackStatus::Playing),
+            Candidate::new(
+                "org.mpris.MediaPlayer2.spotify.instance2",
+                "Spotify",
+                PlaybackStatus::Paused,
+            ),
+        ];
+        let selected = select_for_override(
+            &candidates,
+            "spotify",
+            Some("org.mpris.MediaPlayer2.spotify.instance2"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            selected.bus_name,
+            "org.mpris.MediaPlayer2.spotify.instance2"
+        );
     }
 
     #[test]

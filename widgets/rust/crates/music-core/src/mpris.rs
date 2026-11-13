@@ -6,16 +6,17 @@
 //! keeps the backend safe for a 1 Hz frontend tick and for one-shot CLI use.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zbus::connection::Builder;
 use zbus::fdo::{DBusProxy, PropertiesProxy};
-use zbus::names::InterfaceName;
+use zbus::names::{BusName, InterfaceName};
 use zbus::proxy::CacheProperties;
 use zbus::{Array, Connection, ObjectPath, OwnedVariant, Proxy, Signature, Variant};
 
 use crate::model::{Capabilities, NowPlaying, PlaybackStatus, PlayerState, ProviderInfo, Track};
-use crate::selection::{select_provider, Candidate, SelectionError};
+use crate::selection::{select_for_override, select_provider, Candidate, SelectionError};
+use crate::stream_volume;
 use crate::{MusicError, MusicSource, MPRIS_PATH, MPRIS_PREFIX};
 
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
@@ -30,7 +31,12 @@ const METHOD_TIMEOUT: Duration = Duration::from_millis(800);
 #[derive(Default)]
 pub struct MprisSource {
     player_override: Option<String>,
+    target_pid: Option<u32>,
     connection: Option<Connection>,
+    stream_pid: Option<u32>,
+    stream_index: Option<u32>,
+    stream_value: Option<f64>,
+    stream_checked: Option<Instant>,
 }
 
 impl MprisSource {
@@ -44,8 +50,19 @@ impl MprisSource {
     pub fn with_player_override(player: impl Into<String>) -> Self {
         Self {
             player_override: Some(player.into()),
+            target_pid: None,
             connection: None,
+            stream_pid: None,
+            stream_index: None,
+            stream_value: None,
+            stream_checked: None,
         }
+    }
+
+    /// Bind selection to the MPRIS player owned by this process. This keeps a
+    /// widget launched for one application from following another player.
+    pub fn set_target_pid(&mut self, pid: Option<u32>) {
+        self.target_pid = pid;
     }
 
     /// Replace the explicit override. Empty strings are treated as no override.
@@ -57,6 +74,70 @@ impl MprisSource {
 
     pub fn player_override(&self) -> Option<&str> {
         self.player_override.as_deref()
+    }
+
+    /// Cached PipeWire stream volume for players whose MPRIS property lies.
+    /// The index is refreshed at most every ten seconds, not on every poll.
+    fn stream_volume(&mut self, pid: Option<u32>) -> Option<f64> {
+        let pid = pid?;
+        let stale = self
+            .stream_checked
+            .map(|at| at.elapsed() >= Duration::from_secs(10))
+            .unwrap_or(true);
+        if self.stream_pid != Some(pid) || stale {
+            self.stream_pid = Some(pid);
+            self.stream_checked = Some(Instant::now());
+            match stream_volume::find(pid) {
+                Some(stream) => {
+                    self.stream_index = Some(stream.index);
+                    self.stream_value = Some(stream.volume);
+                }
+                None => {
+                    self.stream_index = None;
+                    self.stream_value = None;
+                }
+            }
+        }
+        self.stream_value
+    }
+
+    fn set_stream_volume(&mut self, pid: Option<u32>, volume: f64) -> Result<(), MusicError> {
+        let pid = pid.ok_or(MusicError::UnsupportedAction {
+            action: "set-volume",
+        })?;
+        let index = if self.stream_pid == Some(pid) {
+            self.stream_index
+        } else {
+            None
+        }
+        .or_else(|| stream_volume::find(pid).map(|stream| stream.index))
+        .ok_or(MusicError::UnsupportedAction {
+            action: "set-volume",
+        })?;
+        self.stream_pid = Some(pid);
+        match stream_volume::write(index, volume) {
+            Ok(()) => {
+                self.stream_index = Some(index);
+                self.stream_value = Some(volume);
+                self.stream_checked = Some(Instant::now());
+                Ok(())
+            }
+            // Amberol creates a new stream per playback session, so the cached
+            // index can be gone. Look the process up again and retry once.
+            Err(error) => {
+                let Some(fresh) = stream_volume::find(pid) else {
+                    self.stream_index = None;
+                    self.stream_value = None;
+                    self.stream_checked = Some(Instant::now());
+                    return Err(error);
+                };
+                stream_volume::write(fresh.index, volume)?;
+                self.stream_index = Some(fresh.index);
+                self.stream_value = Some(volume);
+                self.stream_checked = Some(Instant::now());
+                Ok(())
+            }
+        }
     }
 
     fn connection(&mut self) -> Result<Connection, MusicError> {
@@ -99,18 +180,49 @@ impl MprisSource {
             .iter()
             .map(|player| player.candidate.clone())
             .collect();
-        let selected_bus_name = match select_provider(&candidates, self.player_override.as_deref())
-        {
-            Ok(Some(candidate)) => candidate.bus_name.clone(),
-            Ok(None) => {
-                return Err(MusicError::Unavailable(
-                    "no MPRIS player could be selected".into(),
-                ));
+        let target_bus_name = self.target_pid.and_then(|pid| {
+            let bus = block_on(DBusProxy::new(&connection)).ok()?;
+            players.iter().find_map(|player| {
+                let name = BusName::try_from(player.candidate.bus_name.as_str()).ok()?;
+                let owner = block_on(bus.get_connection_unix_process_id(name)).ok()?;
+                (owner == pid).then(|| player.candidate.bus_name.clone())
+            })
+        });
+        let selected_bus_name = if let Some(query) = self.player_override.clone() {
+            match select_for_override(&candidates, &query, target_bus_name.as_deref()) {
+                Ok(Some(candidate)) => candidate.bus_name.clone(),
+                Ok(None) => {
+                    return Err(MusicError::Unavailable(
+                        "no MPRIS player could be selected".into(),
+                    ));
+                }
+                Err(SelectionError::NoMatch { query }) => {
+                    return Err(MusicError::Unavailable(format!(
+                        "no MPRIS player matches '{query}'"
+                    )));
+                }
             }
-            Err(SelectionError::NoMatch { query }) => {
-                return Err(MusicError::Unavailable(format!(
-                    "no MPRIS player matches '{query}'"
-                )));
+        } else if self.target_pid.is_some() {
+            // A card bound to one process must not follow another player when
+            // that process has no MPRIS name (restart, proxy, crash).
+            target_bus_name.ok_or_else(|| {
+                MusicError::Unavailable(
+                    "the player owned by the target process is not on the bus".into(),
+                )
+            })?
+        } else {
+            match select_provider(&candidates, None) {
+                Ok(Some(candidate)) => candidate.bus_name.clone(),
+                Ok(None) => {
+                    return Err(MusicError::Unavailable(
+                        "no MPRIS player could be selected".into(),
+                    ));
+                }
+                Err(SelectionError::NoMatch { query }) => {
+                    return Err(MusicError::Unavailable(format!(
+                        "no MPRIS player matches '{query}'"
+                    )));
+                }
             }
         };
 
@@ -123,13 +235,21 @@ impl MprisSource {
                 ))
             })?;
 
+        let owner_pid = BusName::try_from(selected.candidate.bus_name.as_str())
+            .ok()
+            .and_then(|name| {
+                let bus = block_on(DBusProxy::new(&connection)).ok()?;
+                block_on(bus.get_connection_unix_process_id(name)).ok()
+            });
         Ok(ResolvedPlayer {
             bus_name: selected.candidate.bus_name,
+            owner_pid,
             state: PlayerState {
                 provider: selected.provider,
                 status: selected.status,
                 track: selected.track,
                 position: selected.position,
+                volume: selected.volume,
                 capabilities: selected.capabilities,
             },
         })
@@ -171,7 +291,13 @@ impl MprisSource {
 impl MusicSource for MprisSource {
     fn snapshot(&mut self) -> NowPlaying {
         match self.resolve() {
-            Ok(resolved) => NowPlaying::Available(resolved.state),
+            Ok(resolved) => {
+                let mut state = resolved.state;
+                if player_needs_stream_volume(&state.provider) {
+                    state.volume = self.stream_volume(resolved.owner_pid);
+                }
+                NowPlaying::Available(state)
+            }
             Err(error) => NowPlaying::unavailable(error.to_string()),
         }
     }
@@ -187,10 +313,93 @@ impl MusicSource for MprisSource {
     fn next(&mut self) -> Result<(), MusicError> {
         self.perform(Action::Next)
     }
+
+    fn set_volume(&mut self, volume: f64) -> Result<(), MusicError> {
+        let resolved = self.resolve()?;
+        let volume = volume.clamp(0.0, 1.0);
+        if !volume.is_finite() {
+            return Err(MusicError::Dbus("player reported an invalid volume".into()));
+        }
+        if player_needs_stream_volume(&resolved.state.provider) {
+            return self.set_stream_volume(resolved.owner_pid, volume);
+        }
+        if resolved.state.volume.is_none() {
+            return Err(MusicError::UnsupportedAction {
+                action: "set-volume",
+            });
+        }
+        let connection = self.connection()?;
+        let properties = block_on(
+            PropertiesProxy::builder(&connection)
+                .destination(resolved.bus_name.as_str())
+                .path(MPRIS_PATH)
+                .cache_properties(CacheProperties::No)
+                .build(),
+        )
+        .map_err(|error| MusicError::Dbus(error.to_string()))?;
+
+        let value = Variant::from(volume);
+        block_on(properties.set(interface_name(PLAYER_IFACE), "Volume", &value))
+            .map_err(|error| MusicError::Dbus(error.to_string()))
+    }
+
+    fn seek(&mut self, position: f64) -> Result<(), MusicError> {
+        let resolved = self.resolve()?;
+        let state = &resolved.state;
+        if !state.capabilities.seek {
+            return Err(MusicError::UnsupportedAction { action: "seek" });
+        }
+
+        let target = match state.track.duration {
+            Some(duration) if duration.is_finite() && duration > 0.0 => {
+                position.clamp(0.0, duration)
+            }
+            _ => position.max(0.0),
+        };
+        let target_micros = (target * 1_000_000.0).round() as i64;
+        let connection = self.connection()?;
+        let player = block_on(
+            zbus::proxy::Builder::<Proxy>::new(&connection)
+                .destination(resolved.bus_name.as_str())
+                .path(MPRIS_PATH)
+                .interface(PLAYER_IFACE)
+                .cache_properties(CacheProperties::No)
+                .build(),
+        )
+        .map_err(|error| MusicError::Dbus(error.to_string()))?;
+
+        // `SetPosition` is exact and preserves the track id. Some players omit
+        // or misformat `mpris:trackid`, so fall back to a relative `Seek`.
+        if let Some(path) = state
+            .track
+            .id
+            .as_deref()
+            .and_then(|id| ObjectPath::try_from(id).ok())
+        {
+            if block_on(player.call_method("SetPosition", &(path, target_micros))).is_ok() {
+                return Ok(());
+            }
+        }
+
+        let Some(current) = state.position else {
+            return Err(MusicError::UnsupportedAction { action: "seek" });
+        };
+        let offset = ((target - current) * 1_000_000.0).round() as i64;
+        block_on(player.call_method("Seek", &(offset,)))
+            .map(|_| ())
+            .map_err(|error| MusicError::Dbus(error.to_string()))
+    }
+}
+
+fn player_needs_stream_volume(provider: &ProviderInfo) -> bool {
+    // Amberol accepts Set Volume and keeps reporting 1.0; its audio stream is
+    // the only value that takes effect.
+    provider.key == "amberol"
 }
 
 struct ResolvedPlayer {
     bus_name: String,
+    owner_pid: Option<u32>,
     state: PlayerState,
 }
 
@@ -200,6 +409,7 @@ struct CandidateData {
     status: PlaybackStatus,
     track: Track,
     position: Option<f64>,
+    volume: Option<f64>,
     capabilities: Capabilities,
 }
 
@@ -288,6 +498,16 @@ fn read_candidate(connection: &Connection, bus_name: &str) -> Option<CandidateDa
                 .and_then(|value| number_from_variant(&value))
         });
     let position = position_micros.and_then(|micros| position_seconds(micros, track.duration));
+    let volume = player
+        .get("Volume")
+        .and_then(number_from_variant)
+        .or_else(|| {
+            block_on(properties.get(interface_name(PLAYER_IFACE), "Volume"))
+                .ok()
+                .and_then(|value| number_from_variant(&value))
+        })
+        .map(|volume| volume.clamp(0.0, 1.0))
+        .filter(|volume| volume.is_finite());
 
     let capabilities = capabilities_from(&player);
 
@@ -297,6 +517,7 @@ fn read_candidate(connection: &Connection, bus_name: &str) -> Option<CandidateDa
         status,
         track,
         position,
+        volume,
         capabilities,
     })
 }

@@ -29,11 +29,12 @@ impl ProviderInfo {
         desktop_entry: Option<String>,
     ) -> Self {
         let bus_name = bus_name.into();
-        let key = crate::provider_key(&bus_name);
+        let raw_key = crate::provider_key(&bus_name);
         let identity = identity
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| key.clone());
+            .unwrap_or_else(|| raw_key.clone());
+        let key = crate::provider_key_for(&bus_name, &identity);
         let desktop_entry = desktop_entry
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
@@ -150,6 +151,9 @@ pub struct PlayerState {
     pub track: Track,
     /// Position in seconds, when known. Clamped to the track duration.
     pub position: Option<f64>,
+    /// Player volume in `0.0..=1.0`, when the player reports it.
+    #[serde(default)]
+    pub volume: Option<f64>,
     pub capabilities: Capabilities,
 }
 
@@ -267,6 +271,7 @@ mod tests {
                 ..Track::default()
             },
             position: Some(50.0),
+            volume: None,
             capabilities: Capabilities::default(),
         };
         assert_eq!(state.progress(), Some(0.25));
@@ -319,6 +324,7 @@ mod tests {
                 id: Some("/org/mpris/MediaPlayer2/Track/1".into()),
             },
             position: Some(12.0),
+            volume: Some(0.64),
             capabilities: Capabilities {
                 play: true,
                 pause: true,

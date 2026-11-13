@@ -1,7 +1,7 @@
 //! Provider-agnostic music backend for the Ultrabolic now-playing widget.
 //!
 //! This crate contains **no UI code**: no GTK, no Cairo, no Pango. It reads MPRIS
-//! over D-Bus and returns plain Rust data that either a GTK4 or a Pango frontend
+//! over D-Bus and returns plain Rust data that a GTK4 frontend
 //! can render. The public API is synchronous; every D-Bus call is bounded by a
 //! short timeout so a frontend can call [`MusicSource::snapshot`] from its own
 //! tick without owning an async runtime.
@@ -21,6 +21,7 @@
 pub mod model;
 pub mod mpris;
 pub mod selection;
+pub mod stream_volume;
 
 pub use model::{Capabilities, NowPlaying, PlaybackStatus, PlayerState, ProviderInfo, Track};
 pub use mpris::MprisSource;
@@ -67,7 +68,7 @@ impl std::error::Error for MusicError {}
 /// Implementations may cache a bus connection internally. Player discovery and
 /// selection happen on every call, so a player that exits or changes owner is
 /// picked up by the next snapshot without any signal subscription.
-pub trait MusicSource {
+pub trait MusicSource: Send {
     /// Read the current state and select a provider if one is available.
     fn snapshot(&mut self) -> NowPlaying;
     /// Ask the selected player to go to the previous track.
@@ -76,6 +77,10 @@ pub trait MusicSource {
     fn play_pause(&mut self) -> Result<(), MusicError>;
     /// Ask the selected player to go to the next track.
     fn next(&mut self) -> Result<(), MusicError>;
+    /// Seek the selected player to `position` seconds.
+    fn seek(&mut self, position: f64) -> Result<(), MusicError>;
+    /// Set the selected player's volume in `0.0..=1.0`.
+    fn set_volume(&mut self, volume: f64) -> Result<(), MusicError>;
 }
 
 /// Normalize a provider key from an MPRIS bus name.
@@ -93,8 +98,27 @@ pub fn provider_key(bus_name: &str) -> String {
         .unwrap_or(trimmed);
 
     let first_segment = suffix.split(['.', ':']).next().unwrap_or_default();
+    normalize_key(first_segment)
+}
+
+/// Provider key that uses the published identity when the bus name starts with
+/// a reverse-DNS namespace (`io.bassi.Amberol`) instead of a player name.
+pub fn provider_key_for(bus_name: &str, identity: &str) -> String {
+    let key = provider_key(bus_name);
+    if key.len() > 2 && !matches!(key.as_str(), "com" | "org" | "net" | "io" | "app" | "dev") {
+        return key;
+    }
+    let identity_key = normalize_key(identity);
+    if identity_key.is_empty() {
+        key
+    } else {
+        identity_key
+    }
+}
+
+fn normalize_key(value: &str) -> String {
     let mut key = String::new();
-    for character in first_segment.chars() {
+    for character in value.chars() {
         if character.is_ascii_alphanumeric() {
             key.push(character.to_ascii_lowercase());
         } else if matches!(character, '_' | '-') && !key.is_empty() {
@@ -104,7 +128,6 @@ pub fn provider_key(bus_name: &str) -> String {
     while key.ends_with(['_', '-']) {
         key.pop();
     }
-
     if key.is_empty() {
         "unknown".to_string()
     } else {
@@ -182,6 +205,18 @@ mod tests {
         assert_eq!(
             provider_key("org.mpris.MediaPlayer2.weird name!"),
             "weirdname"
+        );
+    }
+
+    #[test]
+    fn provider_keys_use_identity_for_reverse_dns_names() {
+        assert_eq!(
+            provider_key_for("org.mpris.MediaPlayer2.io.bassi.Amberol", "Amberol"),
+            "amberol"
+        );
+        assert_eq!(
+            provider_key_for("org.mpris.MediaPlayer2.spotify", "Spotify"),
+            "spotify"
         );
     }
 
