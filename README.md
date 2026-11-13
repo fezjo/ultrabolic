@@ -94,3 +94,12 @@ the same field constants are used by every port.
 field, the warped grid, iso-scale contours, a ruler and three draggable proxy
 windows. Keys: `H` panel, `W` wallpaper, `P` export PNG, `F` fullscreen,
 `R` reset.
+
+## License
+
+Ultrabolic is licensed under the **GNU GPL, version 3 or later**
+(GPL-3.0-or-later). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+Exception: [`ports/umbriel/0001-ultrabolic-layout-mode.patch`](ports/umbriel/0001-ultrabolic-layout-mode.patch)
+is MIT ([ports/umbriel/LICENSE](ports/umbriel/LICENSE)) so it stays upstreamable
+to Umbriel. Everything else is GPL-3.0-or-later.

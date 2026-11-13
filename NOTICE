@@ -1,0 +1,49 @@
+ultrabolic
+Copyright (C) 2026 Jozef Číž
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+The full licence text is in LICENSE.
+
+Exception
+---------
+
+ports/umbriel/0001-ultrabolic-layout-mode.patch is licensed under the MIT
+License (see ports/umbriel/LICENSE) so that it can be contributed upstream to
+Umbriel, which is MIT-licensed. Every other file in this repository is covered
+by the GNU GPL version 3 or later.
+
+Third-party components
+----------------------
+
+This project builds against, patches, or takes design/source patterns from the
+following works. Their licences apply to their own code; nothing here changes
+the licence of this project.
+
+- Hyprland (https://github.com/hyprwm/Hyprland) — BSD-3-Clause. The plugin in
+  ports/hyprland builds against Hyprland's headers and plugin API.
+- KWin / KDE Plasma (https://invent.kde.org/plasma/kwin) — GPL-2.0-or-later.
+  The effect in ports/kde links against KWin's public effect and input-filter
+  APIs, so the combined work must be GPL-compatible. KWin is GPL-2.0-or-later,
+  and this repository is distributed under GPL-3.0-or-later, which satisfies
+  that.
+- Umbriel (https://github.com/noctalia-dev/umbriel) — MIT. The patch in
+  ports/umbriel applies to Umbriel's source tree.
+- kwin-canvas (https://github.com/aaronsb/kwin-canvas) — GPL-2.0-or-later.
+  Reviewed as a reference for the input-filter order and seat delivery pattern
+  in ports/kde; no code was copied.
+- spotify-widget (https://github.com/gustavogamarra95/spotify-widget) — MIT.
+  Reviewed as a design reference for the widgets/ Spotify proof of concept; no
+  code or assets were copied.
+- Wayland protocol XML in common/test-client/protocols/ — MIT, from
+  wayland-protocols and wlr-protocols.
