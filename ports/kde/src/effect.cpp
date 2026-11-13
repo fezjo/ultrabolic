@@ -775,7 +775,22 @@ double UltrabolicEffect::scaleFor(Window *window) const
         return 1.0;
     }
     const RectF box = window->visibleGeometry();
-    return scaleAt(box.center().x() - output->geometry().x(), output->geometry().width(), m_config->config());
+    const double localCentre = box.center().x() - output->geometry().x();
+    const double base = scaleAt(localCentre, output->geometry().width(), m_config->config());
+
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+    const Bands bands = bandsPx(output->geometry().width(), m_config->config());
+    return fitScaleAt(base, localCentre, box.width(),
+                      area.left() - output->geometry().x(),
+                      area.right() - output->geometry().x(),
+                      bands.left > 0.5, bands.right > 0.5,
+                      m_config->config().shape);
 }
 
 double UltrabolicEffect::scaleFor(EffectWindow *window) const
@@ -1330,13 +1345,42 @@ void UltrabolicEffect::updateMove(const QPointF &point, bool snap)
     // Solve the equilibrium exactly on every motion. A rate limiter made a fast
     // drag that stopped before the next frame visibly lag behind, and the
     // compositor may not paint again while the pointer is still.
-    const double target = std::clamp(solveFieldScale(localX,
-                                                     a,
-                                                     output->geometry().width(),
-                                                     m_config->config(),
-                                                     m_moveScale,
-                                                     stashSide),
-                                     0.0, 1.0);
+    double target = std::clamp(solveFieldScale(localX,
+                                               a,
+                                               output->geometry().width(),
+                                               m_config->config(),
+                                               m_moveScale,
+                                               stashSide),
+                               0.0, 1.0);
+
+    // Apply the same outer-edge fit cap as scaleFor(), so a wide window cannot
+    // be dragged underneath a panel or sidebar. The cap usually needs one or
+    // two fixed-point passes because changing the scale moves the centre.
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+    const Bands bands = bandsPx(output->geometry().width(), m_config->config());
+    for (int iteration = 0; iteration < 4; ++iteration) {
+        const double centreLocal = localX + a * target;
+        const double fitted = fitScaleAt(target,
+                                         centreLocal,
+                                         m_moveExtent.width(),
+                                         area.left() - output->geometry().x(),
+                                         area.right() - output->geometry().x(),
+                                         bands.left > 0.5,
+                                         bands.right > 0.5,
+                                         m_config->config().shape);
+        const bool stable = std::abs(fitted - target) < 1e-9;
+        target = fitted;
+        if (stable) {
+            break;
+        }
+    }
+
     m_moveScale = target >= 0.999 ? 1.0 : target;
     m_moveSide = side;
     setScaleOverride(window, m_moveScale);

@@ -62,6 +62,33 @@ double scaleAt(double x, double width, const Shape &shape)
     return 1.0;
 }
 
+template<typename Shape>
+double minScale(const Shape &shape)
+{
+    return std::min(1.0, std::clamp(shape.edge, 0.02, 1.0));
+}
+
+// Field scale with the outer-edge fit cap. The drawn field box has width
+// `fieldWidth` and is centred on `centreX` (both monitor-local). If it would
+// cross a clamped usable edge, shrink until that outer edge is pinned to the
+// bound. The cap only lowers the scale (never grows a window) and never goes
+// below the minimum field scale.
+template<typename Shape>
+double fitScaleAt(double scale, double centreX, double fieldWidth,
+                  double usableLeft, double usableRight,
+                  bool clampLeft, bool clampRight, const Shape &shape)
+{
+    if (fieldWidth > 0.5) {
+        if (clampLeft) {
+            scale = std::min(scale, 2.0 * (centreX - usableLeft) / fieldWidth);
+        }
+        if (clampRight) {
+            scale = std::min(scale, 2.0 * (usableRight - centreX) / fieldWidth);
+        }
+    }
+    return std::clamp(scale, minScale(shape), 1.0);
+}
+
 // Exact equilibrium scale for a hotspot grab: centre = anchorX + a*s and
 // s = scaleAt(centre). The map can fold, so bracket every root and bisect;
 // pick the root nearest `previous` to keep the branch continuous.

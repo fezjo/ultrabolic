@@ -67,8 +67,15 @@ under “code present, not re-exercised”, not under “done”.
       gaps) instead of the raw output rect, and the horizontal bound is
       computed from the decorated frame box rather than the shadow box. The
       port reserves no space of its own, so nothing is added back. The left and
-      right clamps were exercised; a live panel strut and a crossed-bounds wide
-      window are still unverified.
+      right clamps were exercised.
+- [x] **Usable-edge fit cap.** The shared field math now has `fitScaleAt()`:
+      when a drawn field box would cross a clamped usable edge, the outer edge
+      is pinned to the bound and the scale shrinks (never below the minimum
+      field scale, never growing). `scaleFor()` uses it at rest and `updateMove()`
+      applies the same fixed-point cap during a drag. Verified with a 2000 px
+      window on a 1280 px output: at rest the drawn right edge was inside the
+      output; during a right-edge drag `moveScale` reached the minimum
+      `0.111111` and the drawn box stayed at the edge instead of overflowing.
 - [x] **Drawn box included shadow margins in the clamp.** The clamp now uses
       `frameGeometry()`; `scaleFor()`/`drawnBox()` still use the visible box
       because that is the render anchor.
@@ -180,9 +187,10 @@ under “code present, not re-exercised”, not under “done”.
       to a background layer-shell surface, panel or window behind. When no
       surface exists at all (a bare wallpaper with no desktop surface), the
       event is consumed rather than synthesized into a desktop click.
-- [ ] **Verify release clamp with a panel strut and crossed bounds.** The
-      usable-area clamp is implemented, but the nest has no panel strut; test a
-      wide window whose bounds cross, and a sidebar toggled mid-drag.
+- [ ] **Verify the fit cap with a panel strut and mid-drag reservation.** A
+      crossed-bounds wide window is verified; the nest has no panel strut, so a
+      live sidebar/bar, a changed usable area during a drag, and the port's own
+      tiled reservation still need a live-session pass.
 - [ ] **Verify native-move takeover with CSD clients.** Titlebar SSD drag and
       Esc are re-verified; Pinta (GTK CSD) and keyboard window movement after
       the latest input changes are not.

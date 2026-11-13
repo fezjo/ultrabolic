@@ -159,6 +159,19 @@ int main()
         }
     }
 
+    // The outer-edge fit cap only lowers the scale, pins the drawn box to a
+    // usable edge and never goes below the minimum field scale.
+    CHECK(near(fitScaleAt(0.5, 600.0, 400.0, 0.0, 1280.0, false, false, config.shape), 0.5));
+    CHECK(near(fitScaleAt(0.5, 1200.0, 400.0, 0.0, 1280.0, false, true, config.shape), 0.4));
+    CHECK(near(fitScaleAt(0.5, 80.0, 400.0, 0.0, 1280.0, true, false, config.shape), 0.4));
+    CHECK(near(fitScaleAt(0.9, 300.0, 400.0, 0.0, 1280.0, true, false, config.shape), 0.9));
+    CHECK(near(fitScaleAt(0.2, 600.0, 400.0, 0.0, 1280.0, true, true, config.shape), 0.2));
+    CHECK(near(fitScaleAt(0.5, 1270.0, 400.0, 0.0, 1280.0, false, true, config.shape),
+              minScale(config.shape)));
+    CHECK(near(fitScaleAt(0.5, 1200.0, 400.0, 100.0, 1180.0, false, true, config.shape),
+              minScale(config.shape)));
+    CHECK(near(fitScaleAt(0.5, 200.0, 400.0, 100.0, 1180.0, true, false, config.shape), 0.5));
+
     if (g_failures != 0) {
         std::fprintf(stderr, "%d field-math check(s) failed\n", g_failures);
         return 1;

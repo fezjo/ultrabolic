@@ -12,6 +12,8 @@ struct Config;
 using math::CELL;
 using math::Bands;
 using math::exponent;
+using math::fitScaleAt;
+using math::minScale;
 
 // Band widths in monitor-local pixels, normalised from the configured
 // fractions. If all three fractions are zero, the focus band covers the whole
