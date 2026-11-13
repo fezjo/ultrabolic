@@ -97,8 +97,10 @@ runtime evidence are in [`TODO.md`](TODO.md); the short version:
   wheel now passes through to a shell/window surface behind the scaled window
   (including layer-shell backgrounds and panels); only a point with no surface
   at all remains swallowed.
-- **Benchmark FPS** is still a vsync-capped paint-pass counter; the benchmark
-  was re-run after the render-path changes (`TODO.md` has the numbers).
+- **Benchmark frame time** is still derived from a vsync-capped paint-pass
+  counter; the benchmark now documents this and reports `cpu_ms/frame` as the
+  relative frame-cost metric. A true wall-clock frame-time histogram needs
+  external capture.
 
 ## Disputed finding
 

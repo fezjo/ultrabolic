@@ -265,12 +265,16 @@ touched the same paths, so they are not “done”:
 
 ## Open — tooling / benchmark / tests
 
-- [ ] **Benchmark FPS semantics.** `frameCount` is vsync-capped and counts
-      `paintScreen` passes; document or replace it with a real frame-time metric.
+- [ ] **Benchmark frame-time metric.** `frameCount` is a vsync-capped
+      `paintScreen` counter, so wall-clock FPS is not a render-cost metric. The
+      benchmark now documents this and reports `cpu_ms/frame` (KWin CPU time per
+      painted frame) as the primary relative number. A true frame-time
+      histogram still needs external capture/profiling.
 - [ ] **`tiled_scope` is parsed but unused.** Either implement the focus-band
       reservation or remove the key and the `Config::tiledScope` field.
-- [ ] **Shared field math.** The KDE port now has its own field test, but the
-      math is still duplicated from the Hyprland reference rather than shared.
+- [ ] **Hyprland adoption of the shared field math.** The KDE port now uses
+      `common/field/field_math.h`; the Hyprland copy still needs to switch to it
+      (including the shared exact-root bisection fix).
 
 ## Shared rules
 
