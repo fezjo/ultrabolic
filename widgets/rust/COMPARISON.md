@@ -147,18 +147,22 @@ Both frontends are verified in nested Umbriel:
   480×300 size request: a 160×80 rule presents at 160×110 and stays there after
   hover.
 
-The GTK card treats hover as one transition: the detail block fades in over
-140 ms; on leave it fades out over 110 ms at the expanded size, then the surface
-shrinks in one step. The resize timer does not rebuild CSS for intermediate
-sizes, a 420 ms fallback ends a stuck collapse, and the card only expands after
-real pointer movement so the drag that creates it cannot trigger a hover. The
-render trace for a leave is
+The GTK card treats hover as one transition: the surface animates from the
+compact to the expanded slot over 150 ms while the detail block fades in over
+140 ms; on leave the surface animates back over 150 ms while the details fade
+out over 110 ms. The resize timer does not rebuild CSS for intermediate sizes,
+a 420 ms fallback ends a stuck collapse, and the card only expands after real
+pointer movement so the drag that creates it cannot trigger a hover. The size
+trace for a leave is
 
 ```
-643x570 hovered=true  fade=1.0
-643x570 hovered=true  fade=0.4   (details fading out)
-643x570 hovered=false fade=0.0   (shrink request)
-480x300 hovered=false fade=0.0   (one compact relayout)
+643x570
+622x536
+575x457
+548x413
+501x334
+486x309
+480x300
 ```
 
 so there is no frame with compact metrics on the expanded surface, or hover

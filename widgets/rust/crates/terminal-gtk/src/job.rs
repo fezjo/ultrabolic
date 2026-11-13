@@ -118,7 +118,10 @@ impl JobCard {
         subtitle.set_yalign(0.0);
         subtitle.set_hexpand(true);
         subtitle.set_valign(gtk::Align::Start);
-        subtitle.set_single_line_mode(true);
+        subtitle.set_wrap(true);
+        subtitle.set_wrap_mode(pango::WrapMode::Char);
+        subtitle.set_justify(gtk::Justification::Left);
+        subtitle.set_lines(1);
         subtitle.set_ellipsize(pango::EllipsizeMode::End);
         subtitle.set_visible(false);
         tighten(&subtitle);
@@ -313,6 +316,7 @@ impl JobCard {
         self.name.set_text(&content.name);
         let subtitle = content.subtitle.as_deref().unwrap_or("");
         self.subtitle.set_text(subtitle);
+        self.subtitle.set_lines(theme.subtitle_lines as i32);
         self.subtitle.set_visible(!subtitle.is_empty());
         let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
         self.name_clamp.set_max_width(text_width as i32);

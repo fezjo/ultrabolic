@@ -159,11 +159,11 @@ cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk -- --demo edit
 
 ## Hover transition
 
-GTK fades the detail block in over 140 ms on hover and out over 110 ms on
-leave, then shrinks the surface once. A pointer that merely lands on a newly
-created card does not expand it; the card requires actual movement after a
-short grace period, and it stays invisible until the compositor has applied the
-slot size.
+GTK animates the surface between compact and expanded over 150 ms and fades the
+detail block in over 140 ms on hover, out over 110 ms on leave. A pointer that
+merely lands on a newly created card does not expand it; the card requires
+actual movement after a short grace period, and it stays invisible until the
+compositor has applied the slot size.
 
 ## Music backend
 

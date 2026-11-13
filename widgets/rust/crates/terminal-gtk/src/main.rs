@@ -136,6 +136,8 @@ struct App {
     detail_fade: Cell<f64>,
     /// Cancels an in-flight fade when a new one starts.
     fade_serial: Cell<u64>,
+    /// Cancels an in-flight size animation.
+    size_serial: Cell<u64>,
     last_css: RefCell<String>,
     system_theme: Cell<DesignTheme>,
 }
@@ -185,6 +187,7 @@ impl App {
             settling: Cell::new(false),
             detail_fade: Cell::new(0.0),
             fade_serial: Cell::new(0),
+            size_serial: Cell::new(0),
             last_css: RefCell::new(String::new()),
             system_theme: Cell::new(system_theme),
         }
@@ -250,20 +253,72 @@ impl App {
             self.last_expanded.set(expanded);
             self.hovered.set(true);
             self.desired.set(expanded);
-            self.request_size(expanded);
             if !was_hovered {
                 self.detail_fade.set(0.0);
             }
+            let from = self.actual_size().unwrap_or(base);
             self.render();
             self.fade_details(1.0, 140);
+            self.animate_size(from, expanded, 150, false);
         } else {
-            if !self.hovered.get() && self.detail_fade.get() <= 0.0 {
+            if !self.hovered.get() && !self.settling.get() && self.detail_fade.get() <= 0.0 {
                 return;
             }
-            // Fade the details out first; the surface shrinks once at the end
-            // so there is no clipped intermediate layout.
+            self.hovered.set(false);
+            self.settling.set(true);
+            self.shrink_pending.set(true);
+            let base = self.base.get();
+            self.desired.set(base);
+            let from = self.actual_size().unwrap_or(base);
             self.fade_details(0.0, 110);
+            self.animate_size(from, base, 150, true);
         }
+    }
+
+    /// Animate the surface between two slot sizes. The compositor sees a
+    /// sequence of configure requests, so the card grows or shrinks instead of
+    /// jumping; the details fade at the same time.
+    fn animate_size(
+        self: &Rc<Self>,
+        from: (f64, f64),
+        to: (f64, f64),
+        duration_ms: u64,
+        collapse: bool,
+    ) {
+        let serial = self.size_serial.get() + 1;
+        self.size_serial.set(serial);
+        let steps = (duration_ms / 16).max(2);
+        let step = Cell::new(0u64);
+        let app = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            let Some(app) = app.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if app.size_serial.get() != serial {
+                return glib::ControlFlow::Break;
+            }
+            let done = step.get() + 1;
+            step.set(done);
+            let t = (done as f64 / steps as f64).clamp(0.0, 1.0);
+            let eased = t * t * (3.0 - 2.0 * t);
+            let target = (
+                from.0 + (to.0 - from.0) * eased,
+                from.1 + (to.1 - from.1) * eased,
+            );
+            app.request_size(target);
+            app.render();
+            if t >= 1.0 {
+                if collapse {
+                    app.detail_fade.set(0.0);
+                    app.settling.set(false);
+                    app.shrink_pending.set(false);
+                }
+                app.render();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 
     fn fade_details(self: &Rc<Self>, to: f64, duration_ms: u64) {
@@ -288,9 +343,6 @@ impl App {
             if t >= 1.0 {
                 app.detail_fade.set(to);
                 app.render();
-                if to <= 0.0 {
-                    app.collapse_now();
-                }
                 glib::ControlFlow::Break
             } else {
                 app.render();
@@ -403,7 +455,8 @@ impl App {
         // compact size, so the type does not jump to the expanded-height scale
         // for a frame.
         let type_metrics = if self.hovered.get() || self.settling.get() {
-            Metrics::for_size(width, self.base.get().1)
+            let base = self.base.get();
+            Metrics::for_size(base.0, base.1)
         } else {
             metrics
         };
@@ -456,24 +509,35 @@ impl App {
         let base = self.base.get();
         let base_metrics = Metrics::for_size(base.0, base.1);
         let base_text_width = (base.0 - base_metrics.pad() * 2.0).max(24.0);
-        let subtitle_size = content
+        // The editor path may use a second line when the card is tall enough,
+        // but it never squeezes the headline below its readable floor.
+        let band_preview =
+            type_metrics.band_pad() * 2.0 + type_metrics.timer().max(type_metrics.status()) * 1.1;
+        let subtitle_room = (base.1
+            - base_metrics.pad() * 2.0
+            - band_preview
+            - base_metrics.process() * 0.55
+            - type_metrics.gap())
+        .max(type_metrics.detail() * 1.3);
+        let subtitle_fit = content
             .as_ref()
             .and_then(|content| content.subtitle.as_deref())
             .filter(|text| !text.is_empty())
             .map(|text| {
-                fit::fit_to_box(
+                fit::fit_prefer_one_line(
                     &context,
                     text,
                     base_text_width,
-                    type_metrics.detail() * 2.0,
-                    1,
+                    subtitle_room,
                     type_metrics.detail(),
-                    (type_metrics.detail() * 0.7).max(9.0),
+                    (type_metrics.detail() * 0.8).max(10.0),
+                    (type_metrics.detail() * 0.6).max(9.0),
                     fit::MONO,
                     pango::Weight::Ultrabold,
                 )
-            })
-            .unwrap_or(0.0);
+            });
+        let subtitle_size = subtitle_fit.map(|fit| fit.size).unwrap_or(0.0);
+        let subtitle_lines = subtitle_fit.map(|fit| fit.lines).unwrap_or(1);
         let (
             process_size,
             shell_name_size,
@@ -500,21 +564,20 @@ impl App {
                 let min_timer = (type_metrics.timer() * 0.32).max(28.0);
                 let gaps = type_metrics.gap() * 4.0;
                 let base_status_width = measure_status(base_status);
-                let status_room = (text_width - min_timer * 3.2 - base_status * 0.45 - gaps)
-                    .max(text_width * 0.32);
+                let status_room = (base_text_width - min_timer * 3.2 - base_status * 0.45 - gaps)
+                    .max(base_text_width * 0.32);
                 let status_size = if base_status_width > status_room {
                     (base_status * status_room / base_status_width).max(base_status * 0.5)
                 } else {
                     base_status
                 };
-                // The common wide card keeps the base status size; reuse the
-                // measurement instead of shaping the same string twice.
                 let status_width = if status_size == base_status {
                     base_status_width
                 } else {
                     measure_status(status_size)
                 };
-                let timer_width = (text_width - status_width - status_size * 0.45 - gaps).max(24.0);
+                let timer_width =
+                    (base_text_width - status_width - status_size * 0.45 - gaps).max(24.0);
                 let progress_extra = if content.progress.is_some() {
                     type_metrics.progress_height()
                         + type_metrics.gap() * 1.4
@@ -526,7 +589,7 @@ impl App {
                     + type_metrics.timer().max(type_metrics.status()) * 1.1
                     + progress_extra;
                 let subtitle_extra = if subtitle_size > 0.0 {
-                    subtitle_size * 1.5 + type_metrics.gap()
+                    subtitle_size * 1.45 * subtitle_lines as f64 + type_metrics.gap()
                 } else {
                     0.0
                 };
@@ -562,9 +625,6 @@ impl App {
                     type_metrics.band_pad() * 0.85 * 2.0 + type_metrics.shell_branch() * 1.15;
                 let content_height = (height - type_metrics.pad() * 2.0 - band_height).max(40.0);
                 let usable = (content_height - type_metrics.gap() * 1.5).max(20.0);
-                // Prefer one line: a narrow card should shrink the path stack
-                // slightly instead of wrapping out an orphan. Two lines are
-                // still allowed when one line would need an unreadable size.
                 let name_fit = fit::fit_prefer_one_line(
                     &context,
                     &shell.big_path,
@@ -617,6 +677,7 @@ impl App {
             shell_name_lines,
             shell_path_lines,
             subtitle_size,
+            subtitle_lines,
             timer_size,
             status_size,
             detail_size: type_metrics.detail(),
@@ -625,7 +686,6 @@ impl App {
             branch_color: branch_tint,
             palette: current_palette,
         };
-
         let css = theme.css();
         if self.last_css.borrow().as_str() != css {
             self.css.load_from_data(&css);
@@ -665,29 +725,13 @@ impl App {
             );
         }
 
-        if self.hovered.get() {
-            // The expanded request is a starting point; give the detail block
-            // whatever extra height it needs without touching the type metrics.
-            if let Some(card) = self.card.borrow().as_ref() {
-                let measured_width = width.max(1.0) as i32;
-                let (minimum, _, _, _) = card
-                    .root()
-                    .measure(gtk::Orientation::Vertical, measured_width);
-                if minimum > self.window.height_request() + 2 {
-                    let requested_width = self
-                        .window
-                        .width_request()
-                        .max(self.desired.get().0.round() as i32);
-                    self.window.set_default_size(requested_width, minimum);
-                    self.window.set_size_request(requested_width, minimum);
-                    self.window.queue_resize();
+        if !self.hovered.get() && !self.settling.get() {
+            if let Some(actual) = self.actual_size() {
+                if approx(actual, self.base.get()) {
+                    self.shrink_pending.set(false);
+                } else if !self.shrink_pending.get() {
+                    self.base.set(actual);
                 }
-            }
-        } else if let Some(actual) = self.actual_size() {
-            if approx(actual, self.base.get()) {
-                self.shrink_pending.set(false);
-            } else if !self.shrink_pending.get() {
-                self.base.set(actual);
             }
         }
 
@@ -735,7 +779,7 @@ fn install(app: &Rc<App>) {
             let weak = Rc::downgrade(&leave_app);
             glib::timeout_add_local_once(Duration::from_millis(420), move || {
                 if let Some(app) = weak.upgrade() {
-                    if app.detail_fade.get() <= 0.0 && app.hovered.get() {
+                    if app.settling.get() {
                         app.collapse_now();
                     }
                     app.finish_collapse();

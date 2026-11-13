@@ -15,6 +15,7 @@ pub struct Theme {
     pub shell_name_lines: usize,
     pub shell_path_lines: usize,
     pub subtitle_size: f64,
+    pub subtitle_lines: usize,
     pub timer_size: f64,
     pub status_size: f64,
     pub detail_size: f64,
