@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate the Umbriel port patch from the working tree.
 #
-# The clone at UMBRIEL_DIR is expected to have the first-slice patch applied and
-# the port's changes on top. Only tracked source paths under src/, meson.build,
+# The clone at UMBRIEL_DIR is expected to contain the port's working-tree
+# changes on top of upstream. Only tracked source paths under src/, meson.build,
 # and examples/ are included; build products and unrelated root files are not.
 #
 #   make-patch.sh [output.patch]
@@ -15,7 +15,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../../.." && pwd)
 
 UMBRIEL_DIR=${UMBRIEL_DIR:-$root/../umbriel}
-out=${1:-$here/../0001-ultrabolic-layout-mode.patch}
+out=$(realpath --canonicalize-missing -- "${1:-$here/../0001-ultrabolic-layout-mode.patch}")
 
 cd -- "$UMBRIEL_DIR"
 
