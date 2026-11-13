@@ -309,9 +309,11 @@ impl App {
             app.render();
             if t >= 1.0 {
                 if collapse {
+                    // Keep `settling` until the presented size is the base;
+                    // clearing it here lets the next frame adopt a lagging
+                    // intermediate size as the new base, which compounds on
+                    // repeated hover cycles.
                     app.detail_fade.set(0.0);
-                    app.settling.set(false);
-                    app.shrink_pending.set(false);
                 }
                 app.render();
                 glib::ControlFlow::Break
@@ -369,8 +371,15 @@ impl App {
         if !self.settling.get() || self.hovered.get() {
             return;
         }
+        let Some(actual) = self.actual_size() else {
+            return;
+        };
+        if !approx(actual, self.base.get()) {
+            return;
+        }
         self.settling.set(false);
         self.shrink_pending.set(false);
+        self.last_expanded.set((0.0, 0.0));
         self.render();
     }
 
@@ -852,6 +861,7 @@ fn start_timers(app: &Rc<App>) {
                 if approx(presented, resize_app.base.get()) {
                     resize_app.settling.set(false);
                     resize_app.shrink_pending.set(false);
+                    resize_app.last_expanded.set((0.0, 0.0));
                     resize_app.render();
                 }
             } else {
