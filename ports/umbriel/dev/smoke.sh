@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Quick visual smoke test for the ultrabolic Umbriel port.
 #
-# Starts (or reuses) the nested session, opens a clean foot terminal, floats it,
-# moves its centre to the middle of the right stash, and screenshots the result.
-# The session is left running so the window can be dragged around by hand.
+# Starts the nested session when needed and opens a clean foot terminal. When
+# the session already exists, it uses the focused window instead. Floats the
+# window, moves its centre to the middle of the right stash, and screenshots the
+# result. The session is left running so the window can be dragged around by
+# hand.
 #
 #   smoke.sh [screenshot.png]
 
