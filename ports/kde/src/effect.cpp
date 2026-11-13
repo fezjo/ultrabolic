@@ -2622,7 +2622,9 @@ bool UltrabolicEffect::paintScreen(const RenderTarget &renderTarget, const Rende
                 || !w->isOnCurrentDesktop() || !w->isOnCurrentActivity()) {
                 continue;
             }
-            if (deviceRegion.intersects(viewport.mapToDeviceCoordinatesAligned(clipBox(w)))) {
+            if (deviceRegion.intersects(viewport.transform().map(
+                    viewport.mapToDeviceCoordinatesAligned(clipBox(w)),
+                    viewport.deviceSize()))) {
                 upperWindowInDamage = true;
                 break;
             }
@@ -2668,7 +2670,10 @@ void UltrabolicEffect::drawGrid(const RenderTarget &renderTarget, const RenderVi
         return;
     }
 
-    Region clip = damage.intersected(Region(viewport.deviceRect()));
+    // `damage` is in framebuffer (already transformed) coordinates. Clip it to
+    // the full render target rather than the untransformed logical viewport:
+    // on a rotated output the framebuffer has swapped dimensions.
+    Region clip = damage.intersected(Region(renderTarget.transformedRect()));
     if (clip.isEmpty()) {
         return;
     }

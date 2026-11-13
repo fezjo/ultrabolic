@@ -164,8 +164,11 @@ under “code present, not re-exercised”, not under “done”.
       restore, and an immediate release that correctly does not trigger.
       `push_fraction` widens the edge tolerance. A real noctalia/dux widget
       process and multiple simultaneous slots are still unexercised.
-- [ ] **Rotation.** The overlay texture is built unrotated, and the grid scissor
-      path uses pre-transform device coordinates; rotation is unsupported.
+- [ ] **Rotation verification.** The overlay damage clip and the "upper window
+      in damage" test now use framebuffer coordinates and the output transform,
+      and the projected grid quad carries the transform. This is still
+      unverified: the virtual nest has no rotated output. Test 90/180/270 and a
+      flipped transform, including the highlight band and partial damage.
 - [ ] **Multi-output runtime test.** Geometry, caches and the drag clamp now use
       one output consistently, but only one headless output has been exercised.
       Test a cross-output drag and a removed output.

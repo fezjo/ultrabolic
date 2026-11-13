@@ -87,9 +87,10 @@ runtime evidence are in [`TODO.md`](TODO.md); the short version:
   over; the effect consumes motion at the `Effects` filter weight.
 - **Touch remapping** is implemented (code-only; the nest has no touch
   injector). Drag-and-drop is not remapped.
-- **Rotation** is not supported; the grid texture is built unrotated and the
-  scissor path uses pre-transform device coordinates. Fractional scale is
-  handled through `RenderViewport`.
+- **Rotation** is transform-aware in the overlay path (framebuffer damage,
+  projected quad), but it has not been verified on a rotated or flipped
+  output; the virtual nest has none. Fractional scale is handled through
+  `RenderViewport`.
 - **Relative-pointer clients** have code but no runtime test.
 - **Live Plasma blur/contrast** with the new role clearing is unverified.
 - **Dead-area clicks over a bare wallpaper** are still consumed. A click or
