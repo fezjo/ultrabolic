@@ -97,12 +97,94 @@ fn fits(
     let layout = layout(context, text, size, family, weight);
     let usable = usable_width(context, width, size, family, weight);
     layout.set_width((usable * f64::from(pango::SCALE)) as i32);
-    layout.set_wrap(pango::WrapMode::Char);
+    // Labels that use this fit wrap on word/character boundaries.
+    layout.set_wrap(pango::WrapMode::WordChar);
     if layout.line_count() as usize > max_lines {
         return false;
     }
     let (_, pixel_height) = layout.pixel_size();
     f64::from(pixel_height) <= height.max(1.0)
+}
+
+/// Number of lines `text` needs at `size`, wrapped like the labels.
+pub fn wrapped_lines(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> usize {
+    let layout = layout(context, text, size, family, weight);
+    let usable = usable_width(context, width, size, family, weight);
+    layout.set_width((usable * f64::from(pango::SCALE)) as i32);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    (layout.line_count() as usize).max(1)
+}
+
+/// Height of `text` when wrapped at `width` and clipped to `max_lines`.
+pub fn block_height(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    size: f64,
+    max_lines: usize,
+    family: &str,
+    weight: pango::Weight,
+) -> f64 {
+    if text.trim().is_empty() || width <= 0.0 {
+        return 0.0;
+    }
+    let layout = layout(context, text, size, family, weight);
+    layout.set_width((width.max(1.0) * f64::from(pango::SCALE)) as i32);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    let lines = (layout.line_count() as usize).max(1);
+    let (_, pixel_height) = layout.pixel_size();
+    let per_line = f64::from(pixel_height) / lines as f64;
+    per_line * max_lines.clamp(1, lines) as f64
+}
+
+/// Largest font size in `[min, max]` at which `text` wraps into at most
+/// `max_lines` lines at the exact `width`, without reserving room for an
+/// ellipsis. Use this for a headline that is meant to wrap: reserving the
+/// ellipsis can make the fit shrink the text until it fits on one line.
+#[allow(clippy::too_many_arguments)]
+pub fn fit_wrapped_exact(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    height: f64,
+    max_lines: usize,
+    max: f64,
+    min: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> f64 {
+    let max = max.max(min);
+    if text.trim().is_empty() || width <= 0.0 {
+        return max;
+    }
+    let fits = |size: f64| {
+        let layout = layout(context, text, size, family, weight);
+        layout.set_width((width.max(1.0) * f64::from(pango::SCALE)) as i32);
+        layout.set_wrap(pango::WrapMode::WordChar);
+        layout.line_count() as usize <= max_lines
+            && f64::from(layout.pixel_size().1) <= height.max(1.0)
+    };
+    if fits(max) {
+        return max;
+    }
+    let mut low = min;
+    let mut high = max;
+    for _ in 0..9 {
+        let mid = (low + high) * 0.5;
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low.max(min)
 }
 
 /// Largest font size in `[min, max]` at which `text` wraps into at most
@@ -263,9 +345,11 @@ fn fast_fit(
         return Some(max);
     }
 
-    // Font metrics are linear in the absolute size. Wrapped by character, the
-    // line count is `ceil(unwrapped_width * scale / usable)`; solve both the
-    // line limit and the pixel-height limit for the scale factor.
+    // Font metrics are linear in the absolute size. Wrapped on word/character
+    // boundaries, the line count still follows `ceil(unwrapped_width * scale /
+    // usable)` closely; solve both the line limit and the pixel-height limit
+    // for the scale factor. The result is checked, and an optimistic estimate
+    // falls back to the full bisection.
     let lines_by_width = (unwrapped_width / usable).ceil().max(1.0);
     let scale_width = max_lines as f64 * usable / unwrapped_width;
     let scale_height = height.max(1.0) / (one_line_height * lines_by_width);

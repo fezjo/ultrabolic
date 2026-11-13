@@ -38,6 +38,7 @@ pub struct JobCard {
     name_clamp: WidthClamp,
     details_clamp: WidthClamp,
     subtitle: gtk::Label,
+    subtitle_clamp: WidthClamp,
     ghost_area: gtk::DrawingArea,
     ghost_mark: Rc<Cell<JobMark>>,
     ghost_size: Rc<Cell<f64>>,
@@ -119,7 +120,7 @@ impl JobCard {
         subtitle.set_hexpand(true);
         subtitle.set_valign(gtk::Align::Start);
         subtitle.set_wrap(true);
-        subtitle.set_wrap_mode(pango::WrapMode::Char);
+        subtitle.set_wrap_mode(pango::WrapMode::WordChar);
         subtitle.set_justify(gtk::Justification::Left);
         subtitle.set_lines(1);
         subtitle.set_visible(false);
@@ -133,11 +134,14 @@ impl JobCard {
         name.set_vexpand(true);
         name.set_valign(gtk::Align::Start);
         name.set_wrap(true);
-        name.set_wrap_mode(pango::WrapMode::Char);
+        name.set_wrap_mode(pango::WrapMode::WordChar);
         name.set_justify(gtk::Justification::Left);
         name.set_lines(2);
         name.set_ellipsize(pango::EllipsizeMode::End);
         tighten(&name);
+
+        let subtitle_clamp = WidthClamp::new();
+        subtitle_clamp.set_child(&subtitle);
 
         let name_clamp = WidthClamp::new();
         name_clamp.set_vexpand(true);
@@ -147,18 +151,19 @@ impl JobCard {
         accent_area.add_css_class("accent-area");
         accent_area.set_hexpand(true);
         accent_area.set_vexpand(true);
-        accent_area.append(&subtitle);
+        accent_area.append(&subtitle_clamp);
         accent_area.append(&name_clamp);
 
         let overlay = gtk::Overlay::new();
         overlay.set_hexpand(true);
-        overlay.set_vexpand(true);
+        overlay.set_vexpand(false);
         overlay.set_child(Some(&ghost_area));
         overlay.add_overlay(&accent_area);
         overlay.set_measure_overlay(&accent_area, false);
         root.append(&overlay);
 
         let band = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        band.set_vexpand(true);
         band.add_css_class("band");
 
         let main_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -280,6 +285,7 @@ impl JobCard {
             name_clamp,
             details_clamp,
             subtitle,
+            subtitle_clamp,
             ghost_area,
             ghost_mark,
             ghost_size,
@@ -327,7 +333,7 @@ impl JobCard {
         let subtitle_text = fit_middle(
             context,
             subtitle,
-            theme.detail_width,
+            theme.headline_width,
             theme.subtitle_lines,
             theme.subtitle_size,
             MONO,
@@ -336,10 +342,11 @@ impl JobCard {
         self.subtitle.set_text(&subtitle_text);
         self.subtitle.set_lines(theme.subtitle_lines as i32);
         self.subtitle.set_visible(!subtitle.is_empty());
-
-        let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
+        self.subtitle_clamp
+            .set_max_width(theme.headline_width as i32);
+        self.subtitle_clamp.set_visible(!subtitle.is_empty());
         self.name.set_lines(2);
-        self.name_clamp.set_max_width(text_width as i32);
+        self.name_clamp.set_max_width(theme.headline_width as i32);
         self.details_clamp.set_max_width(theme.detail_width as i32);
 
         self.ghost_mark.set(content.mark);
@@ -360,7 +367,7 @@ impl JobCard {
         // give the accent block a negative height (GTK warns and the headline
         // disappears).
         self.overlay
-            .set_size_request(-1, (metrics.height * 0.30).max(40.0) as i32);
+            .set_size_request(-1, theme.header_height.round() as i32);
         self.main_row.set_spacing((gap * 2.0).round() as i32);
         self.progress_row.set_spacing((gap * 2.0).round() as i32);
         self.progress_row.set_margin_top((gap * 1.4).round() as i32);

@@ -16,6 +16,10 @@ pub struct Theme {
     pub shell_path_lines: usize,
     pub subtitle_size: f64,
     pub subtitle_lines: usize,
+    /// Width of the headline at the size the card is presenting.
+    pub headline_width: f64,
+    /// Fixed accent height; the details band absorbs the hover height.
+    pub header_height: f64,
     /// Width available to the hover details at the currently presented size.
     pub detail_width: f64,
     pub timer_size: f64,

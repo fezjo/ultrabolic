@@ -61,7 +61,7 @@ impl ShellCard {
         name.set_hexpand(true);
         name.set_valign(gtk::Align::Start);
         name.set_wrap(true);
-        name.set_wrap_mode(pango::WrapMode::Char);
+        name.set_wrap_mode(pango::WrapMode::WordChar);
         name.set_justify(gtk::Justification::Left);
         name.set_lines(2);
         tighten(&name);
@@ -73,7 +73,7 @@ impl ShellCard {
         path.set_hexpand(true);
         path.set_valign(gtk::Align::Start);
         path.set_wrap(true);
-        path.set_wrap_mode(pango::WrapMode::Char);
+        path.set_wrap_mode(pango::WrapMode::WordChar);
         path.set_justify(gtk::Justification::Left);
         path.set_lines(2);
         tighten(&path);

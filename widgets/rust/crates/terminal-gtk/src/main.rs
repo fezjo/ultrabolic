@@ -331,6 +331,9 @@ impl App {
             let base = self.base.get();
             self.desired.set(base);
             let from = self.actual_size().unwrap_or(base);
+            // Change the text to the compact layout while the card is still
+            // wide, then let the surface shrink around it.
+            self.render();
             self.fade_details(0.0, 110);
             self.animate_size(from, base, 150, true);
         }
@@ -671,42 +674,20 @@ impl App {
 
         let pad = type_metrics.pad();
         let text_width = (width - pad * 2.0).max(24.0);
-        // The headline keeps the compact size while the card is expanded: only
-        // the details grow. Fitting it against the live (expanded) size made
-        // the main text jump larger on hover and shrink on leave.
+        // The headline width follows the presented card so hover re-splits
+        // long text. The height budget stays tied to the compact slot, and the
+        // type sizes of the band stay compact; only the details grow.
         let base = self.base.get();
         let base_metrics = Metrics::for_size(base.0, base.1);
-        let base_text_width = (base.0 - base_metrics.pad() * 2.0).max(24.0);
-        // The editor path may use a second line when the card is tall enough,
-        // but it never squeezes the headline below its readable floor.
-        let band_preview =
-            type_metrics.band_pad() * 2.0 + type_metrics.timer().max(type_metrics.status()) * 1.1;
-        let subtitle_room = (base.1
-            - base_metrics.pad() * 2.0
-            - band_preview
-            - base_metrics.process() * 0.9
-            - type_metrics.gap())
-        .max(type_metrics.detail() * 1.3);
-        let subtitle_fit = content
-            .as_ref()
-            .and_then(|content| content.subtitle.as_deref())
-            .filter(|text| !text.is_empty())
-            .map(|text| fit::TextFit {
-                size: fit::fit_to_box(
-                    &context,
-                    text,
-                    base_text_width,
-                    subtitle_room,
-                    1,
-                    type_metrics.detail(),
-                    (type_metrics.detail() * 0.6).max(9.0),
-                    fit::MONO,
-                    pango::Weight::Ultrabold,
-                ),
-                lines: 1,
-            });
-        let subtitle_size = subtitle_fit.map(|fit| fit.size).unwrap_or(0.0);
-        let subtitle_lines = subtitle_fit.map(|fit| fit.lines).unwrap_or(1);
+        let base_text_width = (base.0 - base_metrics.pad() * 2.0).max(24.0).floor();
+        // On leave, lay the headline out for the compact slot before the
+        // surface starts shrinking. Shrinking first re-splits the text on every
+        // frame, which reads as a late relayout after the card has settled.
+        let headline_width = if self.settling.get() {
+            base_text_width
+        } else {
+            (width - type_metrics.pad() * 2.0).max(24.0).floor()
+        };
         let branch_text = match &*view {
             ViewModel::Shell(shell) => shell.branch.as_str(),
             _ => "",
@@ -726,6 +707,30 @@ impl App {
                 pango::Weight::Ultrabold,
             )
         };
+        let progress_extra = if content
+            .as_ref()
+            .and_then(|content| content.progress.as_ref())
+            .is_some()
+        {
+            type_metrics.progress_height()
+                + type_metrics.gap() * 1.4
+                + type_metrics.percentage() * 1.45
+        } else {
+            0.0
+        };
+        // Editors have no timer; do not reserve a hidden row. The line-height
+        // factor is an upper bound, so the band is never taller than its slot.
+        let band_text = if content
+            .as_ref()
+            .map(|content| !content.right.is_empty())
+            .unwrap_or(false)
+        {
+            type_metrics.timer().max(type_metrics.status())
+        } else {
+            type_metrics.status()
+        };
+        let compact_band = type_metrics.band_pad() * 2.0 + band_text * 1.45 + progress_extra;
+        let header_height = (base.1 - compact_band).max(20.0);
         let (
             process_size,
             shell_name_size,
@@ -734,6 +739,8 @@ impl App {
             status_size,
             shell_name_lines,
             shell_path_lines,
+            subtitle_size,
+            subtitle_lines,
         ) = match &*view {
             ViewModel::Job(_) | ViewModel::Editor(_) => {
                 let content = content.as_ref().expect("job or editor content");
@@ -766,32 +773,102 @@ impl App {
                 };
                 let timer_width =
                     (base_text_width - status_width - status_size * 0.45 - gaps).max(24.0);
-                let progress_extra = if content.progress.is_some() {
-                    type_metrics.progress_height()
-                        + type_metrics.gap() * 1.4
-                        + type_metrics.percentage() * 1.1
-                } else {
-                    0.0
-                };
-                let compact_band = type_metrics.band_pad() * 2.0
-                    + type_metrics.timer().max(type_metrics.status()) * 1.1
-                    + progress_extra;
-                let subtitle_extra = if subtitle_size > 0.0 {
-                    subtitle_size * 1.45 * subtitle_lines as f64 + type_metrics.gap()
-                } else {
-                    0.0
-                };
-                let process_height =
-                    (base.1 - type_metrics.pad() * 2.0 - compact_band - subtitle_extra)
-                        .max(base_metrics.process() * 0.55);
-                let process_size = fit::fit_to_box(
+                let usable = (base.1 - base_metrics.pad() * 2.0 - compact_band).max(20.0);
+                let name_floor = (base_metrics.process() * 0.34).max(14.0);
+                let name_floor_height = fit::block_height(
                     &context,
                     &content.name,
-                    base_text_width,
-                    process_height,
+                    headline_width,
+                    name_floor,
                     2,
+                    fit::SANS,
+                    pango::Weight::Ultraheavy,
+                );
+                let (subtitle_size, subtitle_lines) = content
+                    .subtitle
+                    .as_deref()
+                    .filter(|text| !text.is_empty())
+                    .map(|text| {
+                        // The directory may use the height the file name does
+                        // not need at its readable floor.
+                        let budget = (usable - name_floor_height).max(12.0);
+                        let size = fit::fit_to_box(
+                            &context,
+                            text,
+                            headline_width,
+                            budget,
+                            2,
+                            type_metrics.detail(),
+                            (type_metrics.detail() * 0.6).max(9.0),
+                            fit::MONO,
+                            pango::Weight::Ultrabold,
+                        );
+                        let needs_two = fit::wrapped_lines(
+                            &context,
+                            text,
+                            headline_width,
+                            size,
+                            fit::MONO,
+                            pango::Weight::Ultrabold,
+                        ) > 1;
+                        let two_lines = fit::block_height(
+                            &context,
+                            text,
+                            headline_width,
+                            size,
+                            2,
+                            fit::MONO,
+                            pango::Weight::Ultrabold,
+                        ) + type_metrics.gap();
+                        let lines = if needs_two && usable - two_lines >= name_floor_height {
+                            2
+                        } else {
+                            1
+                        };
+                        (size, lines)
+                    })
+                    .unwrap_or((0.0, 1));
+                let subtitle_extra = content
+                    .subtitle
+                    .as_deref()
+                    .filter(|text| !text.is_empty())
+                    .map(|text| {
+                        fit::block_height(
+                            &context,
+                            text,
+                            headline_width,
+                            subtitle_size,
+                            subtitle_lines,
+                            fit::MONO,
+                            pango::Weight::Ultrabold,
+                        ) + type_metrics.gap()
+                    })
+                    .unwrap_or(0.0);
+                let process_height = (usable - subtitle_extra).max(name_floor);
+                let one_line = fit::fit_wrapped_exact(
+                    &context,
+                    &content.name,
+                    headline_width,
+                    process_height,
+                    1,
                     base_metrics.process(),
-                    (base_metrics.process() * 0.34).max(14.0),
+                    name_floor,
+                    fit::SANS,
+                    pango::Weight::Ultraheavy,
+                );
+                let name_lines = if (one_line - base_metrics.process()).abs() < 0.05 {
+                    1
+                } else {
+                    2
+                };
+                let process_size = fit::fit_wrapped_exact(
+                    &context,
+                    &content.name,
+                    headline_width,
+                    process_height,
+                    name_lines,
+                    base_metrics.process(),
+                    name_floor,
                     fit::SANS,
                     pango::Weight::Ultraheavy,
                 );
@@ -806,7 +883,17 @@ impl App {
                     fit::MONO,
                     pango::Weight::Ultraheavy,
                 );
-                (process_size, 0.0, 0.0, timer_size, status_size, 2, 2)
+                (
+                    process_size,
+                    0.0,
+                    0.0,
+                    timer_size,
+                    status_size,
+                    2,
+                    2,
+                    subtitle_size,
+                    subtitle_lines,
+                )
             }
             ViewModel::Shell(shell) => {
                 let band_height = type_metrics.band_pad() * 0.85 * 2.0 + branch_size * 1.15;
@@ -842,6 +929,8 @@ impl App {
                     type_metrics.status(),
                     name_fit.lines,
                     path_fit.lines,
+                    0.0,
+                    1,
                 )
             }
             ViewModel::Placeholder(_) => (
@@ -852,6 +941,8 @@ impl App {
                 type_metrics.status(),
                 2,
                 2,
+                0.0,
+                1,
             ),
         };
 
@@ -865,6 +956,8 @@ impl App {
             shell_path_lines,
             subtitle_size,
             subtitle_lines,
+            headline_width,
+            header_height,
             detail_width: {
                 let stable = if self.hovered.get()
                     || self.settling.get()
@@ -975,6 +1068,7 @@ fn same_except_clock(left: &ViewModel, right: &ViewModel) -> bool {
                 && a.state == b.state
                 && a.pid == b.pid
                 && a.exit_code == b.exit_code
+                && a.progress.is_some() == b.progress.is_some()
                 && a.details == b.details
                 && a.output == b.output
         }
