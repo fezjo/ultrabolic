@@ -1617,46 +1617,52 @@ void UltrabolicEffect::updateMove(const QPointF &point, bool snap)
     }
 
     const RectF before = drawnBox(window);
-    const double a = m_moveExtent.width() / 2.0 - m_moveHotspot.x();
-    const double localX = point.x() - output->geometry().x();
-    const int side = fieldSide(output, point, m_config->config());
-    const bool stashSide = side != 0;
-    // Solve the equilibrium exactly on every motion. A rate limiter made a fast
-    // drag that stopped before the next frame visibly lag behind, and the
-    // compositor may not paint again while the pointer is still.
-    double target = std::clamp(solveFieldScale(localX,
-                                               a,
-                                               output->geometry().width(),
-                                               m_config->config(),
-                                               m_moveScale,
-                                               stashSide),
-                               0.0, 1.0);
+    const bool widget = isWidgetWindow(window);
+    double target = 1.0;
+    int side = 0;
+    if (!widget) {
+        const double a = m_moveExtent.width() / 2.0 - m_moveHotspot.x();
+        const double localX = point.x() - output->geometry().x();
+        side = fieldSide(output, point, m_config->config());
+        const bool stashSide = side != 0;
+        // Solve the equilibrium exactly on every motion. A rate limiter made a
+        // fast drag that stopped before the next frame visibly lag behind, and
+        // the compositor may not paint again while the pointer is still.
+        target = std::clamp(solveFieldScale(localX,
+                                            a,
+                                            output->geometry().width(),
+                                            m_config->config(),
+                                            m_moveScale,
+                                            stashSide),
+                            0.0, 1.0);
 
-    // Apply the same outer-edge fit cap as scaleFor(), so a wide window cannot
-    // be dragged underneath a panel or sidebar. The cap usually needs one or
-    // two fixed-point passes because changing the scale moves the centre.
-    RectF area = output->geometryF();
-    if (workspace()) {
-        const RectF usable = workspace()->clientArea(PlacementArea, output);
-        if (!usable.isEmpty()) {
-            area = usable;
+        // Apply the same outer-edge fit cap as scaleFor(), so a wide window
+        // cannot be dragged underneath a panel or sidebar. The cap usually
+        // needs one or two fixed-point passes because changing the scale moves
+        // the centre.
+        RectF area = output->geometryF();
+        if (workspace()) {
+            const RectF usable = workspace()->clientArea(PlacementArea, output);
+            if (!usable.isEmpty()) {
+                area = usable;
+            }
         }
-    }
-    const Bands bands = bandsPx(output->geometry().width(), m_config->config());
-    for (int iteration = 0; iteration < 4; ++iteration) {
-        const double centreLocal = localX + a * target;
-        const double fitted = fitScaleAt(target,
-                                         centreLocal,
-                                         m_moveExtent.width(),
-                                         area.left() - output->geometry().x(),
-                                         area.right() - output->geometry().x(),
-                                         bands.left > 0.5,
-                                         bands.right > 0.5,
-                                         m_config->config().shape);
-        const bool stable = std::abs(fitted - target) < 1e-9;
-        target = fitted;
-        if (stable) {
-            break;
+        const Bands bands = bandsPx(output->geometry().width(), m_config->config());
+        for (int iteration = 0; iteration < 4; ++iteration) {
+            const double centreLocal = localX + a * target;
+            const double fitted = fitScaleAt(target,
+                                             centreLocal,
+                                             m_moveExtent.width(),
+                                             area.left() - output->geometry().x(),
+                                             area.right() - output->geometry().x(),
+                                             bands.left > 0.5,
+                                             bands.right > 0.5,
+                                             m_config->config().shape);
+            const bool stable = std::abs(fitted - target) < 1e-9;
+            target = fitted;
+            if (stable) {
+                break;
+            }
         }
     }
 

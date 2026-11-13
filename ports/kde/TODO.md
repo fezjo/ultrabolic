@@ -173,6 +173,9 @@ under “code present, not re-exercised”, not under “done”.
       The trigger uses the drawn frame edge rather than a minimum field scale,
       so wide windows whose centre stays above `edge_scale` still switch; the
       usable edge is the placement area, so it works with no panel/sidebar.
+      A widget stays 1:1 for the whole drag gesture; the field solver is
+      skipped until `switchBackDuringMove()` swaps the original window in under
+      the cursor, so un-sticking no longer shrinks the card first.
       `push_fraction` widens the edge tolerance. A real noctalia/dux widget
       process and multiple simultaneous slots are still unexercised.
 - [ ] **Rotation verification.** The overlay damage clip and the "upper window
