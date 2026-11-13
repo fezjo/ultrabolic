@@ -862,7 +862,7 @@ impl App {
                     name_floor,
                     2,
                     fit::SANS,
-                    pango::Weight::Ultraheavy,
+                    pango::Weight::Heavy,
                 );
                 let (subtitle_size, subtitle_lines) = content
                     .subtitle
@@ -934,7 +934,7 @@ impl App {
                     base_metrics.process(),
                     name_floor,
                     fit::SANS,
-                    pango::Weight::Ultraheavy,
+                    pango::Weight::Heavy,
                 );
                 let name_lines = if (one_line - base_metrics.process()).abs() < 0.05 {
                     1
@@ -950,7 +950,7 @@ impl App {
                     base_metrics.process(),
                     name_floor,
                     fit::SANS,
-                    pango::Weight::Ultraheavy,
+                    pango::Weight::Heavy,
                 );
                 (
                     process_size,
@@ -977,7 +977,7 @@ impl App {
                     (metrics.shell_name() * 0.55).max(12.0),
                     (metrics.shell_name() * 0.18).max(11.0),
                     fit::SANS,
-                    pango::Weight::Ultraheavy,
+                    pango::Weight::Heavy,
                 );
                 let path_fit = fit::fit_prefer_one_line(
                     &context,
