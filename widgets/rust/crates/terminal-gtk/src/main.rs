@@ -882,6 +882,7 @@ fn configure_window(window: &gtk::Window) {
     window.set_default_size(DEFAULT_WIDTH, DEFAULT_HEIGHT);
     window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
     window.add_css_class("terminal-window");
+    window.set_widget_name("ultrabolic-terminal");
     window.set_title(Some("Ultrabolic"));
 }
 

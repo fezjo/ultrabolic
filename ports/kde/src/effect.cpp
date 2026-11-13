@@ -1802,12 +1802,7 @@ bool UltrabolicEffect::isWidgetWindow(Window *window) const
         })) {
         return true;
     }
-    // The launched window is 1:1 from its first frame, before it has been
-    // placed and registered as a slot. Use the direct PID here: this runs for
-    // every window on every scale query, so the full descendant walk stays in
-    // widgetWindowAdded().
-    return m_pendingWidget && m_pendingWidget->pid > 0
-        && window->pid() == m_pendingWidget->pid;
+    return false;
 }
 
 bool UltrabolicEffect::widgetTriggerEdge(Window *window, LogicalOutput *output, bool *atRight) const
@@ -1815,7 +1810,7 @@ bool UltrabolicEffect::widgetTriggerEdge(Window *window, LogicalOutput *output, 
     if (atRight) {
         *atRight = false;
     }
-    if (!window || !output || isWidgetWindow(window) || m_widgetSuppressed.contains(window)) {
+    if (!window || !output || isWidgetWindow(window)) {
         return false;
     }
 
@@ -1854,17 +1849,29 @@ bool UltrabolicEffect::widgetTriggerEdge(Window *window, LogicalOutput *output, 
 void UltrabolicEffect::updateWidgetEdgeState(Window *window, LogicalOutput *output)
 {
     bool atRight = false;
-    if (widgetTriggerEdge(window, output, &atRight)) {
-        if (m_widgetEdgeWindow != window) {
-            m_widgetEdgeWindow = window;
-            m_widgetEdgeClock.start();
-        }
-        m_widgetEdgeAtRight = atRight;
-    } else {
+    const bool atEdge = widgetTriggerEdge(window, output, &atRight);
+    if (!atEdge) {
+        // The window has left the edge area; a later push can switch again.
+        // This is the same "unsuppress when clear" rule as the Hyprland port.
+        m_widgetSuppressed.remove(window);
         m_widgetEdgeWindow = nullptr;
         m_widgetEdgeClock.invalidate();
         m_widgetEdgeAtRight = false;
+        return;
     }
+    if (m_widgetSuppressed.contains(window)) {
+        // Still inside the edge band after a restore; do not re-trigger until
+        // the window leaves the band or a new press re-arms it.
+        m_widgetEdgeWindow = nullptr;
+        m_widgetEdgeClock.invalidate();
+        m_widgetEdgeAtRight = false;
+        return;
+    }
+    if (m_widgetEdgeWindow != window) {
+        m_widgetEdgeWindow = window;
+        m_widgetEdgeClock.start();
+    }
+    m_widgetEdgeAtRight = atRight;
 }
 
 bool UltrabolicEffect::widgetLeavingStash(Window *widget, LogicalOutput *output) const
@@ -1900,12 +1907,6 @@ bool UltrabolicEffect::widgetLeavingStash(Window *widget, LogicalOutput *output)
     const double margin = std::max(1.0, band * config.widgetDetachFraction);
     const RectF drawn = drawnFrameBox(widget, scaleFor(widget));
     const double pulled = slot->atRight ? area.right() - drawn.right() : drawn.left() - area.left();
-    qCDebug(lcUltrabolic) << "widget detach check" << widget->caption()
-                          << "right" << slot->atRight
-                          << "edge" << area.right()
-                          << "drawn" << drawn
-                          << "pulled" << pulled
-                          << "margin" << margin;
     return pulled >= margin;
 }
 
@@ -1974,9 +1975,6 @@ bool UltrabolicEffect::switchBackDuringMove(Window *widget, const QPointF &point
     setScaleOverride(original, m_moveScale);
 
     effects->addRepaintFull();
-    // The scene may still have the widget's old box queued in this paint cycle;
-    // repaint again once the swap has settled.
-    QTimer::singleShot(0, this, [this]() { damageAll(); });
     qCDebug(lcUltrabolic) << "widget: swap under cursor to" << original->caption();
     return true;
 }
@@ -2195,10 +2193,6 @@ void UltrabolicEffect::widgetWindowAdded(EffectWindow *effectWindow)
 
     m_pendingWidget.reset();
     effects->addRepaintFull();
-    // The original's last painted frame and the new card can be in the same
-    // queued scene update; schedule one settled frame so no stale body remains
-    // behind the card.
-    QTimer::singleShot(0, this, [this]() { damageAll(); });
 
     qCInfo(lcUltrabolic) << "widget up for" << original->caption() << "right" << atRight;
 }
@@ -2520,6 +2514,9 @@ bool UltrabolicEffect::handlePointerButton(PointerButtonEvent *event)
             m_pressBboxOffset = bbox.topLeft() - window->frameGeometry().topLeft();
             m_pressExtent = bbox.size();
             m_pressInitialFrame = window->frameGeometry();
+            // A new press is a new gesture: re-arm a restored original even if
+            // it is still sitting in the edge band.
+            m_widgetSuppressed.remove(window);
         }
     }
 

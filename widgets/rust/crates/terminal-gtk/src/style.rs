@@ -75,8 +75,8 @@ impl Theme {
 
         format!(
             r#"
-window.terminal-window {{
-    background-color: rgba(0, 0, 0, 0);
+#ultrabolic-terminal {{
+    background: transparent;
 }}
 .card {{
     background-color: {accent};
