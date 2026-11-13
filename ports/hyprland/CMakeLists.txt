@@ -28,6 +28,7 @@ add_library(ultrabolic SHARED
     src/layout.cpp
     src/overlay.cpp
     src/render.cpp
+    src/widgets.cpp
 )
 
 target_include_directories(ultrabolic PRIVATE

@@ -131,6 +131,7 @@ namespace ultrabolic {
         // through the pointer resource, which must be mapped as well.
         using FnPointerSendMotion = void (*)(CWLPointerResource*, uint32_t, const Vector2D&);
         FnPointerSendMotion g_origPointerSendMotion = nullptr;
+        PHLWINDOWREF        g_lastRaisedHover;
 
         void hookPointerSendMotion(CWLPointerResource* self, uint32_t time, const Vector2D& local) {
             Vector2D out = local;
@@ -139,6 +140,16 @@ namespace ultrabolic {
                 if (const auto WINDOW = windowForSurface(SURFACE)) {
                     out = toVisualSurfaceLocal(WINDOW, SURFACE, local);
                     logPointerMapping(WINDOW, local, out);
+                    // Raise on real pointer motion, not on the focus change
+                    // that the raise itself can cause. Overlapping widgets
+                    // otherwise ping-pong between each other.
+                    if (WINDOW != g_lastRaisedHover.lock()) {
+                        g_lastRaisedHover = WINDOW;
+                        if (widgetsIsWidget(WINDOW))
+                            widgetsRaise(WINDOW);
+                    }
+                } else {
+                    g_lastRaisedHover = {};
                 }
             }
             g_origPointerSendMotion(self, time, out);
@@ -540,6 +551,12 @@ namespace ultrabolic {
                 const auto W = *it;
                 if (!W || !W->mapped() || W->isHidden() || !W->isFloating())
                     continue;
+                // A widget is often only a few dozen logical pixels at its
+                // stash scale, so the whole drawn box is inside the resize
+                // ring. Resizing it there would make it impossible to drag
+                // back out; widgets are moved, not edge-resized.
+                if (widgetsIsWidget(W))
+                    continue;
                 if (Fullscreen::controller()->isFullscreen(W))
                     continue;
                 const auto MONITOR = W->m_monitor.lock();
@@ -631,6 +648,8 @@ namespace ultrabolic {
             const bool WAS_FLOATING  = WINDOW && WINDOW->isFloating();
 
             g_origDragBegin(self, target, mode, forcedEdge, exclusiveDeviceGrab);
+
+            widgetsDragBegin(g_enabled && mode == MBIND_MOVE && WINDOW && WAS_FLOATING ? WINDOW : nullptr);
 
             g_dragResize = {};
 
@@ -773,6 +792,12 @@ namespace ultrabolic {
                 if (std::abs(finalScale - windowScale(WINDOW)) > 1e-4)
                     setWindowScaleOverride(WINDOW, finalScale);
             }
+
+            // Positive when the unclamped drag asks to go further right than
+            // the usable edge allows; negative on the left. A widget switch
+            // needs the window to be at its minimum scale *and* pushed past
+            // the clamp, not merely touching the edge while still shrinking.
+            widgetsDragMotion(WINDOW, desired.x - clamped.x);
 
             if (clamped == pos)
                 return;

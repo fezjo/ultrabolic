@@ -24,6 +24,9 @@ namespace ultrabolic {
         CHyprSignalListener g_dragEndListener;
         CHyprSignalListener g_monitorListener;
         CHyprSignalListener g_focusListener;
+        CHyprSignalListener g_windowOpenListener;
+        CHyprSignalListener g_windowDestroyListener;
+        CHyprSignalListener g_tickListener;
         PHLWINDOWREF        g_lastFocus;
 
         PHLWINDOW resolveTarget(const std::string& argument) {
@@ -72,6 +75,7 @@ namespace ultrabolic {
             clearDragHotspot();
             damageAllMonitors();
             applyTiledReservations();
+            ultrabolic::widgetsConfigChanged();
         }
 
         std::string_view word(std::string_view text) {
@@ -177,8 +181,24 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         ultrabolic::forgetLayoutMonitor(monitor.get());
     });
 
+    ultrabolic::g_windowOpenListener = Event::bus()->m_events.window.open.listen([](PHLWINDOW window) {
+        if (!ultrabolic::g_unloading)
+            ultrabolic::widgetsWindowOpened(window);
+    });
+
+    ultrabolic::g_windowDestroyListener = Event::bus()->m_events.window.destroy.listen([](PHLWINDOWREF window) {
+        if (!ultrabolic::g_unloading)
+            ultrabolic::widgetsWindowDestroyed(window.get());
+    });
+
+    ultrabolic::g_tickListener = Event::bus()->m_events.tick.listen([] {
+        if (!ultrabolic::g_unloading)
+            ultrabolic::widgetsTick();
+    });
+
     if (g_layoutManager && g_layoutManager->dragController())
         ultrabolic::g_dragEndListener = g_layoutManager->dragController()->m_events.ended.listen([] {
+            ultrabolic::widgetsDragEnded();
             ultrabolic::clearHighlights();
             ultrabolic::clearDragHotspot();
         });
@@ -212,7 +232,11 @@ APICALL EXPORT void PLUGIN_EXIT() {
     ultrabolic::g_dragEndListener.reset();
     ultrabolic::g_monitorListener.reset();
     ultrabolic::g_focusListener.reset();
+    ultrabolic::g_windowOpenListener.reset();
+    ultrabolic::g_windowDestroyListener.reset();
+    ultrabolic::g_tickListener.reset();
 
+    ultrabolic::widgetsRestoreAll();
     ultrabolic::clearHighlights();
     ultrabolic::clearDragHotspot();
     ultrabolic::clearWindowScaleOverrides();

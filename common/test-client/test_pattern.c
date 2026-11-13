@@ -76,6 +76,7 @@ struct client {
     double      last_x;
     double      last_y;
     int         geometry_inset;
+    bool        grow_on_hover;
 
     // xdg popup used by the popup-anchor tests
     struct wl_surface*   popup_surface;
@@ -556,6 +557,14 @@ static void pointer_enter(void* data, struct wl_pointer* pointer, uint32_t seria
     c->last_x       = wl_fixed_to_double(sx);
     c->last_y       = wl_fixed_to_double(sy);
     log_event(c, "{\"event\":\"enter\",\"x\":%.6f,\"y\":%.6f}", c->last_x, c->last_y);
+
+    // Simulate the real widget cards: raise the minimum size on hover so the
+    // compositor grows the card, and release it on leave.
+    if (c->grow_on_hover && c->toplevel) {
+        xdg_toplevel_set_min_size(c->toplevel, c->width + 120, c->height + 80);
+        wl_surface_commit(c->surface);
+        wl_display_flush(c->display);
+    }
 }
 
 static void pointer_leave(void* data, struct wl_pointer* pointer, uint32_t serial, struct wl_surface* surface) {
@@ -563,6 +572,11 @@ static void pointer_leave(void* data, struct wl_pointer* pointer, uint32_t seria
     (void)surface;
     struct client* c = data;
     log_event(c, "{\"event\":\"leave\",\"serial\":%u}", serial);
+    if (c->grow_on_hover && c->toplevel) {
+        xdg_toplevel_set_min_size(c->toplevel, 32, 32);
+        wl_surface_commit(c->surface);
+        wl_display_flush(c->display);
+    }
 }
 
 static void pointer_motion(void* data, struct wl_pointer* pointer, uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
@@ -712,6 +726,7 @@ int main(int argc, char** argv) {
     const char* state  = NULL;
     const char* pattern = "default";
     int         geometry_inset = 0;
+    bool        grow_on_hover = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--width") == 0 && i + 1 < argc)
@@ -730,6 +745,8 @@ int main(int argc, char** argv) {
             pattern = argv[++i];
         else if (strcmp(argv[i], "--geometry-inset") == 0 && i + 1 < argc)
             geometry_inset = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--grow-on-hover") == 0)
+            grow_on_hover = true;
     }
     (void)pattern;
 
@@ -744,7 +761,7 @@ int main(int argc, char** argv) {
     sa.sa_handler = on_redraw;
     sigaction(SIGUSR1, &sa, NULL);
 
-    struct client c = {.width = width, .height = height, .events_path = events, .geometry_inset = geometry_inset};
+    struct client c = {.width = width, .height = height, .events_path = events, .geometry_inset = geometry_inset, .grow_on_hover = grow_on_hover};
     if (events) {
         c.events = fopen(events, "a");
         if (!c.events)

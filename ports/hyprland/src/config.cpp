@@ -23,6 +23,11 @@ namespace ultrabolic {
         SP<Config::Values::CIntValue> GRID_MODE;
         SP<Config::Values::CIntValue> TILED_SCOPE;
 
+        SP<Config::Values::CFloatValue> WIDGET_EDGE_THRESHOLD;
+        SP<Config::Values::CFloatValue> WIDGET_DETACH_FRACTION;
+        SP<Config::Values::CFloatValue> WIDGET_PUSH_FRACTION;
+        SP<Config::Values::CIntValue>   WIDGET_DWELL_MS;
+
         SP<Config::Values::CColorValue> GRID_COLOR;
         SP<Config::Values::CFloatValue> GRID_ALPHA;
         SP<Config::Values::CFloatValue> GRID_THICKNESS;
@@ -100,6 +105,16 @@ namespace ultrabolic {
         TILED_SCOPE = addInt(handle, "plugin:ultrabolic:tiled_scope", "tiled windows: 0 = use the whole monitor, 1 = stay inside the focus band", 0, 0, 1,
                              std::unordered_map<std::string, Config::INTEGER>{{"full", 0}, {"focus", 1}});
 
+        WIDGET_EDGE_THRESHOLD =
+            addFloat(handle, "plugin:ultrabolic:widget_edge_threshold", "logical pixels from the usable edge that count as at the edge", 24.0F, 0.0F, 512.0F);
+        WIDGET_DETACH_FRACTION =
+            addFloat(handle, "plugin:ultrabolic:widget_detach_fraction", "fraction of the stash band a widget must be pulled to restore its window", 0.05F, 0.0F, 1.0F);
+        WIDGET_PUSH_FRACTION =
+            addFloat(handle, "plugin:ultrabolic:widget_push_fraction", "fraction of the monitor width a window must be pushed past the clamp to become a widget",
+                     0.01F, 0.0F, 1.0F);
+        WIDGET_DWELL_MS =
+            addInt(handle, "plugin:ultrabolic:widget_dwell_ms", "milliseconds the edge + minimum scale + push state must hold", 150, 0, 5000);
+
         refreshConfig();
     }
 
@@ -169,6 +184,23 @@ namespace ultrabolic {
             nativeSet();
         }
 
+        if (const auto V = readNative<float>("plugin:ultrabolic:widget_edge_threshold")) {
+            next.widgetEdgeThreshold = static_cast<double>(*V);
+            nativeSet();
+        }
+        if (const auto V = readNative<float>("plugin:ultrabolic:widget_detach_fraction")) {
+            next.widgetDetachFraction = static_cast<double>(*V);
+            nativeSet();
+        }
+        if (const auto V = readNative<float>("plugin:ultrabolic:widget_push_fraction")) {
+            next.widgetPushFraction = static_cast<double>(*V);
+            nativeSet();
+        }
+        if (const auto V = readNative<int64_t>("plugin:ultrabolic:widget_dwell_ms")) {
+            next.widgetDwellMs = static_cast<int>(*V);
+            nativeSet();
+        }
+
         next.shape.left   = std::max(0.0, next.shape.left);
         next.shape.center = std::max(0.0, next.shape.center);
         next.shape.right  = std::max(0.0, next.shape.right);
@@ -179,6 +211,10 @@ namespace ultrabolic {
         next.highlightAlpha = std::clamp(next.highlightAlpha, 0.0, 1.0);
         next.highlightThickness = std::clamp(next.highlightThickness, 0.1, 20.0);
         next.tiledScope = std::clamp(next.tiledScope, 0, 1);
+        next.widgetEdgeThreshold  = std::max(0.0, next.widgetEdgeThreshold);
+        next.widgetDetachFraction = std::clamp(next.widgetDetachFraction, 0.0, 1.0);
+        next.widgetPushFraction   = std::clamp(next.widgetPushFraction, 0.0, 1.0);
+        next.widgetDwellMs        = std::clamp(next.widgetDwellMs, 0, 5000);
 
         // The colour alpha fields are descriptive; the renderer uses the
         // separate alpha knobs.
@@ -201,6 +237,10 @@ namespace ultrabolic {
         HIGHLIGHT_COLOR.reset();
         HIGHLIGHT_ALPHA.reset();
         HIGHLIGHT_THICKNESS.reset();
+        WIDGET_EDGE_THRESHOLD.reset();
+        WIDGET_DETACH_FRACTION.reset();
+        WIDGET_PUSH_FRACTION.reset();
+        WIDGET_DWELL_MS.reset();
     }
 
 }

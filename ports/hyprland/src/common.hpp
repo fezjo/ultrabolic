@@ -12,6 +12,7 @@
 #include "field_math.hpp"
 
 #include <string>
+#include <vector>
 
 namespace ultrabolic {
 
@@ -23,6 +24,17 @@ namespace ultrabolic {
     using SShape = math::SShape;
     using SBands = math::SBands;
 
+    struct SWidgetRule {
+        std::string appId;
+        std::string title;
+        std::string process;
+        std::string command;
+        int         width  = 0;
+        int         height = 0;
+
+        bool operator==(const SWidgetRule&) const = default;
+    };
+
     struct SConfig {
         SShape     shape;
         int        gridMode = 2; // 0 none, 1 grid, 2 grid + highlight
@@ -33,6 +45,15 @@ namespace ultrabolic {
         double     highlightAlpha     = 0.55;
         double     highlightThickness = 2.6; // device px
         int        tiledScope         = 0;   // 0 full monitor, 1 focus band only
+
+        // Switch-to-widget (requirements section 12). Opt-in; the rules are
+        // ordered and the first match wins.
+        bool                     widgetEnabled       = false;
+        double                   widgetEdgeThreshold = 24.0; // logical px
+        double                   widgetDetachFraction = 0.05; // of the stash band
+        double                   widgetPushFraction   = 0.01; // of the monitor width
+        int                      widgetDwellMs        = 150;
+        std::vector<SWidgetRule> widgetRules;
     };
 
     extern SConfig g_cfg;
@@ -99,5 +120,19 @@ namespace ultrabolic {
     void applyTiledReservations();
     void dropTiledReservations();
     void forgetLayoutMonitor(Monitor::CMonitor* mon);
+
+    // Switch-to-widget supervision. The drag hooks feed the edge/minimum/push
+    // state; the launch fires while the drag is still live once the dwell
+    // elapses, and the source drag is ended when the widget takes over.
+    void widgetsConfigChanged();
+    void widgetsDragBegin(PHLWINDOW window);
+    void widgetsDragMotion(PHLWINDOW window, double pushX);
+    void widgetsDragEnded();
+    void widgetsWindowOpened(PHLWINDOW window);
+    void widgetsWindowDestroyed(Desktop::View::CWindow* window);
+    void widgetsTick();
+    void widgetsRestoreAll();
+    void widgetsRaise(PHLWINDOW window);
+    bool widgetsIsWidget(PHLWINDOW window);
 
 }

@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <optional>
 #include <ranges>
+#include <regex>
 #include <string_view>
 
 namespace ultrabolic {
@@ -141,6 +142,63 @@ namespace ultrabolic {
             }
         }
 
+        bool validRegexes(const SWidgetRule& rule) {
+            for (const std::string* pattern : {&rule.appId, &rule.title, &rule.process}) {
+                if (pattern->empty())
+                    continue;
+                try {
+                    const std::regex test(*pattern, std::regex::icase);
+                } catch (const std::regex_error&) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void readWidgetRules(const toml::table& widgets, SConfig& config) {
+            const toml::array* rules = widgets["rules"].as_array();
+            if (!rules)
+                return;
+
+            config.widgetRules.clear();
+            for (const auto& node : *rules) {
+                const toml::table* rule = node.as_table();
+                if (!rule)
+                    continue;
+
+                warnUnknown(*rule, {"match_app_id", "match_title", "match_process", "widget", "width", "height"}, "widgets.rules");
+
+                SWidgetRule parsed;
+                assign(*rule, "match_app_id", parsed.appId);
+                assign(*rule, "match_title", parsed.title);
+                assign(*rule, "match_process", parsed.process);
+                assign(*rule, "widget", parsed.command);
+                assign(*rule, "width", parsed.width);
+                assign(*rule, "height", parsed.height);
+
+                if (!validRegexes(parsed)) {
+                    dbg("config: widgets.rules: invalid regex ignored");
+                    continue;
+                }
+                if (parsed.command.empty()) {
+                    dbg("config: widgets.rules: entry without a widget command ignored");
+                    continue;
+                }
+                config.widgetRules.push_back(std::move(parsed));
+            }
+        }
+
+        void applyWidgets(const toml::table& table, SConfig& config) {
+            warnUnknown(table, {"enabled", "edge_threshold", "detach_fraction", "push_fraction", "dwell_ms", "rules"}, "widgets");
+
+            assign(table, "enabled", config.widgetEnabled);
+            assign(table, "edge_threshold", config.widgetEdgeThreshold);
+            assign(table, "detach_fraction", config.widgetDetachFraction);
+            assign(table, "push_fraction", config.widgetPushFraction);
+            assign(table, "dwell_ms", config.widgetDwellMs);
+            readWidgetRules(table, config);
+        }
+
         void clamp(SConfig& config) {
             config.shape.left   = std::max(0.0, config.shape.left);
             config.shape.center = std::max(0.0, config.shape.center);
@@ -153,6 +211,17 @@ namespace ultrabolic {
             config.highlightAlpha    = std::clamp(config.highlightAlpha, 0.0, 1.0);
             config.highlightThickness = std::clamp(config.highlightThickness, 0.1, 20.0);
             config.tiledScope        = std::clamp(config.tiledScope, 0, 1);
+
+            config.widgetEdgeThreshold  = std::max(0.0, config.widgetEdgeThreshold);
+            config.widgetDetachFraction = std::clamp(config.widgetDetachFraction, 0.0, 1.0);
+            config.widgetPushFraction   = std::clamp(config.widgetPushFraction, 0.0, 1.0);
+            config.widgetDwellMs        = std::clamp(config.widgetDwellMs, 0, 5000);
+            for (SWidgetRule& rule : config.widgetRules) {
+                if (rule.width < 1)
+                    rule.width = 320;
+                if (rule.height < 1)
+                    rule.height = 200;
+            }
         }
 
     }
@@ -239,6 +308,8 @@ namespace ultrabolic {
                 applyGrid(*GRID, next);
             if (const auto* LAYOUT = TABLE["layout"].as_table())
                 applyLayout(*LAYOUT, next);
+            if (const auto* WIDGETS = TABLE["widgets"].as_table())
+                applyWidgets(*WIDGETS, next);
 
             clamp(next);
             config = next;
