@@ -324,3 +324,11 @@ run = "cargo build --release --manifest-path widgets/rust/Cargo.toml --bins"
 [tasks."widgets:music"]
 description = "Dump the active MPRIS player as JSON (pass -- --player spotify)"
 run = "cargo run --manifest-path widgets/rust/Cargo.toml -p music-core --bin music-dump -- --dump"
+
+[tasks."widgets:music-gtk"]
+description = "Run the GTK4 MPRIS music widget (pass -- --demo)"
+run = "cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk --"
+
+[tasks."widgets:music-stop"]
+description = "Stop all music widgets and remove stale target locks"
+run = "scripts/stop-music-widgets"

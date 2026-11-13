@@ -1,0 +1,18 @@
+#!/bin/sh
+pkill -x music-gtk 2>/dev/null || true
+tries=0
+while pgrep -x music-gtk >/dev/null 2>&1 && [ "$tries" -lt 40 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+done
+for f in "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/music-widget-*.pid \
+         /run/user/*/u/*/ultrabolic/music-widget-*.pid; do
+    [ -f "$f" ] || continue
+    pid=$(cat "$f" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+        echo "live lock $f -> $pid"
+    else
+        rm -f "$f"
+        echo "removed stale $f"
+    fi
+done

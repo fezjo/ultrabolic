@@ -63,3 +63,12 @@
 # widget          = "ultrabolic-terminal-widget"
 # width           = 320
 # height          = 200
+
+# Now-playing card. The Rust GTK4 frontend reads any MPRIS player; the rule
+# below matches the Spotify desktop client. Add `--demo` to the command to test
+# the card without a running player.
+# [[widgets.rules]]
+# match_app_id = "^(spotify|com\\.spotify\\.client)$"
+# widget       = "/path/to/ultrabolic/widgets/rust/target/release/music-gtk --player spotify"
+# width        = 200
+# height       = 150
