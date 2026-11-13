@@ -178,9 +178,12 @@ under “code present, not re-exercised”, not under “done”.
       the cursor, so un-sticking no longer shrinks the card first. Detach uses
       the pull distance from the usable edge (`detach_fraction` of the stash
       band), matching the Hyprland port, rather than waiting for the focus
-      horizon. The source window is hidden before the card is placed and a
-      settled repaint is deferred, so the original's last frame cannot linger
-      behind the card.
+      horizon; a new press or leaving the edge band clears the suppression so
+      the original can be wrapped again immediately. The source window is
+      hidden before the card is placed. The card window is styled by the
+      `ultrabolic-terminal` widget name with the `background` shorthand, which
+      clears the desktop GTK theme's window background (colour and image) and
+      leaves the rounded corners transparent.
       `push_fraction` widens the edge tolerance. A real noctalia/dux widget
       process and multiple simultaneous slots are still unexercised.
 - [ ] **Rotation verification.** The overlay damage clip and the "upper window
