@@ -40,9 +40,14 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QFile>
 #include <QGuiApplication>
 #include <QHoverEvent>
 #include <QMouseEvent>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <QTimer>
 #include <QWheelEvent>
@@ -86,6 +91,98 @@ int fieldSide(const LogicalOutput *output, const QPointF &point, const Config &c
         return 1;
     }
     return 0;
+}
+
+QString widgetProcessName(Window *window)
+{
+    if (!window || window->pid() <= 0) {
+        return {};
+    }
+    QFile comm(QStringLiteral("/proc/%1/comm").arg(window->pid()));
+    if (!comm.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    return QString::fromUtf8(comm.readLine()).trimmed();
+}
+
+bool processIsDescendant(pid_t child, pid_t ancestor)
+{
+    if (child <= 0 || ancestor <= 0) {
+        return false;
+    }
+    if (child == ancestor) {
+        return true;
+    }
+    for (int depth = 0; depth < 16; ++depth) {
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(child));
+        if (!stat.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return false;
+        }
+        const QString text = QString::fromUtf8(stat.readAll());
+        const int close = text.lastIndexOf(QLatin1Char(')'));
+        if (close < 0) {
+            return false;
+        }
+        const QStringList fields = text.mid(close + 2).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (fields.size() < 2) {
+            return false;
+        }
+        bool ok = false;
+        const pid_t parent = fields.at(1).toInt(&ok);
+        if (!ok || parent <= 0) {
+            return false;
+        }
+        if (parent == ancestor) {
+            return true;
+        }
+        child = parent;
+    }
+    return false;
+}
+
+QString processEnvironmentValue(pid_t pid, const QString &key)
+{
+    if (pid <= 0 || key.isEmpty()) {
+        return {};
+    }
+    QFile environment(QStringLiteral("/proc/%1/environ").arg(pid));
+    if (!environment.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QByteArray data = environment.readAll();
+    const QByteArray prefix = key.toUtf8() + '=';
+    for (const QByteArray &entry : data.split('\0')) {
+        if (entry.startsWith(prefix)) {
+            return QString::fromUtf8(entry.mid(prefix.size()));
+        }
+    }
+    return {};
+}
+
+bool widgetPatternMatches(const QString &pattern, const QString &text)
+{
+    if (pattern.isEmpty()) {
+        return true;
+    }
+    return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption).match(text).hasMatch();
+}
+
+const WidgetRule *matchWidgetRule(const Config &config, Window *window)
+{
+    if (!window || !config.widgetEnabled) {
+        return nullptr;
+    }
+    for (const WidgetRule &rule : config.widgetRules) {
+        if (!widgetPatternMatches(rule.appId, window->resourceClass())
+            || !widgetPatternMatches(rule.title, window->caption())) {
+            continue;
+        }
+        if (!rule.process.isEmpty() && !widgetPatternMatches(rule.process, widgetProcessName(window))) {
+            continue;
+        }
+        return &rule;
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -367,7 +464,6 @@ public:
         return m_effect->handleTouchFrame();
     }
 
-
 private:
     UltrabolicEffect *m_effect;
 };
@@ -379,6 +475,7 @@ UltrabolicEffect::UltrabolicEffect()
     , m_inputFilter(std::make_unique<UltrabolicInputFilter>(this))
 {
     connect(m_config, &ConfigLoader::changed, this, [this]() {
+        reloadWidgets();
         invalidateOverlays();
         damageAll();
     });
@@ -447,6 +544,11 @@ UltrabolicEffect::UltrabolicEffect()
                 input()->pointer()->removeEffectsOverrideCursor();
             }
         }
+        widgetWindowDeleted(w);
+    });
+
+    connect(effects, &EffectsHandler::windowAdded, this, [this](EffectWindow *window) {
+        widgetWindowAdded(window);
     });
 
     if (input()) {
@@ -463,6 +565,10 @@ UltrabolicEffect::UltrabolicEffect()
 UltrabolicEffect::~UltrabolicEffect()
 {
     QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/Ultrabolic"));
+
+    // Unloading must not leave an original hidden behind a widget that is about
+    // to lose its compositor effect.
+    restoreWidgets();
 
     if (input()) {
         input()->uninstallInputEventFilter(m_inputFilter.get());
@@ -582,6 +688,7 @@ void UltrabolicEffect::setEnabled(bool enabled)
     }
     m_enabled = enabled;
     if (!enabled) {
+        restoreWidgets();
         clearScaleOverrides();
         finishMove();
         // A hovered client would otherwise keep pointer focus until the next
@@ -655,6 +762,12 @@ double UltrabolicEffect::scaleFor(Window *window) const
         if (const auto it = m_scaleOverrides.constFind(effectWindow); it != m_scaleOverrides.constEnd()) {
             return it.value();
         }
+    }
+
+    // Widget cards are authored at their readable size. Treat them as 1:1 even
+    // when they sit at the outer edge of a stash.
+    if (isWidgetWindow(window)) {
+        return 1.0;
     }
 
     LogicalOutput *output = window->output();
@@ -1116,6 +1229,12 @@ void UltrabolicEffect::startMove(Window *window, const QPointF &point)
     if (!window) {
         return;
     }
+    // A restored original is re-armed on the next gesture; suppression only
+    // prevents a loop within the same drag.
+    m_widgetSuppressed.remove(window);
+    m_widgetEdgeWindow = nullptr;
+    m_widgetEdgeClock.invalidate();
+    m_widgetEdgeAtRight = false;
     leave();
     qCDebug(lcUltrabolic) << "start move" << window->caption() << point;
 
@@ -1224,6 +1343,16 @@ void UltrabolicEffect::updateMove(const QPointF &point, bool snap)
 
     applyMovePosition();
 
+    // Pull a widget far enough out of its stash and the real window takes over
+    // under the cursor for the rest of the gesture.
+    if (widgetLeavingStash(window, output)) {
+        if (switchBackDuringMove(window, point, output)) {
+            return;
+        }
+    } else {
+        updateWidgetEdgeState(window, output);
+    }
+
     const RectF after = drawnBox(window);
     if (before != after) {
         effects->addRepaint(before.united(after));
@@ -1256,6 +1385,8 @@ void UltrabolicEffect::finishMove()
                 }
                 window->move(clamped);
             }
+            if (m_enabled && m_moveMoved)
+                widgetMoveFinished(window);
         } else {
             clearScaleOverride(window);
         }
@@ -1267,6 +1398,9 @@ void UltrabolicEffect::finishMove()
     m_moveTargetValid = false;
     m_moveScale = 1.0;
     m_moveSide = 0;
+    m_widgetEdgeWindow = nullptr;
+    m_widgetEdgeClock.invalidate();
+    m_widgetEdgeAtRight = false;
     if (input() && input()->pointer()) {
         input()->pointer()->removeEffectsOverrideCursor();
     }
@@ -1280,6 +1414,569 @@ void UltrabolicEffect::finishMove()
     }
     m_lastRows.clear();
     damageAll();
+}
+
+void UltrabolicEffect::reloadWidgets()
+{
+    const Config &config = m_config->config();
+    const bool changed = !m_widgetsValid || config.widgetEnabled != m_lastWidgetEnabled || config.widgetRules != m_lastWidgetRules;
+    m_widgetsValid = true;
+    m_lastWidgetEnabled = config.widgetEnabled;
+    m_lastWidgetRules = config.widgetRules;
+
+    if (changed || !m_enabled || !config.widgetEnabled) {
+        if (!m_widgetSlots.empty() || m_pendingWidget) {
+            restoreWidgets();
+        }
+    }
+}
+
+namespace
+{
+RectF drawnFrameBox(Window *window, double scale)
+{
+    const RectF frame = window->frameGeometry();
+    const QPointF anchor = window->visibleGeometry().center();
+    const QPointF topLeft = anchor + (frame.topLeft() - anchor) * scale;
+    return RectF(topLeft, frame.size() * scale);
+}
+}
+
+void UltrabolicEffect::placeWidget(Window *widget, LogicalOutput *output, bool atRight, int centreY, int width, int height)
+{
+    if (!widget || !output) {
+        return;
+    }
+
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+
+    // Widget cards are rendered 1:1, so pin the real frame to the usable edge
+    // instead of iterating the field scale.
+    const double edge = atRight ? area.right() : area.left();
+    const double left = atRight ? edge - width : edge;
+    widget->moveResize(RectF(left, centreY - height / 2.0, width, height));
+}
+
+bool UltrabolicEffect::isWidgetWindow(Window *window) const
+{
+    if (!window) {
+        return false;
+    }
+    return std::any_of(m_widgetSlots.cbegin(), m_widgetSlots.cend(), [window](const WidgetSlot &slot) {
+        return slot.widget == window;
+    });
+}
+
+bool UltrabolicEffect::widgetTriggerEdge(Window *window, LogicalOutput *output, bool *atRight) const
+{
+    if (atRight) {
+        *atRight = false;
+    }
+    if (!window || !output || isWidgetWindow(window) || m_widgetSuppressed.contains(window)) {
+        return false;
+    }
+
+    const Config &config = m_config->config();
+    if (!config.widgetEnabled || config.widgetRules.isEmpty() || !matchWidgetRule(config, window)) {
+        return false;
+    }
+
+    const double edge = std::clamp(config.shape.edge, 0.02, 1.0);
+    if (scaleFor(window) > edge + 0.02) {
+        return false;
+    }
+
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+    const Bands bands = bandsPx(output->geometry().width(), config);
+    const RectF drawn = drawnFrameBox(window, scaleFor(window));
+    const double margin = std::max(config.widgetEdgeThreshold,
+                                   output->geometry().width() * config.widgetPushFraction);
+    const bool atLeft = bands.left > 0.5 && drawn.left() <= area.left() + margin;
+    const bool atRightEdge = bands.right > 0.5 && drawn.right() >= area.right() - margin;
+    if (!atLeft && !atRightEdge) {
+        return false;
+    }
+
+    if (atRight) {
+        *atRight = atRightEdge && (!atLeft || (area.right() - drawn.right()) <= (drawn.left() - area.left()));
+    }
+    return true;
+}
+
+void UltrabolicEffect::updateWidgetEdgeState(Window *window, LogicalOutput *output)
+{
+    bool atRight = false;
+    if (widgetTriggerEdge(window, output, &atRight)) {
+        if (m_widgetEdgeWindow != window) {
+            m_widgetEdgeWindow = window;
+            m_widgetEdgeClock.start();
+        }
+        m_widgetEdgeAtRight = atRight;
+    } else {
+        m_widgetEdgeWindow = nullptr;
+        m_widgetEdgeClock.invalidate();
+        m_widgetEdgeAtRight = false;
+    }
+}
+
+bool UltrabolicEffect::widgetLeavingStash(Window *widget, LogicalOutput *output) const
+{
+    if (!widget || !output) {
+        return false;
+    }
+    const auto slot = std::find_if(m_widgetSlots.begin(), m_widgetSlots.end(), [widget](const WidgetSlot &entry) {
+        return entry.widget == widget;
+    });
+    if (slot == m_widgetSlots.end()) {
+        return false;
+    }
+
+    const Config &config = m_config->config();
+    const Bands bands = bandsPx(output->geometry().width(), config);
+    const double band = slot->atRight ? bands.right : bands.left;
+    const double margin = std::max(1.0, band * config.widgetDetachFraction);
+    const RectF drawn = drawnFrameBox(widget, scaleFor(widget));
+    const double localLeft = drawn.left() - output->geometry().x();
+    const double localRight = drawn.right() - output->geometry().x();
+
+    if (slot->atRight && bands.right > 0.5) {
+        const double focusEnd = output->geometry().width() - bands.right;
+        return localLeft < focusEnd - margin;
+    }
+    if (!slot->atRight && bands.left > 0.5) {
+        return localRight > bands.left + margin;
+    }
+    return scaleFor(widget) >= 0.999;
+}
+
+void UltrabolicEffect::repinWidget(WidgetSlot &slot)
+{
+    Window *widget = slot.widget;
+    if (!widget || widget->isDeleted()) {
+        return;
+    }
+    LogicalOutput *output = widget->output();
+    if (!output) {
+        return;
+    }
+    const RectF frame = widget->frameGeometry();
+    const int centreY = qRound(drawnFrameBox(widget, scaleFor(widget)).center().y());
+    placeWidget(widget, output, slot.atRight, centreY, qRound(frame.width()), qRound(frame.height()));
+}
+
+bool UltrabolicEffect::switchBackDuringMove(Window *widget, const QPointF &point, LogicalOutput *output)
+{
+    const auto slot = std::find_if(m_widgetSlots.begin(), m_widgetSlots.end(), [widget](const WidgetSlot &entry) {
+        return entry.widget == widget;
+    });
+    if (slot == m_widgetSlots.end()) {
+        return false;
+    }
+
+    Window *original = slot->original;
+    if (!original || original->isDeleted()) {
+        return false;
+    }
+
+    const RectF widgetDrawn = drawnBox(widget);
+    const RectF originalFrame = original->frameGeometry();
+    const QPointF centre = widgetDrawn.center();
+    original->moveResize(RectF(centre - QPointF(originalFrame.width() / 2.0, originalFrame.height() / 2.0), originalFrame.size()));
+    original->setHidden(false);
+    if (workspace()) {
+        workspace()->raiseWindow(original);
+        workspace()->activateWindow(original, true);
+    }
+
+    widget->setHidden(true);
+    widget->closeWindow();
+    m_widgetSlots.erase(slot);
+    m_widgetSuppressed.insert(original);
+    m_widgetEdgeWindow = nullptr;
+    m_widgetEdgeClock.invalidate();
+    m_widgetEdgeAtRight = false;
+
+    // Continue the same button gesture with the real window. Recompute the
+    // drawn grab point so the cursor keeps holding the window it grabbed.
+    leave();
+    m_moveWindow = original;
+    m_moveInitialFrame = original->frameGeometry();
+    m_moveHotspot = point - drawnBox(original).topLeft();
+    const double scale = scaleFor(original);
+    if (scale > 0.001) {
+        m_moveHotspot /= scale;
+    }
+    m_moveBboxOffset = original->visibleGeometry().topLeft() - original->frameGeometry().topLeft();
+    m_moveExtent = original->visibleGeometry().size();
+    m_moveScale = scale;
+    m_moveSide = fieldSide(output, point, m_config->config());
+    m_moveTargetValid = false;
+    setScaleOverride(original, m_moveScale);
+
+    effects->addRepaintFull();
+    qCDebug(lcUltrabolic) << "widget: swap under cursor to" << original->caption();
+    return true;
+}
+
+void UltrabolicEffect::widgetMoveFinished(Window *window)
+{
+    if (!window || !m_enabled) {
+        return;
+    }
+
+    const Config &config = m_config->config();
+    LogicalOutput *output = window->output();
+    if (!output) {
+        return;
+    }
+
+    const auto widgetSlot = std::find_if(m_widgetSlots.begin(), m_widgetSlots.end(), [window](const WidgetSlot &slot) {
+        return slot.widget == window;
+    });
+
+    if (widgetSlot != m_widgetSlots.end()) {
+        const Bands bands = bandsPx(output->geometry().width(), config);
+        const RectF drawn = drawnFrameBox(window, scaleFor(window));
+        const double localLeft = drawn.left() - output->geometry().x();
+        const double localRight = drawn.right() - output->geometry().x();
+        bool unstashed = false;
+        if (widgetSlot->atRight && bands.right > 0.5) {
+            unstashed = localLeft < bands.left + bands.center;
+        } else if (!widgetSlot->atRight && bands.left > 0.5) {
+            unstashed = localRight > bands.left;
+        } else {
+            unstashed = scaleFor(window) >= 0.999;
+        }
+        if (unstashed) {
+            restoreWidgetSlot(*widgetSlot);
+            m_widgetSlots.erase(widgetSlot);
+        } else {
+            // A widget lives at the outer edge of its slot. A nudge that stays
+            // inside the stash snaps back instead of parking there.
+            repinWidget(*widgetSlot);
+        }
+        return;
+    }
+
+    if (!config.widgetEnabled || config.widgetRules.isEmpty()) {
+        return;
+    }
+    if (m_widgetSuppressed.contains(window)) {
+        return;
+    }
+    for (const WidgetSlot &slot : m_widgetSlots) {
+        if (slot.original == window) {
+            return;
+        }
+    }
+    if (m_pendingWidget && m_pendingWidget->original == window) {
+        return;
+    }
+    if (m_pendingWidget) {
+        // Only one pending widget at a time; its launched window has not been
+        // correlated yet.
+        return;
+    }
+
+    if (config.widgetDwellMs > 0
+        && (m_widgetEdgeWindow != window || !m_widgetEdgeClock.isValid()
+            || m_widgetEdgeClock.elapsed() < config.widgetDwellMs)) {
+        return;
+    }
+
+    const WidgetRule *rule = matchWidgetRule(config, window);
+    if (!rule) {
+        return;
+    }
+
+    // The trigger uses the usable edge (panel/dock struts and gaps already
+    // applied), not the monitor bezel. The port reserves no space of its own.
+    RectF area = output->geometryF();
+    if (workspace()) {
+        const RectF usable = workspace()->clientArea(PlacementArea, output);
+        if (!usable.isEmpty()) {
+            area = usable;
+        }
+    }
+
+    const Bands bands = bandsPx(output->geometry().width(), config);
+    const RectF drawn = drawnFrameBox(window, scaleFor(window));
+    if (drawn.right() < output->geometry().x() || drawn.left() > output->geometry().right()) {
+        return;
+    }
+
+    const bool atLeft = bands.left > 0.5 && drawn.left() <= area.left() + config.widgetEdgeThreshold;
+    const bool atRight = bands.right > 0.5 && drawn.right() >= area.right() - config.widgetEdgeThreshold;
+    if (!atLeft && !atRight) {
+        return;
+    }
+
+    const qint64 pid = window->pid();
+    const QString token = QStringLiteral("ultrabolic-%1-%2").arg(QCoreApplication::applicationPid()).arg(++m_widgetGeneration);
+    const int width = rule->width > 0 ? rule->width : 320;
+    const int height = rule->height > 0 ? rule->height : 200;
+    const int centreY = qRound(drawn.center().y());
+
+    QString program;
+    QStringList arguments;
+    const QStringList parts = QProcess::splitCommand(rule->command);
+    if (!parts.isEmpty() && !QStandardPaths::findExecutable(parts.first()).isEmpty()) {
+        program = parts.first();
+        arguments = parts.mid(1);
+    } else {
+        program = QStringLiteral("/bin/sh");
+        arguments = {QStringLiteral("-c"), rule->command};
+    }
+    if (program.isEmpty()) {
+        return;
+    }
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("ULTRABOLIC_WIDGET_TOKEN"), token);
+    env.insert(QStringLiteral("ULTRABOLIC_WIDGET_WIDTH"), QString::number(width));
+    env.insert(QStringLiteral("ULTRABOLIC_WIDGET_HEIGHT"), QString::number(height));
+    if (pid > 0) {
+        env.insert(QStringLiteral("ULTRABOLIC_WIDGET_PID"), QString::number(pid));
+    }
+
+    QProcess process;
+    process.setProgram(program);
+    process.setArguments(arguments);
+    process.setProcessEnvironment(env);
+
+    qint64 childPid = 0;
+    if (!process.startDetached(&childPid)) {
+        qCWarning(lcUltrabolic) << "widget: failed to launch" << rule->command;
+        return;
+    }
+
+    qCDebug(lcUltrabolic) << "widget: launch" << window->caption() << "right" << atRight << "pid" << childPid;
+
+    auto pending = std::make_unique<PendingWidget>();
+    pending->original = window;
+    pending->pid = childPid;
+    pending->token = token;
+    pending->width = width;
+    pending->height = height;
+    pending->centreY = centreY;
+    pending->atRight = atRight;
+    pending->generation = m_widgetGeneration;
+    const quint64 generation = m_widgetGeneration;
+    m_pendingWidget = std::move(pending);
+
+    QTimer::singleShot(4000, this, [this, generation]() {
+        if (m_pendingWidget && m_pendingWidget->generation == generation) {
+            m_pendingWidget.reset();
+        }
+    });
+}
+
+void UltrabolicEffect::widgetWindowAdded(EffectWindow *effectWindow)
+{
+    if (!m_pendingWidget || !effectWindow) {
+        return;
+    }
+    Window *window = windowOf(effectWindow);
+    if (!window || window->isDeleted() || window == m_pendingWidget->original) {
+        return;
+    }
+    if (!window->isNormalWindow() && !window->isDialog()) {
+        return;
+    }
+    if (isLayerShell(window) || window->isPopupWindow() || window->isSpecialWindow()) {
+        return;
+    }
+    if (m_pendingWidget->pid > 0 && !processIsDescendant(window->pid(), static_cast<pid_t>(m_pendingWidget->pid))) {
+        return;
+    }
+    const QString token = processEnvironmentValue(window->pid(), QStringLiteral("ULTRABOLIC_WIDGET_TOKEN"));
+    if (!token.isEmpty() && token != m_pendingWidget->token) {
+        return;
+    }
+
+    Window *original = m_pendingWidget->original;
+    if (!original || original->isDeleted() || !original->isOnCurrentDesktop()) {
+        m_pendingWidget.reset();
+        return;
+    }
+
+    if (window->isFullScreen()) {
+        window->setFullScreen(false);
+    }
+    if (window->isMinimized()) {
+        window->setMinimized(false);
+    }
+
+    const int width = m_pendingWidget->width;
+    const int height = m_pendingWidget->height;
+    const int centreY = m_pendingWidget->centreY;
+    const bool atRight = m_pendingWidget->atRight;
+
+    if (workspace()) {
+        workspace()->raiseWindow(window);
+    }
+
+    LogicalOutput *output = original->output();
+    if (!output) {
+        output = window->output();
+    }
+    if (output) {
+        placeWidget(window, output, atRight, centreY, width, height);
+    }
+
+    original->setHidden(true);
+
+    WidgetSlot slot;
+    slot.original = original;
+    slot.widget = window;
+    slot.atRight = atRight;
+    m_widgetSlots.push_back(slot);
+
+    if (workspace()) {
+        workspace()->activateWindow(window, true);
+    }
+
+    m_pendingWidget.reset();
+    effects->addRepaintFull();
+
+    qCInfo(lcUltrabolic) << "widget up for" << original->caption() << "right" << atRight;
+}
+
+void UltrabolicEffect::widgetWindowDeleted(Window *window)
+{
+    if (!window) {
+        return;
+    }
+
+    m_widgetSuppressed.remove(window);
+
+    if (m_pendingWidget && m_pendingWidget->original == window) {
+        m_pendingWidget.reset();
+        return;
+    }
+
+    const auto asOriginal = std::find_if(m_widgetSlots.begin(), m_widgetSlots.end(), [window](const WidgetSlot &slot) {
+        return slot.original == window;
+    });
+    if (asOriginal != m_widgetSlots.end()) {
+        if (Window *widget = asOriginal->widget) {
+            if (!widget->isDeleted()) {
+                widget->closeWindow();
+            }
+        }
+        m_widgetSlots.erase(asOriginal);
+        return;
+    }
+
+    const auto asWidget = std::find_if(m_widgetSlots.begin(), m_widgetSlots.end(), [window](const WidgetSlot &slot) {
+        return slot.widget == window;
+    });
+    if (asWidget != m_widgetSlots.end()) {
+        Window *original = asWidget->original;
+        if (original && !original->isDeleted()) {
+            original->setHidden(false);
+            m_widgetSuppressed.insert(original);
+            if (workspace()) {
+                workspace()->raiseWindow(original);
+            }
+            m_widgetRestoreFocus = original;
+        }
+        m_widgetSlots.erase(asWidget);
+    }
+}
+
+void UltrabolicEffect::widgetTick()
+{
+    if (!m_enabled) {
+        return;
+    }
+
+    reloadWidgets();
+
+    if (m_widgetRestoreFocus) {
+        Window *original = m_widgetRestoreFocus;
+        m_widgetRestoreFocus = nullptr;
+        if (original && !original->isDeleted() && !original->isHidden() && workspace()) {
+            workspace()->activateWindow(original, true);
+        }
+    }
+
+    for (size_t index = 0; index < m_widgetSlots.size();) {
+        WidgetSlot &slot = m_widgetSlots[index];
+        Window *original = slot.original;
+        Window *widget = slot.widget;
+
+        const bool originalAlive = original && !original->isDeleted() && original->isOnCurrentDesktop()
+            && original->isOnCurrentActivity() && !original->isFullScreen() && !original->isMinimized()
+            && original->maximizeMode() == MaximizeRestore && original->quickTileMode() == QuickTileMode(QuickTileFlag::None)
+            && !original->tile();
+        const bool widgetAlive = widget && !widget->isDeleted();
+
+        if (originalAlive && widgetAlive) {
+            ++index;
+            continue;
+        }
+
+        if (originalAlive) {
+            original->setHidden(false);
+            if (workspace()) {
+                workspace()->raiseWindow(original);
+            }
+            m_widgetRestoreFocus = original;
+        }
+        if (widget && !widget->isDeleted()) {
+            widget->closeWindow();
+        }
+        m_widgetSlots.erase(m_widgetSlots.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+}
+
+void UltrabolicEffect::restoreWidgetSlot(WidgetSlot &slot)
+{
+    Window *original = slot.original;
+    Window *widget = slot.widget;
+
+    if (original && !original->isDeleted()) {
+        if (widget && !widget->isDeleted()) {
+            const RectF widgetFrame = widget->frameGeometry();
+            const RectF originalFrame = original->frameGeometry();
+            original->moveResize(RectF(widgetFrame.center() - QPointF(originalFrame.width() / 2.0, originalFrame.height() / 2.0), originalFrame.size()));
+        }
+        original->setHidden(false);
+        m_widgetSuppressed.insert(original);
+        if (workspace()) {
+            workspace()->raiseWindow(original);
+            workspace()->activateWindow(original, true);
+        }
+    }
+
+    if (widget && !widget->isDeleted()) {
+        widget->closeWindow();
+    }
+}
+
+void UltrabolicEffect::restoreWidgets()
+{
+    for (WidgetSlot &slot : m_widgetSlots) {
+        restoreWidgetSlot(slot);
+    }
+    m_widgetSlots.clear();
+    m_pendingWidget.reset();
+    m_widgetRestoreFocus = nullptr;
+    m_widgetSuppressed.clear();
+    effects->addRepaintFull();
 }
 
 QPointF UltrabolicEffect::clampX(Window *window, const QPointF &pos, const QPointF &pointer, double scale, LogicalOutput *output) const
@@ -1693,6 +2390,7 @@ bool UltrabolicEffect::handleTouchFrame()
 
 void UltrabolicEffect::prePaintScreen(ScreenPrePaintData &data)
 {
+    widgetTick();
     effects->prePaintScreen(data);
 
     // KWin's interactive-move machinery can still nudge the real geometry

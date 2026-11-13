@@ -12,9 +12,11 @@
 #include <QPointer>
 #include <QSet>
 #include <QSizeF>
+#include <QString>
 
 #include <map>
 #include <memory>
+#include <vector>
 
 namespace KWin
 {
@@ -107,6 +109,41 @@ private:
     void sendDecorationRelease(KWin::PointerButtonEvent *event);
     bool sendDecorationAxis(KWin::Window *window, KWin::PointerAxisEvent *event);
 
+    void reloadWidgets();
+    void widgetMoveFinished(KWin::Window *window);
+    void widgetWindowAdded(KWin::EffectWindow *window);
+    void widgetWindowDeleted(KWin::Window *window);
+    void widgetTick();
+    void restoreWidgets();
+    void placeWidget(KWin::Window *widget, KWin::LogicalOutput *output, bool atRight, int centreY, int width, int height);
+    bool widgetLeavingStash(KWin::Window *widget, KWin::LogicalOutput *output) const;
+    bool isWidgetWindow(KWin::Window *window) const;
+    bool widgetTriggerEdge(KWin::Window *window, KWin::LogicalOutput *output, bool *atRight) const;
+    void updateWidgetEdgeState(KWin::Window *window, KWin::LogicalOutput *output);
+
+    struct WidgetSlot
+    {
+        QPointer<KWin::Window> original;
+        QPointer<KWin::Window> widget;
+        bool atRight = false;
+    };
+
+    struct PendingWidget
+    {
+        QPointer<KWin::Window> original;
+        qint64 pid = 0;
+        QString token;
+        int width = 320;
+        int height = 200;
+        int centreY = 0;
+        bool atRight = false;
+        quint64 generation = 0;
+    };
+
+    void restoreWidgetSlot(WidgetSlot &slot);
+    void repinWidget(WidgetSlot &slot);
+    bool switchBackDuringMove(KWin::Window *widget, const QPointF &point, KWin::LogicalOutput *output);
+
     void startMove(KWin::Window *window, const QPointF &point);
     void beginNativeMove(KWin::Window *window);
     void connectMoveSignals(KWin::Window *window);
@@ -172,6 +209,21 @@ private:
     int m_moveSide = 0; // -1 left stash, 0 focus, +1 right stash
     bool m_moveMoved = false;
     bool m_nativeMoveActive = false;
+
+    // Switch-to-widget state. The original is hidden only once the widget has
+    // mapped; a failed launch therefore leaves the normal scaled window.
+    std::vector<WidgetSlot> m_widgetSlots;
+    std::unique_ptr<PendingWidget> m_pendingWidget;
+    QSet<KWin::Window *> m_widgetSuppressed;
+    QPointer<KWin::Window> m_widgetRestoreFocus;
+    bool m_widgetsValid = false;
+    bool m_lastWidgetEnabled = false;
+    QVector<WidgetRule> m_lastWidgetRules;
+    quint64 m_widgetGeneration = 0;
+
+    QPointer<KWin::Window> m_widgetEdgeWindow;
+    QElapsedTimer m_widgetEdgeClock;
+    bool m_widgetEdgeAtRight = false;
 };
 
 } // namespace ultrabolic

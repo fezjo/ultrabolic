@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -150,6 +151,70 @@ void applyLayout(const toml::table &table, Config &config)
     }
 }
 
+bool validRegex(const QString &pattern)
+{
+    if (pattern.isEmpty()) {
+        return true;
+    }
+    return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption).isValid();
+}
+
+void applyWidgets(const toml::table &table, Config &config)
+{
+    warnUnknown(table, {"enabled", "edge_threshold", "detach_fraction", "push_fraction", "dwell_ms", "rules"}, "widgets");
+
+    assign(table, "enabled", config.widgetEnabled);
+    assign(table, "edge_threshold", config.widgetEdgeThreshold);
+    assign(table, "detach_fraction", config.widgetDetachFraction);
+    assign(table, "push_fraction", config.widgetPushFraction);
+    assign(table, "dwell_ms", config.widgetDwellMs);
+
+    const auto *rules = table["rules"].as_array();
+    if (!rules) {
+        return;
+    }
+
+    config.widgetRules.clear();
+    for (const auto &node : *rules) {
+        const auto *rule = node.as_table();
+        if (!rule) {
+            continue;
+        }
+
+        warnUnknown(*rule, {"match_app_id", "match_title", "match_process", "widget", "width", "height"}, "widgets.rules");
+
+        WidgetRule parsed;
+        if (const auto text = (*rule)["match_app_id"].value<std::string>()) {
+            parsed.appId = QString::fromStdString(*text);
+        }
+        if (const auto text = (*rule)["match_title"].value<std::string>()) {
+            parsed.title = QString::fromStdString(*text);
+        }
+        if (const auto text = (*rule)["match_process"].value<std::string>()) {
+            parsed.process = QString::fromStdString(*text);
+        }
+        if (const auto text = (*rule)["widget"].value<std::string>()) {
+            parsed.command = QString::fromStdString(*text);
+        }
+        if (const auto number = (*rule)["width"].value<int64_t>()) {
+            parsed.width = static_cast<int>(*number);
+        }
+        if (const auto number = (*rule)["height"].value<int64_t>()) {
+            parsed.height = static_cast<int>(*number);
+        }
+
+        if (!validRegex(parsed.appId) || !validRegex(parsed.title) || !validRegex(parsed.process)) {
+            qCWarning(lcUltrabolic) << "config: widgets.rules: invalid regex ignored";
+            continue;
+        }
+        if (parsed.command.isEmpty()) {
+            qCWarning(lcUltrabolic) << "config: widgets.rules: entry without a widget command ignored";
+            continue;
+        }
+        config.widgetRules.append(parsed);
+    }
+}
+
 void clampConfig(Config &config)
 {
     const auto finite = [](double value, double fallback) {
@@ -175,6 +240,19 @@ void clampConfig(Config &config)
     config.highlightAlpha = std::clamp(config.highlightAlpha, 0.0, 1.0);
     config.highlightThickness = std::clamp(config.highlightThickness, 0.1, 20.0);
     config.tiledScope = std::clamp(config.tiledScope, 0, 1);
+
+    config.widgetEdgeThreshold = std::isfinite(config.widgetEdgeThreshold) ? std::max(0.0, config.widgetEdgeThreshold) : 24.0;
+    config.widgetDetachFraction = std::isfinite(config.widgetDetachFraction) ? std::clamp(config.widgetDetachFraction, 0.0, 1.0) : 0.05;
+    config.widgetPushFraction = std::isfinite(config.widgetPushFraction) ? std::clamp(config.widgetPushFraction, 0.0, 1.0) : 0.01;
+    config.widgetDwellMs = std::clamp(config.widgetDwellMs, 0, 5000);
+    for (WidgetRule &rule : config.widgetRules) {
+        if (rule.width < 1) {
+            rule.width = 320;
+        }
+        if (rule.height < 1) {
+            rule.height = 200;
+        }
+    }
 }
 
 } // namespace
@@ -280,6 +358,9 @@ bool ConfigLoader::reload()
             }
             if (const auto *quality = table["quality"].as_table()) {
                 applyQuality(*quality, next);
+            }
+            if (const auto *widgets = table["widgets"].as_table()) {
+                applyWidgets(*widgets, next);
             }
             clampConfig(next);
         } catch (const toml::parse_error &error) {

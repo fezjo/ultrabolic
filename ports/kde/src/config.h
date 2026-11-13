@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QObject>
 #include <QString>
+#include <QVector>
 
 class QFileSystemWatcher;
 
@@ -18,6 +19,17 @@ struct Shape {
     bool operator==(const Shape &) const = default;
 };
 
+struct WidgetRule {
+    QString appId;
+    QString title;
+    QString process;
+    QString command;
+    int width = 0;
+    int height = 0;
+
+    bool operator==(const WidgetRule &) const = default;
+};
+
 struct Config {
     Shape shape;
     int gridMode = 2; // 0 none, 1 grid, 2 grid + highlight
@@ -29,6 +41,15 @@ struct Config {
     double highlightThickness = 2.6; // device pixels
     int tiledScope = 0; // 0 full monitor, 1 focus band only
     bool mipmaps = true;
+
+    // Switch-to-widget (requirements section 12). Opt-in; rules are ordered
+    // and the first match wins.
+    bool widgetEnabled = false;
+    double widgetEdgeThreshold = 24.0;
+    double widgetDetachFraction = 0.05; // of the stash band
+    double widgetPushFraction = 0.01;   // of the monitor width
+    int widgetDwellMs = 150;
+    QVector<WidgetRule> widgetRules;
 
     bool operator==(const Config &) const = default;
 };

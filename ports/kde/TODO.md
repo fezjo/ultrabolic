@@ -145,13 +145,18 @@ under “code present, not re-exercised”, not under “done”.
 - [ ] **`tiled_scope = "focus"`.** Parsed (`config.h:30`, `config.cpp:139-151`)
       but unused. KWin’s tiling area is not pluggable; this needs an
       approximation or a documented, accepted gap.
-- [x] **Widgets (requirements §12) — trigger wired.** `effect.cpp` reads the
-      same `[widgets]` rules as the Hyprland port, triggers at move end when the
-      drawn frame reaches the usable stash edge, launches the widget detached,
-      correlates it by PID/descendant PID, pins it to the edge, hides the
-      original with `Window::setHidden()`, and restores on widget drag-back,
-      widget deletion, rule change, disable and unload. Builds against KWin
-      6.8.2; a nested live widget process is still unexercised.
+- [x] **Widgets (requirements §12).** `effect.cpp` reads the shared
+      `[widgets]` rules, matches app id/title/process, triggers after the drawn
+      frame reaches the usable stash edge and holds for `dwell_ms`, launches
+      the widget detached with a correlation token and size environment,
+      correlates it by token/descendant PID, pins it to the usable edge at its
+      authored size (**1:1**, not field-scaled), hides the original with
+      `Window::setHidden()`, and restores it on widget drag-back (using
+      `detach_fraction`), widget deletion, rule change, disable and unload.
+      Verified in the nested KWin: hold-trigger launch, 1:1 widget, drag-back
+      restore, and an immediate release that correctly does not trigger.
+      `push_fraction` widens the edge tolerance. A real noctalia/dux widget
+      process and multiple simultaneous slots are still unexercised.
 - [ ] **Rotation.** The overlay texture is built unrotated, and the grid scissor
       path uses pre-transform device coordinates; rotation is unsupported.
 - [ ] **Multi-output runtime test.** Geometry, caches and the drag clamp now use
