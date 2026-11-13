@@ -69,6 +69,13 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             self.parent_size_allocate(width, height, baseline);
             if let Some(child) = self.obj().first_child() {
+                // Never allocate below the child's minimum: the overflow is
+                // clipped, instead of a vexpand child receiving a negative
+                // height for a frame.
+                let (min_width, _, _, _) = child.measure(gtk::Orientation::Horizontal, height);
+                let width = width.max(min_width);
+                let (min_height, _, _, _) = child.measure(gtk::Orientation::Vertical, width);
+                let height = height.max(min_height);
                 child.allocate(width, height, baseline, None);
             }
         }

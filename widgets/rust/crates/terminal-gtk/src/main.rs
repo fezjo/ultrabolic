@@ -857,7 +857,17 @@ impl App {
             shell_path_lines,
             subtitle_size,
             subtitle_lines,
-            detail_width: (width - type_metrics.pad() * 2.0).max(24.0),
+            detail_width: {
+                let stable = if self.hovered.get()
+                    || self.settling.get()
+                    || self.detail_fade.get() > 0.001
+                {
+                    self.last_expanded.get().0
+                } else {
+                    width
+                };
+                (stable - type_metrics.pad() * 2.0).max(24.0)
+            },
             branch_size,
             timer_size,
             status_size,
@@ -1021,21 +1031,25 @@ fn install(app: &Rc<App>) {
 
     {
         let weak = Rc::downgrade(app);
+        app.window.connect_realize(move |window| {
+            let Some(surface) = window.surface() else {
+                return;
+            };
+            let weak = weak.clone();
+            surface.connect_layout(move |_, _width, _height| {
+                if let Some(app) = weak.upgrade() {
+                    app.check_size();
+                }
+            });
+        });
+    }
+
+    {
+        let weak = Rc::downgrade(app);
         app.window.connect_map(move |_window| {
             // The window maps at its default size or at the size the compositor
             // configured. The first render adopts whichever size was presented.
             if let Some(app) = weak.upgrade() {
-                if app.hovered.get() {
-                    // The pointer was already over the card before it mapped, so
-                    // the enter handler could not see the presented size.
-                    if let Some(actual) = app.actual_size() {
-                        app.base.set(actual);
-                        let expanded = Metrics::for_size(actual.0, actual.1).expanded();
-                        app.last_expanded.set(expanded);
-                        app.desired.set(expanded);
-                        app.request_size(expanded);
-                    }
-                }
                 app.render();
                 app.reveal();
                 // The window background is normally styled after the first

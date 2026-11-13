@@ -12,7 +12,7 @@ use gtk4 as gtk;
 use widget_core::{ShellKind, ShellView};
 use widget_design::{shell_symbol, Color, Metrics, ShellSymbol};
 use widget_gtk::clamp::WidthClamp;
-use widget_gtk::fit::tighten;
+use widget_gtk::fit::{fit_middle, tighten, MONO, SANS};
 
 use crate::style::Theme;
 
@@ -154,11 +154,30 @@ impl ShellCard {
     }
 
     pub fn update(&self, shell: &ShellView, theme: &Theme, metrics: Metrics, _hovered: bool) {
-        self.name.set_text(&shell.big_path);
-        self.path.set_text(&shell.path_full);
+        let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
+        let context = self.name.pango_context();
+        let name_text = fit_middle(
+            &context,
+            &shell.big_path,
+            text_width,
+            theme.shell_name_lines,
+            theme.shell_name_size,
+            SANS,
+            pango::Weight::Ultraheavy,
+        );
+        let path_text = fit_middle(
+            &context,
+            &shell.path_full,
+            text_width,
+            theme.shell_path_lines,
+            theme.shell_path_size,
+            MONO,
+            pango::Weight::Ultrabold,
+        );
+        self.name.set_text(&name_text);
+        self.path.set_text(&path_text);
         self.path.set_visible(!shell.path_full.is_empty());
 
-        let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
         self.name.set_lines(theme.shell_name_lines as i32);
         self.path.set_lines(theme.shell_path_lines as i32);
 
@@ -180,7 +199,16 @@ impl ShellCard {
         self.symbol_area.queue_draw();
 
         let has_branch = !shell.branch.is_empty();
-        self.branch.set_text(&shell.branch);
+        let branch_text = fit_middle(
+            &context,
+            &shell.branch,
+            text_width,
+            1,
+            theme.branch_size,
+            MONO,
+            pango::Weight::Ultrabold,
+        );
+        self.branch.set_text(&branch_text);
         self.branch_clamp.set_max_width(text_width as i32);
         self.branch_dot.set_visible(has_branch);
         self.branch_clamp.set_visible(has_branch);

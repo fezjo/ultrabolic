@@ -31,6 +31,11 @@ mod imp {
     }
 
     impl ObjectImpl for WidthClamp {
+        fn constructed(&self) {
+            self.parent_constructed();
+            self.obj().set_overflow(gtk::Overflow::Hidden);
+        }
+
         fn dispose(&self) {
             if let Some(child) = self.child.borrow_mut().take() {
                 child.unparent();
@@ -69,8 +74,10 @@ mod imp {
             self.parent_size_allocate(width, height, baseline);
             let child = self.child.borrow();
             if let Some(child) = child.as_ref() {
+                // Allocate at the cap, not at the shrinking surface width, so
+                // hovered text keeps its layout while the card animates.
                 let cap = self.max_width.get();
-                let child_width = if cap > 0 { width.min(cap) } else { width };
+                let child_width = if cap > 0 { cap } else { width };
                 child.allocate(child_width.max(1), height, baseline, None);
             }
         }

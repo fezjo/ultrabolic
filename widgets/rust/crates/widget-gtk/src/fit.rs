@@ -142,6 +142,60 @@ pub fn fit_to_box(
     )
 }
 
+/// Text with a middle ellipsis that fits within `max_lines` at `width`.
+///
+/// Pango can only ellipsize the last visual line, so a wrapped value would
+/// otherwise end up with the ellipsis in the middle of the last line. Here the
+/// string itself is shortened: the head is kept at the start, the tail at the
+/// end, and an ellipsis marks the cut. The result wraps normally.
+#[allow(clippy::too_many_arguments)]
+pub fn fit_middle(
+    context: &pango::Context,
+    text: &str,
+    width: f64,
+    max_lines: usize,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return String::new();
+    }
+    let fits = |candidate: &str| {
+        let layout = layout(context, candidate, size, family, weight);
+        let usable = usable_width(context, width, size, family, weight);
+        layout.set_width((usable * f64::from(pango::SCALE)) as i32);
+        layout.set_wrap(pango::WrapMode::Char);
+        (layout.line_count() as usize) <= max_lines
+    };
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut low = 1usize;
+    let mut high = chars.len();
+    let mut best = "…".to_string();
+    while low <= high {
+        let middle = (low + high) / 2;
+        let head = ((middle * 3) / 5).max(1).min(middle);
+        let tail = middle - head;
+        let mut candidate: String = chars[..head].iter().collect();
+        candidate.push('…');
+        if tail > 0 {
+            candidate.extend(chars[chars.len() - tail..].iter());
+        }
+        if fits(&candidate) {
+            best = candidate;
+            low = middle + 1;
+        } else if middle == 0 {
+            break;
+        } else {
+            high = middle - 1;
+        }
+    }
+    best
+}
+
 /// Result of a fit that prefers a single line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextFit {
@@ -305,6 +359,32 @@ mod tests {
             size -= 0.25;
         }
         min
+    }
+
+    #[test]
+    fn middle_fit_keeps_both_ends_within_the_line_cap() {
+        let context = context();
+        let text = "/home/fezjo/src/ultrabolic/widgets/rust/crates/terminal-gtk/src/\
+                    delta-component/epsilon-component/eta-component";
+        let fitted = fit_middle(
+            &context,
+            text,
+            180.0,
+            3,
+            12.0,
+            MONO,
+            pango::Weight::Semibold,
+        );
+        assert!(fitted.contains('…'), "{fitted}");
+        assert!(fitted.starts_with('/'), "{fitted}");
+        assert!(fitted.ends_with("eta-component"), "{fitted}");
+        let layout = layout(&context, &fitted, 12.0, MONO, pango::Weight::Semibold);
+        layout.set_width(
+            (usable_width(&context, 180.0, 12.0, MONO, pango::Weight::Semibold)
+                * f64::from(pango::SCALE)) as i32,
+        );
+        layout.set_wrap(pango::WrapMode::Char);
+        assert!(layout.line_count() <= 3, "{fitted}");
     }
 
     #[test]

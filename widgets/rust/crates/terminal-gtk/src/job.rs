@@ -12,7 +12,7 @@ use gtk4 as gtk;
 use widget_core::{Details, Progress};
 use widget_design::{Color, JobMark, Metrics, NERD_FONT};
 use widget_gtk::clamp::WidthClamp;
-use widget_gtk::fit::{measure_width, no_hyphens, tighten, SANS};
+use widget_gtk::fit::{fit_middle, measure_width, no_hyphens, tighten, MONO, SANS};
 
 use crate::style::Theme;
 
@@ -53,6 +53,7 @@ pub struct JobCard {
     track_color: Rc<Cell<Color>>,
     band: gtk::Box,
     details: gtk::Box,
+    grid: gtk::Grid,
     command_label: gtk::Label,
     command_value: gtk::Label,
     path_label: gtk::Label,
@@ -121,7 +122,7 @@ impl JobCard {
         subtitle.set_wrap_mode(pango::WrapMode::Char);
         subtitle.set_justify(gtk::Justification::Left);
         subtitle.set_lines(1);
-        subtitle.set_ellipsize(pango::EllipsizeMode::Middle);
+        subtitle.set_ellipsize(pango::EllipsizeMode::End);
         subtitle.set_visible(false);
         tighten(&subtitle);
 
@@ -295,6 +296,7 @@ impl JobCard {
             track_color,
             band,
             details,
+            grid,
             command_label,
             command_value,
             path_label,
@@ -323,7 +325,16 @@ impl JobCard {
     ) {
         self.name.set_text(&content.name);
         let subtitle = content.subtitle.as_deref().unwrap_or("");
-        self.subtitle.set_text(subtitle);
+        let subtitle_text = fit_middle(
+            context,
+            subtitle,
+            (metrics.width - metrics.pad() * 2.0).max(24.0),
+            theme.subtitle_lines,
+            theme.subtitle_size,
+            MONO,
+            pango::Weight::Ultrabold,
+        );
+        self.subtitle.set_text(&subtitle_text);
         self.subtitle.set_lines(theme.subtitle_lines as i32);
         self.subtitle.set_visible(!subtitle.is_empty());
 
@@ -344,6 +355,8 @@ impl JobCard {
         self.timer.set_visible(!content.right.is_empty());
 
         let gap = metrics.gap();
+        self.grid.set_column_spacing((gap * 2.0).round() as u32);
+        self.grid.set_row_spacing((gap * 1.4).round() as u32);
         // A short slot with tall details must clip the band at the bottom, not
         // give the accent block a negative height (GTK warns and the headline
         // disappears).
@@ -368,9 +381,7 @@ impl JobCard {
                 pango::Weight::Ultrabold,
             ));
         }
-        let label_width = ((label_width * 1.25).min(theme.detail_width * 0.28))
-            .ceil()
-            .max(1.0) as i32;
+        let label_width = (label_width * 1.1).ceil().max(1.0) as i32 + (gap * 2.0).round() as i32;
         for label in [
             &self.command_label,
             &self.path_label,
@@ -379,13 +390,24 @@ impl JobCard {
         ] {
             label.set_size_request(label_width, -1);
         }
-        self.command_label
-            .set_size_request(label_width + (gap * 2.0).round() as i32, -1);
-
-        self.command_value.set_text(&content.details.command);
-        self.path_value.set_text(&content.details.path);
-        self.branch_value.set_text(&content.details.branch);
-        self.started_value.set_text(&content.details.started);
+        let value_width = (theme.detail_width - f64::from(label_width) - gap * 2.0).max(24.0);
+        let value = |text: &str| {
+            fit_middle(
+                context,
+                text,
+                value_width,
+                3,
+                theme.detail_size,
+                MONO,
+                pango::Weight::Semibold,
+            )
+        };
+        self.command_value
+            .set_text(&value(&content.details.command));
+        self.path_value.set_text(&value(&content.details.path));
+        self.branch_value.set_text(&value(&content.details.branch));
+        self.started_value
+            .set_text(&value(&content.details.started));
 
         set_row_visible(
             &self.command_label,
@@ -455,6 +477,27 @@ impl JobCard {
         natural
     }
 
+    /// Update the parts that change every poll without re-fitting the card.
+    pub fn set_dynamic(&self, right: &str, progress: &Option<Progress>) {
+        if self.timer.text() != right {
+            self.timer.set_text(right);
+        }
+        match progress {
+            Some(progress) => {
+                self.progress_row.set_visible(true);
+                if self.progress_text.text() != progress.text {
+                    self.progress_text.set_text(&progress.text);
+                }
+                let fraction = progress.fraction.clamp(0.0, 1.0);
+                if (self.progress_fraction.get() - fraction).abs() > f64::EPSILON {
+                    self.progress_fraction.set(fraction);
+                    self.progress_area.queue_draw();
+                }
+            }
+            None => self.progress_row.set_visible(false),
+        }
+    }
+
     /// The fade ticker drives the opacity directly so it does not force a full
     /// relayout on every 16 ms frame.
     pub fn set_detail_opacity(&self, opacity: f64) {
@@ -482,7 +525,7 @@ fn detail_value() -> gtk::Label {
     label.set_wrap(true);
     label.set_wrap_mode(pango::WrapMode::WordChar);
     label.set_lines(3);
-    label.set_ellipsize(pango::EllipsizeMode::Middle);
+    label.set_ellipsize(pango::EllipsizeMode::End);
     tighten(&label);
     label
 }
