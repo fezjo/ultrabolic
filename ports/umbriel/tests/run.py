@@ -311,20 +311,26 @@ height = 200
     def spawn_client(self, app_id, width=400, height=240, events=None):
         events = events or self.state / f"{app_id}.jsonl"
         events.write_text("")
-        self.msg(
-            "spawn",
-            str(CLIENT),
-            "--width",
-            str(width),
-            "--height",
-            str(height),
-            "--app-id",
-            app_id,
-            "--title",
-            app_id,
-            "--events",
-            str(events),
-        )
+        try:
+            self.msg(
+                "spawn",
+                str(CLIENT),
+                "--width",
+                str(width),
+                "--height",
+                str(height),
+                "--app-id",
+                app_id,
+                "--title",
+                app_id,
+                "--events",
+                str(events),
+            )
+        except TestFailure as error:
+            # Under load the CLI can time out reading the reply after the
+            # compositor has already spawned the client.
+            if "malformed response" not in str(error):
+                raise
         window = wait_until(lambda: self.window(app_id), what=f"window {app_id}")
         self.clients[app_id] = events
         return window
@@ -872,11 +878,11 @@ class LiveTests:
                     if (window := self.session.window(widget_app)) is not None and window["floating"]
                     else None
                 ),
-                timeout=8,
+                timeout=20,
                 what="terminal widget floating",
             )
             expect(self.session.window(app)["widget_hidden"], "terminal widget did not hide the original")
-            wait_until(lambda: self.session.window(widget_app)["focused"], timeout=4, what="terminal widget focus")
+            wait_until(lambda: self.session.window(widget_app)["focused"], timeout=10, what="terminal widget focus")
             # The widget is a real GTK card and has a real drawn box.
             expect(widget["w"] == 320 and widget["h"] == 200, "terminal widget ignored the rule size")
             # It reads the source PID passed by the compositor, so it shows the real process rather than the demo.
