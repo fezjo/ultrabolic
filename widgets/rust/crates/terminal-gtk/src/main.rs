@@ -71,10 +71,11 @@ impl Card {
         theme: &Theme,
         metrics: Metrics,
         hovered: bool,
+        glyphs: bool,
     ) {
         match (self, view) {
             (Self::Job(card), ViewModel::Job(job)) => {
-                card.update(context, job, theme, metrics, hovered)
+                card.update(context, job, theme, metrics, hovered, glyphs)
             }
             (Self::Shell(card), ViewModel::Shell(shell)) => {
                 card.update(shell, theme, metrics, hovered)
@@ -104,6 +105,9 @@ struct App {
     view: RefCell<ViewModel>,
     card: RefCell<Option<Card>>,
     hovered: Cell<bool>,
+    /// True when a Nerd Font is installed; otherwise program marks fall back
+    /// to monograms instead of private-use boxes.
+    glyphs: bool,
     base: Cell<(f64, f64)>,
     desired: Cell<(f64, f64)>,
     last_expanded: Cell<(f64, f64)>,
@@ -142,6 +146,11 @@ impl App {
         system_theme: DesignTheme,
     ) -> Self {
         let initial = initial_size();
+        let glyphs = window
+            .pango_context()
+            .list_families()
+            .iter()
+            .any(|family| family.name().as_str().contains("Nerd Font"));
         Self {
             window,
             provider,
@@ -149,6 +158,7 @@ impl App {
             view: RefCell::new(view),
             card: RefCell::new(None),
             hovered: Cell::new(false),
+            glyphs,
             base: Cell::new(initial),
             desired: Cell::new(initial),
             last_expanded: Cell::new((0.0, 0.0)),
@@ -464,7 +474,14 @@ impl App {
         }
 
         if let Some(card) = self.card.borrow().as_ref() {
-            card.update(&context, &view, &theme, theme.metrics, self.hovered.get());
+            card.update(
+                &context,
+                &view,
+                &theme,
+                theme.metrics,
+                self.hovered.get(),
+                self.glyphs,
+            );
         }
 
         if self.hovered.get() {

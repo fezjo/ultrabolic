@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk::{cairo, pango};
 use gtk4 as gtk;
 use widget_core::{format_duration, JobView};
-use widget_design::{status_glyph, Color, Metrics};
+use widget_design::{job_mark, Color, JobMark, Metrics, NERD_FONT};
 
 use crate::clamp::WidthClamp;
 use crate::fit::{measure_width, no_hyphens, tighten, SANS};
@@ -22,7 +22,7 @@ pub struct JobCard {
     name_clamp: WidthClamp,
     details_clamp: WidthClamp,
     ghost_area: gtk::DrawingArea,
-    ghost_glyph: Rc<Cell<char>>,
+    ghost_mark: Rc<Cell<JobMark>>,
     ghost_size: Rc<Cell<f64>>,
     ghost_ink: Rc<Cell<Color>>,
     main_row: gtk::Box,
@@ -55,33 +55,40 @@ impl JobCard {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("card");
 
-        let ghost_glyph = Rc::new(Cell::new('●'));
+        let ghost_mark = Rc::new(Cell::new(JobMark::Status('●')));
         let ghost_size = Rc::new(Cell::new(0.0));
         let ghost_ink = Rc::new(Cell::new(Color::rgb(0, 0, 0)));
         let ghost_area = gtk::DrawingArea::new();
         ghost_area.set_hexpand(true);
         ghost_area.set_vexpand(true);
         {
-            let glyph = Rc::clone(&ghost_glyph);
+            let mark = Rc::clone(&ghost_mark);
             let size = Rc::clone(&ghost_size);
             let ink = Rc::clone(&ghost_ink);
             ghost_area.set_draw_func(move |area, cr, width, height| {
-                let glyph = glyph.get();
+                let mark = mark.get();
                 let size = size.get();
                 if size <= 0.0 || width <= 0 || height <= 0 {
                     return;
                 }
+                let nerd = mark.uses_nerd_font();
                 let context = area.pango_context();
                 let mut description = pango::FontDescription::new();
-                description.set_family(SANS);
-                description.set_weight(pango::Weight::Ultraheavy);
+                description.set_family(if nerd { NERD_FONT } else { SANS });
+                description.set_weight(if nerd {
+                    pango::Weight::Normal
+                } else {
+                    pango::Weight::Ultraheavy
+                });
                 description.set_absolute_size(size * f64::from(pango::SCALE));
                 let layout = pango::Layout::new(&context);
                 layout.set_font_description(Some(&description));
-                layout.set_text(&glyph.to_string());
+                layout.set_text(&mark.text().to_string());
                 let (text_width, _) = layout.pixel_size();
                 let x = f64::from(width) - f64::from(text_width) - size * 0.12;
-                let y = -size * 0.10;
+                // Nerd Font marks sit on the baseline with much less descent
+                // than the heavy status glyphs, so keep them a little lower.
+                let y = if nerd { -size * 0.04 } else { -size * 0.10 };
                 let color = ink.get();
                 cr.set_source_rgba(color.r, color.g, color.b, color.a);
                 cr.move_to(x, y);
@@ -234,7 +241,7 @@ impl JobCard {
             name_clamp,
             details_clamp,
             ghost_area,
-            ghost_glyph,
+            ghost_mark,
             ghost_size,
             ghost_ink,
             main_row,
@@ -272,6 +279,7 @@ impl JobCard {
         theme: &Theme,
         metrics: Metrics,
         hovered: bool,
+        glyphs: bool,
     ) {
         self.name.set_text(&job.process);
         let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
@@ -287,7 +295,7 @@ impl JobCard {
             pango::Weight::Ultraheavy,
         ) as i32);
 
-        self.ghost_glyph.set(status_glyph(job));
+        self.ghost_mark.set(job_mark(job, glyphs));
         self.ghost_size.set(metrics.symbol());
         self.ghost_area.queue_draw();
         self.accent_cell.set(theme.accent);

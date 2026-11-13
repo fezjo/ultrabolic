@@ -3,7 +3,9 @@
 The Python programs below are the reference implementation. The distributable
 terminal widget is being ported to Rust in [`rust/`](rust/README.md), with a
 shared data/design core and two frontends (GTK4 widgets and Cairo/Pango). The
-GTK4 frontend is the current default; Pango remains as the alternative. A
+GTK4 frontend is the current default; Pango remains as the alternative. Both
+paint a per-program mark (Nerd Font logo, then a monogram) behind the running
+command. A
 provider-agnostic MPRIS backend (`music-core`) lives alongside them but has no
 frontend yet. The Rust binaries are standalone Wayland clients and do not
 import ultrabolic.

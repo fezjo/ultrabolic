@@ -11,8 +11,8 @@ use gtk4::pango;
 use pangocairo::functions::{create_layout, show_layout};
 use widget_core::{format_duration, JobView, ShellView, ViewModel};
 use widget_design::{
-    accent, branch_color_for, palette, shell_symbol, status_glyph, Color, Metrics, Palette,
-    ShellSymbol, Theme,
+    accent, branch_color_for, job_mark, palette, shell_symbol, Color, JobMark, Metrics, Palette,
+    ShellSymbol, Theme, NERD_FONT,
 };
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -46,6 +46,7 @@ pub fn draw(
     view: &ViewModel,
     expanded: bool,
     theme: Theme,
+    glyphs: bool,
 ) {
     if width < 2.0 || height < 2.0 {
         return;
@@ -64,7 +65,7 @@ pub fn draw(
 
     match view {
         ViewModel::Job(job) => draw_job(
-            cr, width, height, job, accent, &metrics, expanded, theme, &palette,
+            cr, width, height, job, accent, &metrics, expanded, theme, &palette, glyphs,
         ),
         ViewModel::Shell(shell) => {
             draw_shell(cr, width, height, shell, accent, &metrics, theme, &palette)
@@ -111,6 +112,7 @@ fn draw_job(
     expanded: bool,
     _theme: Theme,
     palette: &Palette,
+    glyphs: bool,
 ) {
     let band_ink = palette.band_text(accent);
     let pad = m.pad();
@@ -189,22 +191,22 @@ fn draw_job(
     let band_h = text.band_h.min(height * 0.96);
     let band_top = (height - band_h).max(0.0);
 
-    // Faint status glyph behind the name.
-    let glyph = status_glyph(job).to_string();
+    // Faint program mark behind the name: a Nerd Font logo when the process is
+    // known, its initial otherwise, and the status glyph when there is no name.
+    let mark = job_mark(job, glyphs);
     let glyph_size = (m.symbol() * scale).max(18.0);
-    let ghost = make_text(
-        cr,
-        &glyph,
-        glyph_size,
-        pango::Weight::Bold,
-        false,
-        None,
-        Some(1),
-        0.0,
-    );
-    let (ghost_w, ghost_h) = measure(&ghost);
+    let ghost = make_mark_text(cr, mark, glyph_size);
+    let (ghost_w, _ghost_h) = measure(&ghost);
     set_color(cr, palette.symbol);
-    draw_text(cr, &ghost, width - pad * 0.15 - ghost_w, -ghost_h * 0.07);
+    // The GTK card draws the mark inside the padded accent area; mirror that
+    // origin here so both frontends put the logo at the same place.
+    let ghost_top = if mark.uses_nerd_font() {
+        pad - glyph_size * 0.04
+    } else {
+        pad - glyph_size * 0.10
+    };
+    let ghost_left = width - pad - ghost_w - glyph_size * 0.12;
+    draw_text(cr, &ghost, ghost_left, ghost_top);
 
     // Process name: at most two lines, fitted down until it fits.
     let process_top = pad;
@@ -1105,6 +1107,22 @@ fn draw_text(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn make_mark_text(cr: &cairo::Context, mark: JobMark, size: f64) -> pango::Layout {
+    let layout = create_layout(cr);
+    let nerd = mark.uses_nerd_font();
+    let mut description = pango::FontDescription::new();
+    description.set_family(if nerd { NERD_FONT } else { "Sans" });
+    description.set_weight(if nerd {
+        pango::Weight::Normal
+    } else {
+        pango::Weight::Bold
+    });
+    description.set_absolute_size(size.max(1.0) * pango::SCALE as f64);
+    layout.set_font_description(Some(&description));
+    layout.set_text(&mark.text().to_string());
+    layout
+}
+
 fn make_text(
     cr: &cairo::Context,
     content: &str,

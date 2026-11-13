@@ -84,6 +84,241 @@ pub fn status_glyph(job: &JobView) -> char {
     }
 }
 
+/// Font family for program marks. Nerd Fonts ships the private-use glyphs for
+/// Python, Rust, Vim, Docker and the other tools below, so the marks stay
+/// monochrome and font-rendered instead of adding image assets. Pango falls
+/// back to any installed font that has the codepoint.
+pub const NERD_FONT: &str = "FiraCode Nerd Font Mono";
+
+const PYTHON: char = '\u{e73c}';
+const RUST: char = '\u{e7a8}';
+const VIM: char = '\u{e62b}';
+const NEOVIM: char = '\u{e6ae}';
+const NODE: char = '\u{e718}';
+const NPM: char = '\u{e71e}';
+const BUN: char = '\u{e76f}';
+const DENO: char = '\u{e7c0}';
+const GO: char = '\u{e724}';
+const JAVA: char = '\u{e738}';
+const MAVEN: char = '\u{e82c}';
+const GRADLE: char = '\u{e7f2}';
+const KOTLIN: char = '\u{e81b}';
+const SCALA: char = '\u{e737}';
+const GIT: char = '\u{e702}';
+const GITHUB: char = '\u{e709}';
+const DOCKER: char = '\u{e7b0}';
+const MAKE: char = '\u{e673}';
+const CMAKE: char = '\u{e794}';
+const CPP: char = '\u{e7a3}';
+const RUBY: char = '\u{e739}';
+const PHP: char = '\u{e73d}';
+const LUA: char = '\u{e826}';
+const NIX: char = '\u{e843}';
+const TMUX: char = '\u{e94c}';
+const SSH: char = '\u{e8b1}';
+const BASH: char = '\u{e760}';
+const ZSH: char = '\u{e957}';
+const FISH: char = '\u{ee41}';
+const EMACS: char = '\u{e632}';
+const NANO: char = '\u{e838}';
+const VSCODE: char = '\u{e8da}';
+const POSTGRES: char = '\u{e76e}';
+const MYSQL: char = '\u{e704}';
+const REDIS: char = '\u{e76d}';
+const SQLITE: char = '\u{e7c4}';
+const ELM: char = '\u{e7ce}';
+const ELIXIR: char = '\u{e7cd}';
+const ERLANG: char = '\u{e7b1}';
+const HASKELL: char = '\u{e777}';
+const CLOJURE: char = '\u{e768}';
+const DART: char = '\u{e798}';
+const FLUTTER: char = '\u{e7dd}';
+const SWIFT: char = '\u{e755}';
+const ZIG: char = '\u{e8ef}';
+const NIM: char = '\u{e841}';
+const OCAML: char = '\u{e84e}';
+const PERL: char = '\u{e769}';
+const JULIA: char = '\u{e80d}';
+const CRYSTAL: char = '\u{e7ac}';
+const TYPESCRIPT: char = '\u{e8ca}';
+const VUE: char = '\u{e8dc}';
+const SVELTE: char = '\u{e8b7}';
+const REACT: char = '\u{e7ba}';
+const GODOT: char = '\u{e7ee}';
+const BLENDER: char = '\u{e766}';
+
+/// Program name to Nerd Font glyph. Prefix rules catch versioned and
+/// subcommand binaries (`python3.12`, `cargo-nextest`, `docker-compose`);
+/// short or ambiguous names are exact matches.
+const ICON_RULES: &[(&str, bool, char)] = &[
+    ("python", false, PYTHON),
+    ("pip", false, PYTHON),
+    ("pytest", false, PYTHON),
+    ("ipython", false, PYTHON),
+    ("jupyter", false, PYTHON),
+    ("poetry", false, PYTHON),
+    ("pypy", false, PYTHON),
+    ("ruff", false, PYTHON),
+    ("mypy", false, PYTHON),
+    ("conda", false, PYTHON),
+    ("uv", true, PYTHON),
+    ("cargo", false, RUST),
+    ("rust", false, RUST),
+    ("clippy", false, RUST),
+    ("nvim", false, NEOVIM),
+    ("neovim", false, NEOVIM),
+    ("vim", false, VIM),
+    ("vi", true, VIM),
+    ("npm", false, NPM),
+    ("npx", false, NPM),
+    ("pnpm", false, NPM),
+    ("yarn", false, NPM),
+    ("bun", true, BUN),
+    ("deno", false, DENO),
+    ("node", false, NODE),
+    ("go", true, GO),
+    ("gofmt", false, GO),
+    ("goimports", false, GO),
+    ("gopls", false, GO),
+    ("java", false, JAVA),
+    ("javac", false, JAVA),
+    ("jshell", false, JAVA),
+    ("mvn", false, MAVEN),
+    ("gradle", false, GRADLE),
+    ("kotlin", false, KOTLIN),
+    ("scala", false, SCALA),
+    ("git", false, GIT),
+    ("gh", true, GITHUB),
+    ("docker", false, DOCKER),
+    ("make", false, MAKE),
+    ("gmake", false, MAKE),
+    ("cmake", false, CMAKE),
+    ("gcc", false, CPP),
+    ("g++", false, CPP),
+    ("clang", false, CPP),
+    ("cc", true, CPP),
+    ("ruby", false, RUBY),
+    ("rails", false, RUBY),
+    ("bundle", false, RUBY),
+    ("rake", false, RUBY),
+    ("php", false, PHP),
+    ("composer", false, PHP),
+    ("lua", false, LUA),
+    ("nix", false, NIX),
+    ("tmux", false, TMUX),
+    ("ssh", false, SSH),
+    ("scp", false, SSH),
+    ("sftp", false, SSH),
+    ("bash", false, BASH),
+    ("zsh", false, ZSH),
+    ("fish", false, FISH),
+    ("emacs", false, EMACS),
+    ("nano", false, NANO),
+    ("code", true, VSCODE),
+    ("codium", false, VSCODE),
+    ("psql", false, POSTGRES),
+    ("postgres", false, POSTGRES),
+    ("mysql", false, MYSQL),
+    ("redis", false, REDIS),
+    ("sqlite", false, SQLITE),
+    ("elm", true, ELM),
+    ("elixir", false, ELIXIR),
+    ("mix", true, ELIXIR),
+    ("erlang", false, ERLANG),
+    ("ghc", true, HASKELL),
+    ("cabal", true, HASKELL),
+    ("stack", true, HASKELL),
+    ("clojure", false, CLOJURE),
+    ("clj", true, CLOJURE),
+    ("dart", false, DART),
+    ("flutter", false, FLUTTER),
+    ("swift", false, SWIFT),
+    ("zig", true, ZIG),
+    ("nim", true, NIM),
+    ("ocaml", false, OCAML),
+    ("perl", false, PERL),
+    ("julia", false, JULIA),
+    ("crystal", false, CRYSTAL),
+    ("tsc", true, TYPESCRIPT),
+    ("vue", false, VUE),
+    ("svelte", false, SVELTE),
+    ("react-scripts", false, REACT),
+    ("godot", false, GODOT),
+    ("blender", false, BLENDER),
+];
+
+/// Normalise a process name to a lookup key: drop the directory, a `.exe`
+/// suffix and a trailing version (`python3.12`, `php8.2`, `gcc-13`).
+pub fn program_key(program: &str) -> String {
+    let base = program.trim();
+    let base = base.rsplit('/').next().unwrap_or(base);
+    let lower = base.to_ascii_lowercase();
+    let lower = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
+    let trimmed = lower.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
+    if trimmed.is_empty() {
+        lower
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Nerd Font glyph for a program, if one is known.
+pub fn program_glyph(program: &str) -> Option<char> {
+    let key = program_key(program);
+    if key.is_empty() {
+        return None;
+    }
+    ICON_RULES
+        .iter()
+        .find(|(rule_key, exact, _)| {
+            if *exact {
+                key == *rule_key
+            } else {
+                key.starts_with(*rule_key)
+            }
+        })
+        .map(|(_, _, glyph)| *glyph)
+}
+
+/// The faint mark painted behind a job's process name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobMark {
+    /// A Nerd Font program logo.
+    Glyph(char),
+    /// A one-letter monogram for a program without a logo.
+    Monogram(char),
+    /// No usable program name: the job status glyph.
+    Status(char),
+}
+
+impl JobMark {
+    pub fn text(self) -> char {
+        match self {
+            Self::Glyph(text) | Self::Monogram(text) | Self::Status(text) => text,
+        }
+    }
+
+    pub fn uses_nerd_font(self) -> bool {
+        matches!(self, Self::Glyph(_))
+    }
+}
+
+/// Resolve a job's background mark. Known programs get their logo, other
+/// programs get their initial, and a job with no process name falls back to
+/// the status glyph. Pass `glyphs = false` when no Nerd Font is installed;
+/// the private-use codepoints would otherwise render as boxes.
+pub fn job_mark(job: &JobView, glyphs: bool) -> JobMark {
+    if glyphs {
+        if let Some(glyph) = program_glyph(&job.process) {
+            return JobMark::Glyph(glyph);
+        }
+    }
+    if let Some(first) = job.process.trim().chars().find(|c| c.is_alphanumeric()) {
+        return JobMark::Monogram(first.to_ascii_uppercase());
+    }
+    JobMark::Status(status_glyph(job))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellSymbol {
     Fish,
@@ -323,5 +558,60 @@ mod tests {
         assert_eq!(light.band_text(AMBER), DARK);
         let dark = palette(Theme::Dark);
         assert_eq!(dark.band_text(AMBER), AMBER);
+    }
+
+    fn job(process: &str) -> JobView {
+        JobView {
+            process: process.to_string(),
+            command: String::new(),
+            state: widget_core::JobState::Running,
+            pid: None,
+            started: None,
+            elapsed: None,
+            exit_code: None,
+            progress: None,
+            details: widget_core::Details::default(),
+            output: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn process_names_normalise_to_one_key() {
+        assert_eq!(program_key("/usr/bin/Python3.12"), "python");
+        assert_eq!(program_key("php8.2.exe"), "php");
+        assert_eq!(program_key("gcc-13"), "gcc");
+        assert_eq!(program_key("g++"), "g++");
+        assert_eq!(program_key("cargo"), "cargo");
+        assert_eq!(program_key("   "), "");
+    }
+
+    #[test]
+    fn common_programs_get_their_own_icon() {
+        assert_eq!(program_glyph("python3.12"), Some(PYTHON));
+        assert_eq!(program_glyph("pip3"), Some(PYTHON));
+        assert_eq!(program_glyph("cargo"), Some(RUST));
+        assert_eq!(program_glyph("cargo-nextest"), Some(RUST));
+        assert_eq!(program_glyph("nvim"), Some(NEOVIM));
+        assert_eq!(program_glyph("vim"), Some(VIM));
+        assert_ne!(program_glyph("vim"), program_glyph("nvim"));
+        assert_eq!(program_glyph("bundle"), Some(RUBY));
+        assert_eq!(program_glyph("bun"), Some(BUN));
+        assert_eq!(program_glyph("hx"), None);
+        assert_eq!(program_glyph("helix"), None);
+        assert_eq!(program_glyph("htop"), None);
+    }
+
+    #[test]
+    fn job_mark_prefers_the_logo_then_the_monogram() {
+        assert_eq!(job_mark(&job("python3"), true), JobMark::Glyph(PYTHON));
+        assert_eq!(job_mark(&job("python3"), false), JobMark::Monogram('P'));
+        assert_eq!(job_mark(&job("helix"), true), JobMark::Monogram('H'));
+        assert_eq!(job_mark(&job("hx"), true), JobMark::Monogram('H'));
+        assert_eq!(job_mark(&job("htop"), true), JobMark::Monogram('H'));
+
+        let mut exited = job("");
+        exited.state = widget_core::JobState::Exited;
+        exited.exit_code = Some(0);
+        assert_eq!(job_mark(&exited, true), JobMark::Status('✓'));
     }
 }

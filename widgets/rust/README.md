@@ -115,6 +115,26 @@ GTK placeholder and **119 ms** for the demo job card, with a compositor/GTK
 floor near 78 ms. See `COMPARISON.md` for the full before/after table, cold
 runs, and the methodology.
 
+## Program marks
+
+The job card paints a faint program mark behind the process name:
+
+- known programs use their Nerd Font logo: Python, Rust/Cargo, Vim/Neovim,
+  Node/npm/bun/deno, Go, Java/Maven/Gradle/Kotlin/Scala, Git/GitHub, Docker,
+  Make/CMake, C/C++, Ruby, PHP, Lua, Nix, tmux, SSH, Bash/Zsh/Fish,
+  Emacs/Nano/VS Code, Postgres/MySQL/Redis/SQLite, Elm/Elixir/Erlang/Haskell/
+  Clojure/Dart/Flutter/Swift/Zig/Nim/OCaml/Perl/Julia/Crystal/TypeScript/Vue/
+  Svelte/React, Godot and Blender
+- any other program gets its initial as a monogram
+- a job with no process name keeps the status mark (dot, check, cross)
+
+`widget-design` owns the table (`program_glyph`), and `program_key` normalises
+`python3.12`, `cargo-nextest` and `php8.2` to one key. Add a rule there to
+cover another program. Marks use `NERD_FONT` (`FiraCode Nerd Font Mono`); the
+frontends check the installed families once and fall back to monograms when no
+Nerd Font is present, so a missing font never paints boxes. Helix has no Nerd
+Font logo and uses its `H` monogram.
+
 ## Music backend
 
 `music-core` is a GTK-free MPRIS backend. It works with any

@@ -135,6 +135,8 @@ Both frontends are verified in nested Umbriel:
 - edge pin: compact right edge 1280 / 1280
 - no-branch job: STARTED is left-aligned under COMMAND/PATH
 - branch job: BRANCH and STARTED share the last row
+- program mark: the Rust gear for `cargo`, the Python logo for `python3.12`,
+  and a monogram for `helix`/`hx`; both frontends place it identically
 - shell card at the narrowest size the harness compositor presents (128 px):
   `/ultrabolic` wraps into two lines instead of ellipsizing; the branch footer
   still renders. The client minimum is 96×110 px, so a rule height below 110

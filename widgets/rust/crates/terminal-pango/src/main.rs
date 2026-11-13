@@ -26,6 +26,8 @@ struct UiState {
     view: ViewModel,
     theme: Theme,
     hovering: bool,
+    /// True when a Nerd Font is installed; otherwise the card uses monograms.
+    glyphs: bool,
     /// Size to restore when the pointer leaves the expanded card.
     base_size: Option<(i32, i32)>,
 }
@@ -75,6 +77,7 @@ fn activate(window: &Window, options: Options) {
         view,
         theme,
         hovering: false,
+        glyphs: true,
         base_size: None,
     }));
 
@@ -97,6 +100,15 @@ fn activate(window: &Window, options: Options) {
         });
     });
 
+    let glyphs = window
+        .pango_context()
+        .list_families()
+        .iter()
+        .any(|family| family.name().as_str().contains("Nerd Font"));
+    if let Ok(mut state) = state.try_borrow_mut() {
+        state.glyphs = glyphs;
+    }
+
     let area = DrawingArea::new();
     area.set_hexpand(true);
     area.set_vexpand(true);
@@ -111,6 +123,7 @@ fn activate(window: &Window, options: Options) {
             &state.view,
             state.hovering,
             state.theme,
+            state.glyphs,
         );
     });
     window.set_child(Some(&area));
