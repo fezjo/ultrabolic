@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Terminal widget — colour flood studies</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #0b0d10;
+      --panel: #12161d;
+      --line: #252c37;
+      --text: #e9eef6;
+      --muted: #8b97a8;
+      --large-radius: 26px;
+      --small-radius: 18px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      padding: 28px;
+    }
+    h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: -0.02em; }
+    h2 { font-size: 13px; margin: 32px 0 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em; }
+    p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; max-width: 82ch; }
+    p b { color: var(--text); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0 4px; align-items: center; }
+    .group { display: flex; align-items: center; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+    .group > span { color: var(--muted); font-size: 11px; padding: 0 6px; text-transform: uppercase; letter-spacing: 0.1em; white-space: nowrap; }
+    button {
+      border: 0; border-radius: 7px; padding: 7px 11px; background: transparent; color: var(--muted);
+      font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    button:hover { color: var(--text); background: #1b222d; }
+    button.on { color: #0b0d10; background: var(--text); font-weight: 700; }
+    .program-input {
+      width: 230px; border: 0; border-radius: 7px; padding: 8px 10px;
+      background: #0b0d10; color: var(--text); font: 12px ui-monospace, "SFMono-Regular", Menlo, monospace;
+      outline: 1px solid transparent;
+    }
+    .program-input:focus { outline-color: #3a4658; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+    .presets button { border: 1px solid var(--line); background: var(--panel); }
+    .presets button.on { border-color: transparent; }
+    .edge-strip {
+      display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start;
+      padding: 20px; border: 1px solid var(--line); border-radius: 16px;
+      background:
+        radial-gradient(900px 240px at 85% -10%, rgba(255, 180, 84, 0.10), transparent 70%),
+        linear-gradient(180deg, #10141b, #0b0d10);
+    }
+    .edge-item { display: grid; gap: 7px; justify-items: start; }
+    .edge-item .caption { font-size: 11px; color: var(--muted); }
+    .edge-item .caption b { color: var(--text); font-weight: 600; }
+    .design-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(540px, 1fr)); gap: 28px; }
+    .design { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: var(--panel); }
+    .design h3 { margin: 0 0 4px; font-size: 14px; }
+    .design .note { margin: 0 0 16px; font-size: 12px; color: var(--muted); }
+    .canvas {
+      display: flex; align-items: center; justify-content: center; min-height: 300px;
+      border-radius: 12px; background:
+        radial-gradient(600px 300px at 70% 20%, rgba(255, 255, 255, 0.035), transparent 70%),
+        #090b0e;
+      overflow: hidden;
+    }
+    .stage { position: relative; flex: 0 0 auto; }
+    .card {
+      position: absolute; top: 0; left: 0;
+      transform-origin: top left;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+      background: var(--bg, #0f1218);
+      color: var(--fg, #f4f7fb);
+      border-radius: var(--radius, var(--large-radius));
+      padding: var(--pad, 26px);
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+    .size-large { --pad: 26px; --radius: var(--large-radius); }
+    .size-small { --pad: 16px; --radius: var(--small-radius); }
+
+    .fit-wrap { min-height: 0; overflow: hidden; display: flex; }
+    .process-wrap { flex: 1; align-items: flex-start; margin-top: 6px; }
+    .timer-wrap { flex: 0 0 auto; width: 100%; overflow: hidden; display: flex; align-items: flex-start; }
+    .fit { display: block; width: 100%; }
+    /* Keep a little room for descenders (y, g, p) instead of clipping their tails. */
+    .process.fit { font-weight: 800; line-height: 1.0; letter-spacing: -0.05em; padding-bottom: 0.12em; }
+    .process.fit[data-fit="wrap"] { white-space: normal; overflow-wrap: anywhere; }
+    .process.fit[data-fit="nowrap"] { white-space: nowrap; }
+    .time.fit { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-weight: 800; line-height: 0.95; letter-spacing: -0.06em; white-space: nowrap; padding-bottom: 0.05em; }
+    .status { font-size: 24px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+    .size-small .status { font-size: 16px; }
+    .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+    .size-small .dot { width: 11px; height: 11px; }
+    .flood-head { display: flex; align-items: center; gap: 8px; color: rgba(0, 0, 0, 0.70); position: relative; z-index: 1; }
+    .ghost-glyph {
+      position: absolute; right: 0; top: -0.35em; line-height: 1;
+      font-weight: 900; color: rgba(0, 0, 0, 0.10); pointer-events: none;
+    }
+    .size-large .ghost-glyph { font-size: 160px; }
+    .size-small .ghost-glyph { font-size: 110px; }
+
+    /* all flood studies share the accent surface */
+    .v-flood1, .v-flood2, .v-flood3, .v-flood4, .v-flood5 { background: var(--accent); color: #0b0d10; }
+    .v-flood1 .time, .v-flood2 .time, .v-flood3 .time, .v-flood5 .process { color: #0b0d10; }
+
+    /* 1: one line, maximum size */
+    .v-flood1 .process-wrap { align-items: flex-start; }
+    .v-flood1 .timer-wrap { margin-top: 4px; }
+
+    /* 2: two lines when needed */
+    .v-flood2 .process-wrap { align-items: flex-start; }
+    .v-flood2 .timer-wrap { margin-top: 4px; }
+
+    /* 3: timer hero, process two lines at the bottom */
+    .v-flood3 .timer-hero { flex: 1; align-items: flex-start; }
+    .v-flood3 .hero-proc { flex: 0 0 36%; align-items: flex-start; margin-top: 0; }
+
+    /* 4: process on accent, dark timer band */
+    .v-flood4 .process-wrap { align-items: flex-start; }
+    .dark-band {
+      margin: 8px calc(var(--pad) * -1) calc(var(--pad) * -1);
+      padding: calc(var(--pad) * 0.55) var(--pad);
+      background: #0b0d10; color: var(--accent);
+      display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+      flex: 0 0 auto;
+    }
+    .dark-band .dot { background: var(--accent); }
+    .band-main { display: flex; align-items: center; gap: calc(var(--pad) * 0.5); width: 100%; }
+    .band-time {
+      flex: 1; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden;
+    }
+    .band-time .fit.time { width: auto; margin-left: auto; }
+
+    /* progress extracted from the last output lines */
+    .progress-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+    .progress-track {
+      flex: 1; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+    .progress-track span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+    .progress-text {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-weight: 800;
+      font-size: 28px; letter-spacing: -0.04em; white-space: nowrap;
+    }
+    .size-small .progress-text { font-size: 19px; }
+    .band-timer {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-weight: 800; font-size: 40px; line-height: 1; white-space: nowrap;
+    }
+    .band-status { color: var(--accent); font-size: 24px; line-height: 1; font-weight: 800; }
+    .band-main .progress-track { flex: 1; height: 14px; }
+    .band-main .band-time { flex: 0 0 auto; }
+    .size-small .band-timer { font-size: 28px; }
+    .v-flood7 .dark-band { margin-top: 8px; }
+    .progress-hero { flex: 1; align-items: flex-start; }
+    .progress-big {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-weight: 800;
+      line-height: 1.0; letter-spacing: -0.06em; padding-bottom: 0.08em;
+    }
+    .v-flood6 .progress-track { background: rgba(0, 0, 0, 0.18); }
+    .v-flood6 .progress-track span { background: #0b0d10; }
+    .v-flood6 .progress-text { color: #0b0d10; }
+    .progress-track-bottom { flex: 0 0 auto; height: 12px; margin-top: 6px; }
+
+    /* 5: wordmark fills the card; timer is a small dark pill */
+    .v-flood5 .wordmark { flex: 1; align-items: flex-start; margin-top: 0; }
+    .v-flood5 .wordmark .process { line-height: 1.0; letter-spacing: -0.06em; }
+    .v-flood5 .wordmark-foot { display: flex; justify-content: flex-end; flex: 0 0 auto; margin-top: 6px; }
+    .v-flood5 .time-pill {
+      background: #0b0d10; color: var(--accent); border-radius: 999px;
+      padding: 0.12em 0.55em; display: inline-block; width: auto;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-weight: 800; line-height: 1; letter-spacing: -0.06em;
+    }
+
+    /* shell idle: shell is a vector symbol, not text behind text */
+    .v-shell1, .v-shell2, .v-shell3 { background: var(--accent); color: #0b0d10; }
+    .shell-top { display: flex; align-items: center; gap: 8px; position: relative; z-index: 1; }
+    .shell-pill {
+      display: inline-flex; align-items: center; gap: 6px; background: #0b0d10; color: var(--accent);
+      border-radius: 999px; padding: 0.14em 0.5em; font-family: ui-monospace, monospace;
+      font-weight: 800; font-size: 22px; line-height: 1.2;
+    }
+    .size-small .shell-pill { font-size: 15px; }
+    .shell-symbol {
+      position: absolute; right: 0.02em; top: 0.03em; width: 54%; max-width: 300px;
+      color: rgba(0, 0, 0, 0.14); pointer-events: none; z-index: 0;
+    }
+    .shell-symbol svg { display: block; width: 100%; height: auto; }
+    .size-small .shell-symbol { width: 58%; }
+    .shell-name-wrap { flex: 1; align-items: flex-start; margin-top: 6px; position: relative; z-index: 1; }
+    .shell-name {
+      font-weight: 800; line-height: 1.0; letter-spacing: -0.05em; padding-bottom: 0.12em;
+    }
+    .shell-path-stack {
+      flex: 0 0 30%; min-height: 0; position: relative; z-index: 1; overflow: hidden; margin-top: 2px;
+    }
+    .shell-path-stack .shell-path {
+      color: #0b0d10; white-space: normal; overflow-wrap: anywhere;
+    }
+    .shell-band {
+      margin: 8px calc(var(--pad) * -1) calc(var(--pad) * -1);
+      padding: calc(var(--pad) * 0.5) var(--pad);
+      background: #0b0d10; color: var(--accent);
+      display: flex; align-items: center; gap: calc(var(--pad) * 0.45);
+      flex: 0 0 auto; position: relative; z-index: 1;
+    }
+    .shell-band-thin {
+      padding-top: calc(var(--pad) * 0.55); padding-bottom: calc(var(--pad) * 0.55);
+    }
+    .shell-band-thin .shell-branch {
+      max-width: none; overflow: visible; text-overflow: clip;
+      font-size: 28px; padding: 0.18em 0.65em;
+    }
+    .size-small .shell-band-thin .shell-branch { font-size: 20px; }
+    .branch-dot {
+      display: inline-block; width: 0.5em; height: 0.5em; border-radius: 50%;
+      background: currentColor; margin-right: 0.35em; vertical-align: middle;
+    }
+    .shell-path-wrap { flex: 1; min-width: 0; overflow: hidden; }
+    .shell-path {
+      font-family: ui-monospace, monospace; font-weight: 800; line-height: 1.0;
+      letter-spacing: -0.04em; padding-bottom: 0.08em; color: var(--accent); white-space: nowrap;
+    }
+    .shell-branch {
+      flex: 0 0 auto; max-width: 46%; overflow: hidden; text-overflow: ellipsis;
+      white-space: nowrap; background: rgba(255, 255, 255, 0.10); border-radius: 999px;
+      padding: 0.16em 0.55em; font-family: ui-monospace, monospace; font-weight: 800; font-size: 20px;
+    }
+    .size-small .shell-branch { font-size: 14px; }
+    .shell-hint { color: rgba(255, 255, 255, 0.42); font-family: ui-monospace, monospace; font-size: 18px; }
+    .size-small .shell-hint { font-size: 13px; }
+
+    /* split shell card: dark side panel, accent data panel */
+    .v-shell3 { padding: 0; }
+    .shell-split { flex: 1; display: flex; min-height: 0; }
+    .shell-side {
+      width: 38%; flex: 0 0 38%; background: #0b0d10; color: var(--accent);
+      padding: var(--pad); display: flex; flex-direction: column; gap: calc(var(--pad) * 0.5);
+      align-items: flex-start; min-width: 0;
+    }
+    .shell-side .shell-pill { background: var(--accent); color: #0b0d10; }
+    .shell-main {
+      flex: 1; min-width: 0; padding: var(--pad);
+      display: flex; flex-direction: column; gap: 4px; color: #0b0d10;
+    }
+    .shell-main .shell-name-wrap { flex: 1; }
+    .shell-main .shell-path-wrap { flex: 0 0 auto; }
+    .shell-main .shell-path { color: #0b0d10; }
+    .shell-symbol-side {
+      position: static; width: 100%; max-width: none; margin: auto 0;
+      color: rgba(255, 255, 255, 0.18);
+    }
+
+    /* hover demo: the card grows, it does not shrink the type */
+    .hover-stage {
+      display: flex; justify-content: center; align-items: flex-start; min-height: 520px;
+      padding: 24px; border: 1px solid var(--line); border-radius: 16px;
+      background: radial-gradient(700px 340px at 60% 12%, rgba(255, 180, 84, 0.10), transparent 70%), #090b0e;
+      overflow: auto;
+    }
+    .hover-card {
+      position: relative;
+      width: 480px; height: 300px; padding: 26px; border-radius: 26px;
+      background: #fbbf24; color: #0b0d10; display: flex; flex-direction: column;
+      transition: width 0.22s ease, height 0.22s ease;
+      overflow: hidden; flex: 0 0 auto;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+    }
+    .hover-stage:hover .hover-card, .hover-stage.hovering .hover-card { width: 700px; height: 620px; }
+    .hover-ghost {
+      position: absolute; right: 0.04em; top: 0.02em; font-size: 160px; line-height: 1;
+      font-weight: 900; color: rgba(0, 0, 0, 0.10); pointer-events: none;
+    }
+    .hover-process {
+      font-size: 120px; font-weight: 800; line-height: 1.0; letter-spacing: -0.05em;
+      padding-bottom: 0.12em; margin-top: 4px; position: relative; z-index: 1;
+    }
+    .hover-stage:hover .hover-process, .hover-stage.hovering .hover-process { font-size: 180px; }
+    .hover-band {
+      margin: auto -26px -26px; padding: 18px 26px; background: #0b0d10; color: #fbbf24;
+      display: flex; flex-direction: column; gap: 12px; flex: 0 0 auto; position: relative; z-index: 1;
+    }
+    .hover-band-main { display: flex; align-items: center; gap: 12px; }
+    .hover-status-symbol { color: #fbbf24; font-size: 24px; line-height: 1; }
+    .hover-time { font-family: ui-monospace, monospace; font-size: 40px; font-weight: 800; line-height: 1; }
+    .hover-progress { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+    .hover-progress .track { flex: 1; height: 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+    .hover-progress .track span { display: block; height: 100%; background: #fbbf24; border-radius: 999px; }
+    .hover-pct { font-family: ui-monospace, monospace; font-size: 72px; font-weight: 800; line-height: 1; }
+    .hover-more { display: none; }
+    .hover-stage:hover .hover-more, .hover-stage.hovering .hover-more { display: flex; flex-direction: column; gap: 14px; }
+    .hover-details { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; }
+    .hover-detail { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .hover-detail span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: #8b97a8; }
+    .hover-detail b {
+      font-family: ui-monospace, monospace; font-size: 22px; font-weight: 600; color: #fbbf24;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+    .hover-output {
+      margin: 0; padding: 14px 16px; border-radius: 8px; background: rgba(255, 255, 255, 0.06);
+      color: #c9d4e2; font: 17px/1.45 ui-monospace, monospace; white-space: pre-wrap;
+    }
+
+    /* baseline: current card */
+    .v-baseline { background: #12151a; color: #e8ecf2; border-radius: 14px; padding: 14px 16px 12px; }
+    .v-baseline .head { display: flex; align-items: center; gap: 6px; }
+    .v-baseline .dot { width: 9px; height: 9px; }
+    .v-baseline .status { font-size: 10px; letter-spacing: 0.08em; }
+    .v-baseline .id { margin-left: auto; font-size: 9px; color: #6f7b8a; font-family: monospace; }
+    .v-baseline .process { margin-top: 4px; font-size: 17px; font-weight: 700; letter-spacing: 0; color: #f1f4f8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .v-baseline .cmd { font-size: 10px; color: #808c9c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .v-baseline .time { margin-top: auto; font-size: 36px; color: #e8ecf2; font-family: ui-monospace, monospace; }
+    .v-baseline .foot { display: flex; align-items: center; gap: 6px; font-size: 9px; color: #6f7b8a; }
+    .v-baseline .foot .grow { flex: 1; }
+
+    .legend { margin-top: 10px; color: var(--muted); font-size: 11px; }
+    .legend code { color: #c9d4e2; }
+  </style>
+</head>
+<body>
+  <h1>Terminal widget — colour flood studies</h1>
+  <p>
+    The flood layout is the readable direction: the state owns the surface, so there is no separate status row.
+    Each study keeps only <b>status</b>, <b>process</b> and <b>time</b>, and the type is auto-fitted to the
+    available box. One-line studies shrink a long name; two-line studies spend height instead. Use the
+    program field and presets to test short and long names.
+  </p>
+
+  <div class="toolbar">
+    <div class="group" id="state-group"><span>State</span></div>
+    <div class="group" id="size-group"><span>Card</span></div>
+    <div class="group" id="progress-group"><span>Progress</span></div>
+    <div class="group">
+      <span>Program</span>
+      <input id="program-input" class="program-input" spellcheck="false" value="webpack-dev-server" />
+    </div>
+  </div>
+  <div class="presets" id="presets"></div>
+
+  <h2>At the stash edge</h2>
+  <div class="edge-strip" id="edge-strip"></div>
+  <div class="legend">Edge scale: <code id="edge-scale-label"></code>. The current card is last for comparison.</div>
+
+  <h2>Study at 1:1</h2>
+  <div class="design-grid" id="design-grid"></div>
+
+  <h2>Hover expands the card</h2>
+  <p>
+    Hover the card. It grows from 480×300 to 640×420 and reveals the command, path/branch and the output lines
+    that produced the percentage. The type stays large; it is not squeezed to make room.
+  </p>
+  <div class="hover-stage">
+    <div class="hover-card">
+      <div class="hover-ghost">●</div>
+      <div class="hover-process">cargo</div>
+      <div class="hover-band">
+        <div class="hover-band-main">
+          <span class="hover-status-symbol">●</span>
+          <div class="hover-progress">
+            <div class="track"><span style="width:83%"></span></div>
+            <span class="hover-pct">83%</span>
+          </div>
+          <span class="hover-time">12:47</span>
+        </div>
+        <div class="hover-more">
+          <div class="hover-details">
+            <div class="hover-detail"><span>command</span><b>cargo build --release</b></div>
+            <div class="hover-detail"><span>path</span><b>ultrabolic / ports/umbriel</b></div>
+            <div class="hover-detail"><span>branch</span><b>feat/widget-dark-band*</b></div>
+            <div class="hover-detail"><span>started</span><b>12:34</b></div>
+          </div>
+          <pre class="hover-output">Compiling ultrabolic v0.1.0
+[############------] 83% 120/163
+Finished dev [unoptimized + debuginfo]</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>Shell idle</h2>
+  <p>
+    When the foreground process is just a shell, the timer and exit status are noise. The shell becomes the
+    background symbol, the repo (or directory) is the big line, and the compressed path plus git branch sit in the
+    dark band. Paths inside a git repo use the repo root as their base; long relative paths keep only their tail.
+  </p>
+
+  <div class="toolbar">
+    <div class="group" id="shell-group"><span>Shell</span></div>
+    <div class="group"><span>Path</span><input id="path-input" class="program-input" spellcheck="false" /></div>
+    <div class="group"><span>Branch</span><input id="branch-input" class="program-input branch-input" spellcheck="false" /></div>
+    <div class="group" id="dirty-group"><span>Git</span></div>
+  </div>
+  <div class="presets" id="path-presets"></div>
+
+  <h2>Shell at the stash edge</h2>
+  <div class="edge-strip" id="shell-edge-strip"></div>
+  <div class="legend">Shell edge scale matches the job cards. Try the non-git path preset to see the fallback.</div>
+
+  <h2>Shell at 1:1</h2>
+  <div class="design-grid" id="shell-design-grid"></div>
+
+  <script src="widget-cards.js" defer></script>
+</body>
+</html>

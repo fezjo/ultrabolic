@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dark band comparison</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #0b0d10;
+      --panel: #12161d;
+      --line: #252c37;
+      --muted: #8b97a8;
+      --text: #e9eef6;
+      --accent: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 28px; background: var(--page); color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: -0.02em; }
+    h2 { font-size: 13px; margin: 30px 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em; }
+    p { margin: 0 0 8px; color: var(--muted); font-size: 13px; line-height: 1.5; max-width: 84ch; }
+    .row { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+    figure { margin: 0; display: grid; gap: 8px; justify-items: start; }
+    figcaption { color: var(--muted); font-size: 12px; max-width: 480px; line-height: 1.45; }
+    figcaption b { color: var(--text); font-weight: 600; }
+    .stage { position: relative; flex: 0 0 auto; }
+    .card {
+      position: absolute; top: 0; left: 0; transform-origin: top left;
+      width: 480px; height: 300px; padding: 26px;
+      display: flex; flex-direction: column; overflow: hidden;
+      background: var(--accent); color: #0b0d10;
+      border-radius: 26px;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+    }
+    .ghost {
+      position: absolute; right: 0.02em; top: -0.06em; font-size: 160px; line-height: 1;
+      font-weight: 900; color: rgba(0, 0, 0, 0.10); pointer-events: none;
+    }
+    .process-wrap { flex: 1; min-height: 0; display: flex; align-items: flex-start; overflow: hidden; margin-top: 4px; position: relative; z-index: 1; }
+    .process {
+      font-weight: 800; line-height: 1.0; letter-spacing: -0.05em; padding-bottom: 0.12em;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+    .dark-band {
+      margin: 8px -26px -26px; padding: 14px 26px;
+      background: #0b0d10; color: var(--accent);
+      display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+      flex: 0 0 auto; position: relative; z-index: 1;
+    }
+    .band-main { display: flex; align-items: center; gap: 13px; width: 100%; }
+    .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+    .status { font-size: 24px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+    .band-time { flex: 1; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; }
+    .time { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 88px; font-weight: 800; line-height: 0.95; letter-spacing: -0.06em; white-space: nowrap; }
+    .progress-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+    .progress-track { flex: 1; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+    .progress-track span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+    .progress-text { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 28px; font-weight: 800; letter-spacing: -0.04em; white-space: nowrap; }
+
+    /* the new band, for comparison */
+    .new .dark-band { gap: 0; padding-top: 12px; padding-bottom: 12px; }
+    .new .band-main { gap: 12px; }
+    .new .status-symbol { color: var(--accent); font-size: 24px; line-height: 1; font-weight: 800; flex: 0 0 auto; }
+    .new .progress-track { height: 14px; }
+    .new .new-pct { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 72px; font-weight: 800; line-height: 1; white-space: nowrap; }
+    .new .new-time { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 40px; font-weight: 800; line-height: 1; white-space: nowrap; }
+
+    /* expandable card: compact is the original band; expanded adds detail lines */
+    .expanded-card { width: 640px; height: 590px; }
+    .expanded-card .process { font-size: 120px; }
+    .expanded-card .dark-band { gap: 12px; }
+    .expanded-card .detail-block { display: none; }
+    .expanded-card.show-details .detail-block { display: flex; flex-direction: column; gap: 12px; }
+    .detail-line { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+    .detail-line .label { flex: 0 0 78px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: #8b97a8; }
+    .detail-line b { font-family: ui-monospace, monospace; font-size: 22px; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+    .detail-value { flex: 1; min-width: 0; }
+    .detail-inline { gap: 12px; }
+    .detail-inline .started-label { flex: 0 0 auto; margin-left: 12px; }
+    .detail-inline .started {
+      flex: 0 0 auto; font-family: ui-monospace, monospace; font-size: 22px;
+      font-weight: 600; color: var(--accent);
+    }
+    .output { margin: 0; padding: 14px 16px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); color: #c9d4e2; font: 17px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+
+    .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>Dark band comparison</h1>
+  <p>Only the two bands and the expandable card. The original band keeps <b>RUNNING + dot</b>, a large elapsed timer and the progress bar at the bottom. The new band puts the percentage first, keeps the status as a symbol, and puts elapsed next to it.</p>
+
+  <h2>Original dark band</h2>
+  <div class="row">
+    <figure>
+      <div class="stage" style="width:480px;height:300px">
+        <div class="card original">
+          <div class="ghost">●</div>
+          <div class="process-wrap"><div class="process" style="font-size:84px">cargo</div></div>
+          <div class="dark-band">
+            <div class="band-main">
+              <span class="dot"></span><span class="status">RUNNING</span>
+              <div class="band-time"><span class="time">12:47</span></div>
+            </div>
+            <div class="progress-row"><div class="progress-track"><span style="width:83%"></span></div><span class="progress-text">83%</span></div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>1:1.</b> Elapsed 88px, percentage 28px, progress bar at the bottom of the band.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage" style="width:148.8px;height:93px">
+        <div class="card original" style="transform:scale(0.31)">
+          <div class="ghost">●</div>
+          <div class="process-wrap"><div class="process" style="font-size:84px">cargo</div></div>
+          <div class="dark-band">
+            <div class="band-main">
+              <span class="dot"></span><span class="status">RUNNING</span>
+              <div class="band-time"><span class="time">12:47</span></div>
+            </div>
+            <div class="progress-row"><div class="progress-track"><span style="width:83%"></span></div><span class="progress-text">83%</span></div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>At the stash edge.</b> This is the readability target: the elapsed is easy to read, the percentage is small.</figcaption>
+    </figure>
+  </div>
+
+  <h2>New dark band</h2>
+  <div class="row">
+    <figure>
+      <div class="stage" style="width:480px;height:300px">
+        <div class="card new">
+          <div class="ghost">●</div>
+          <div class="process-wrap"><div class="process" style="font-size:128px">cargo</div></div>
+          <div class="dark-band">
+            <div class="band-main">
+              <span class="status-symbol">●</span>
+              <div class="progress-track"><span style="width:83%"></span></div>
+              <span class="new-pct">83%</span>
+              <span class="new-time">12:47</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>1:1.</b> Percentage 72px is the hero; elapsed 40px is secondary; no RUNNING text, no duplicate value, no PID.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage" style="width:148.8px;height:93px">
+        <div class="card new" style="transform:scale(0.31)">
+          <div class="ghost">●</div>
+          <div class="process-wrap"><div class="process" style="font-size:128px">cargo</div></div>
+          <div class="dark-band">
+            <div class="band-main">
+              <span class="status-symbol">●</span>
+              <div class="progress-track"><span style="width:83%"></span></div>
+              <span class="new-pct">83%</span>
+              <span class="new-time">12:47</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>At the stash edge.</b> The percentage is the readable value; the elapsed stays secondary.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Expandable card</h2>
+  <div class="row">
+    <figure>
+      <div class="stage" style="width:480px;height:300px">
+        <div class="card original">
+          <div class="ghost">●</div>
+          <div class="process-wrap"><div class="process" style="font-size:84px">cargo</div></div>
+          <div class="dark-band">
+            <div class="band-main">
+              <span class="dot"></span><span class="status">RUNNING</span>
+              <div class="band-time"><span class="time">12:47</span></div>
+            </div>
+            <div class="progress-row"><div class="progress-track"><span style="width:83%"></span></div><span class="progress-text">83%</span></div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>Compact.</b> Exactly the original dark band; this is the card that would grow on hover.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage" style="width:640px;height:590px">
+        <div class="card expanded-card show-details">
+          <div class="ghost">●</div>
+          <div class="process-wrap"><div class="process">cargo</div></div>
+          <div class="dark-band">
+            <div class="band-main">
+              <span class="dot"></span><span class="status">RUNNING</span>
+              <div class="band-time"><span class="time">12:47</span></div>
+            </div>
+            <div class="progress-row"><div class="progress-track"><span style="width:83%"></span></div><span class="progress-text">83%</span></div>
+            <div class="detail-block">
+              <div class="detail-line"><span class="label">command</span><b class="detail-value">cargo build --release</b></div>
+              <div class="detail-line"><span class="label">path</span><b class="detail-value">ultrabolic / ports/umbriel</b></div>
+              <div class="detail-line detail-inline">
+                <span class="label">branch</span><b class="detail-value">feat/widget-dark-band*</b>
+                <span class="label started-label">started</span><b class="started">12:34</b>
+              </div>
+              <pre class="output">Compiling ultrabolic v0.1.0
+[############------] 83% 120/163
+Finished dev [unoptimized + debuginfo]</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>Expanded.</b> Same band, same type hierarchy. Command and path get their own lines; branch and started share a line. More height, not smaller text.</figcaption>
+    </figure>
+  </div>
+
+  <p class="note">The compact card is the original band, not a reinterpretation. The expanded card only adds the detail block below the progress row.</p>
+</body>
+</html>
