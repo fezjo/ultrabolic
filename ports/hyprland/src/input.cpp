@@ -2,6 +2,7 @@
 #include "window_box.hpp"
 
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
+#include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/desktop/view/View.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -361,16 +362,57 @@ namespace ultrabolic {
             if (window == ignore)
                 return nullptr;
 
-            int guard = 0;
-            while (window && guard++ < 16) {
-                if (!window->isFloating() || pointInVisualBox(window, pos))
-                    return window;
+            // The compositor's hit is either drawn where it is, or it is not a
+            // floating window this plugin scales: nothing to fall through.
+            if (!window->isFloating() || pointInVisualBox(window, pos))
+                return window;
 
-                PHLWINDOW next = g_origWindowAt(self, pos, properties, window);
-                if (!next || next == window || next == ignore)
-                    return nullptr;
-                window = next;
+            // A priority dialog is the only thing that call may return.
+            if (properties & Desktop::View::FOCUS_PRIORITY)
+                return window;
+
+            // The top hit only proves its *real* box contains the point; where
+            // a scaled window is not drawn, the press belongs to the window
+            // below it. windowAt(pos, ignore) can only exclude one window, so
+            // two overlapping dead areas make it return the same pair forever
+            // (A, B, A, B, ...) and the window below is never reached. Walk the
+            // view order below the first hit instead.
+            const auto& WINDOWS = Desktop::windowState()->windows();
+            auto        it      = std::find(WINDOWS.begin(), WINDOWS.end(), window);
+            if (it == WINDOWS.end())
+                return nullptr;
+
+            while (it != WINDOWS.begin()) {
+                --it;
+                const auto CANDIDATE = *it;
+                if (!CANDIDATE || CANDIDATE == ignore || !CANDIDATE->mapped() || !CANDIDATE->acceptsInput() || CANDIDATE->isHidden())
+                    continue;
+                if (CANDIDATE->m_ruleApplicator->noFocus().valueOrDefault())
+                    continue;
+                // Same modal blocking as CViewHitTester::windowAt(): a parent
+                // shadowed by a modal child is not interactive and must not be
+                // returned just because it is below a dead area.
+                if (!CANDIDATE->backend().isX11() && CANDIDATE->backend().traits().hasModalChild)
+                    continue;
+                if (!CANDIDATE->m_workspace || !CANDIDATE->m_workspace->visible())
+                    continue;
+
+                if (!CANDIDATE->isFloating()) {
+                    if (properties & Desktop::View::FLOATING_ONLY)
+                        continue;
+                    if (!CANDIDATE->layoutBox().containsPoint(pos))
+                        continue;
+                    return CANDIDATE;
+                }
+
+                if ((CANDIDATE->m_state & Desktop::View::WINDOW_STATE_PINNED) && !(properties & Desktop::View::ALLOW_FLOATING))
+                    continue;
+                if (!CANDIDATE->getWindowBoxUnified(properties).containsPoint(pos) && !CANDIDATE->hasPopupAt(pos))
+                    continue;
+                if (pointInVisualBox(CANDIDATE, pos))
+                    return CANDIDATE;
             }
+
             return nullptr;
         }
 
@@ -812,6 +854,51 @@ namespace ultrabolic {
                 g_pHyprRenderer->damageWindow(WINDOW);
         }
 
+    }
+
+    std::string hitTestReport(double x, double y) {
+        if (!g_origWindowAt)
+            return "hittest: windowAt hook not installed";
+        if (!Desktop::viewState())
+            return "hittest: no view state";
+
+        const Vector2D POS{x, y};
+        constexpr uint16_t PROPS = Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS;
+
+        const auto DESCRIBE = [&](PHLWINDOW w) -> std::string {
+            if (!w)
+                return "null";
+
+            const CBox   FIELD   = windowFieldBox(w);
+            const double S       = windowScale(w);
+            const CBox   DRAWN   = {FIELD.x + (1.0 - S) * FIELD.w / 2.0, FIELD.y + (1.0 - S) * FIELD.h / 2.0, FIELD.w * S, FIELD.h * S};
+            const CBox   UNIFIED = w->getWindowBoxUnified(PROPS);
+            const CBox   GEOM    = w->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+
+            return std::format(
+                "{:x} '{}' float={} map={} hid={} acc={} nofocus={} allowsin={} modal={} s={:.3f} geom=({:.0f},{:.0f},{:.0f},{:.0f}) unified=({:.0f},{:.0f},{:.0f},{:.0f}) "
+                "field=({:.0f},{:.0f},{:.0f},{:.0f}) drawn=({:.0f},{:.0f},{:.0f},{:.0f}) inDrawn={} hasPopup={} inUnified={}",
+                reinterpret_cast<uintptr_t>(w.get()), w->metadata().title(), w->isFloating() ? "1" : "0", w->mapped() ? "1" : "0", w->isHidden() ? "1" : "0",
+                w->acceptsInput() ? "1" : "0", w->m_ruleApplicator->noFocus().valueOrDefault() ? "1" : "0", w->m_ruleApplicator->allowsInput().valueOrDefault() ? "1" : "0",
+                (!w->backend().isX11() && w->backend().traits().hasModalChild) ? "1" : "0", S, GEOM.x, GEOM.y, GEOM.w, GEOM.h, UNIFIED.x, UNIFIED.y, UNIFIED.w,
+                UNIFIED.h, FIELD.x, FIELD.y, FIELD.w, FIELD.h, DRAWN.x, DRAWN.y, DRAWN.w, DRAWN.h, DRAWN.containsPoint(POS) ? "1" : "0", w->hasPopupAt(POS) ? "1" : "0",
+                UNIFIED.containsPoint(POS) ? "1" : "0");
+        };
+
+        const auto HIT = Desktop::viewState()->hitTest();
+
+        std::string out = std::format("point=({:.0f},{:.0f})\nresult: {}\nraw chain (top to bottom):\n", x, y, DESCRIBE(HIT.windowAt(POS, PROPS)));
+
+        PHLWINDOW window = g_origWindowAt(&HIT, POS, PROPS, nullptr);
+        for (int i = 0; window && i < 16; ++i) {
+            out += std::format("  [{}] {}\n", i, DESCRIBE(window));
+            const PHLWINDOW NEXT = g_origWindowAt(&HIT, POS, PROPS, window);
+            if (!NEXT || NEXT == window)
+                break;
+            window = NEXT;
+        }
+
+        return out;
     }
 
     bool installInputHooks(HANDLE handle) {

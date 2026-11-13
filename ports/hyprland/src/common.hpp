@@ -135,4 +135,8 @@ namespace ultrabolic {
     void widgetsRaise(PHLWINDOW window);
     bool widgetsIsWidget(PHLWINDOW window);
 
+    // Diagnostic: what the hooked windowAt() decides at a screen point, and
+    // the raw window chain behind that decision.
+    std::string hitTestReport(double x, double y);
+
 }

@@ -6,6 +6,7 @@
 #include <hyprland/src/layout/LayoutManager.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <format>
 #include <string>
 #include <string_view>
@@ -132,6 +133,12 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                     } else if (ACTION == "damage") {
                         ultrabolic::damageAllMonitors();
                         out = "ultrabolic: damaged";
+                    } else if (ACTION == "hittest") {
+                        double px = 0, py = 0;
+                        if (std::sscanf(std::string(arguments).c_str(), "hittest %lf %lf", &px, &py) != 2)
+                            out = "ultrabolic: usage: ultrabolic hittest <x> <y>";
+                        else
+                            out = ultrabolic::hitTestReport(px, py);
                     } else if (ACTION == "reload") {
                         ultrabolic::reloadAll();
                         out = std::format("ultrabolic: {}", ultrabolic::describeConfig());
