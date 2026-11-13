@@ -54,18 +54,26 @@ mod imp {
             let Some(child) = child.as_ref() else {
                 return (0, 0, -1, -1);
             };
+            let cap = self.max_width.get();
+            // A wrapped child's height depends on the width it is measured
+            // at. During the size animation the surface is narrower than the
+            // width the child will be allocated (the cap), so measure it at
+            // the cap instead of wrapping details into a very tall block.
+            let for_child = if orientation == gtk::Orientation::Vertical && cap > 0 && for_size >= 0
+            {
+                for_size.min(cap)
+            } else {
+                for_size
+            };
             let (minimum, natural, min_baseline, natural_baseline) =
-                child.measure(orientation, for_size);
-            if orientation == gtk::Orientation::Horizontal {
-                let cap = self.max_width.get();
-                if cap > 0 {
-                    return (
-                        minimum.min(cap),
-                        natural.min(cap),
-                        min_baseline,
-                        natural_baseline,
-                    );
-                }
+                child.measure(orientation, for_child);
+            if orientation == gtk::Orientation::Horizontal && cap > 0 {
+                return (
+                    minimum.min(cap),
+                    natural.min(cap),
+                    min_baseline,
+                    natural_baseline,
+                );
             }
             (minimum, natural, min_baseline, natural_baseline)
         }
