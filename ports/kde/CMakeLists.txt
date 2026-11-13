@@ -30,6 +30,7 @@ add_library(ultrabolic MODULE
 )
 target_include_directories(ultrabolic PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../common"
 )
 target_link_libraries(ultrabolic PRIVATE
     KWin::kwin
@@ -53,6 +54,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(ultrabolic-field-test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../common"
     )
     target_link_libraries(ultrabolic-field-test PRIVATE
         Qt6::Core
@@ -66,6 +68,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(ultrabolic-band-test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../common"
     )
     add_test(NAME highlight-band COMMAND ultrabolic-band-test)
 endif()

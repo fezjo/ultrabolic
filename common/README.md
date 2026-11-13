@@ -4,6 +4,19 @@ These are implementation-neutral Wayland clients. The Hyprland harness is in
 `ports/hyprland/tests/`; the KWin and Umbriel ports can reuse the same binaries and
 the same pattern.
 
+## Shared field math
+
+`common/field/field_math.h` holds the compositor-independent scale field:
+`exponent()`, `bandsPx()`, `scaleAt()` and `solveFieldScale()`. It is a
+header-only module in `ultrabolic::math`, templated on any shape type with
+`left`/`center`/`right`/`edge` members. The KDE port uses it directly; the
+Hyprland port still has a copy while its widget work settles and can switch to
+the shared functions later.
+
+The shared solver contains the exact-root bisection fix: a sample that lands
+exactly on a root is no longer treated as belonging to the opposite sign. The
+KDE `field-math` and `highlight-band` CTest targets exercise it.
+
 ## Build
 
 ```bash
