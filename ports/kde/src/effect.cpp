@@ -705,10 +705,12 @@ QString UltrabolicEffect::state() const
         .arg(m_redirected.size())
         .arg(m_scaleOverrides.size())
         .arg(m_moveWindow ? QStringLiteral("true") : QStringLiteral("false"))
-        + QStringLiteral(" moveScale=%1 side=%2 resizing=%3")
+        + QStringLiteral(" moveScale=%1 side=%2 resizing=%3 widgets=%4 rules=%5")
             .arg(m_moveScale)
             .arg(m_moveSide)
-            .arg(m_resizeWindow ? QStringLiteral("true") : QStringLiteral("false"));
+            .arg(m_resizeWindow ? QStringLiteral("true") : QStringLiteral("false"))
+            .arg(m_config->config().widgetEnabled ? QStringLiteral("true") : QStringLiteral("false"))
+            .arg(m_config->config().widgetRules.size());
 }
 
 void UltrabolicEffect::reload()
