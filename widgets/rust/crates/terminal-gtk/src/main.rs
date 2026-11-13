@@ -685,6 +685,13 @@ impl App {
         // frame, which reads as a late relayout after the card has settled.
         let headline_width = if self.settling.get() {
             base_text_width
+        } else if self.hovered.get() && self.last_expanded.get().0 > base.0 {
+            // Fit once at the hover target, not at each interpolated frame:
+            // re-fitting while the card grows makes the directory temporarily
+            // taller and pushes the name under the band.
+            (self.last_expanded.get().0 - type_metrics.pad() * 2.0)
+                .max(24.0)
+                .floor()
         } else {
             (width - type_metrics.pad() * 2.0).max(24.0).floor()
         };
