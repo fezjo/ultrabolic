@@ -89,8 +89,6 @@ pub struct EditorView {
     pub file: String,
     /// The file's full directory, used in the hover details.
     pub directory: String,
-    /// A short tail of the directory for the compact band.
-    pub location: String,
     pub branch: String,
     pub details: Details,
     pub output: Vec<String>,

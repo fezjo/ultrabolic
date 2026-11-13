@@ -420,6 +420,7 @@ impl App {
         let content = match &*view {
             ViewModel::Job(job) => Some(JobContent {
                 name: job.process.clone(),
+                subtitle: None,
                 mark: job_mark(job, self.glyphs),
                 status: job.status_label(),
                 right: format_duration(job.elapsed),
@@ -429,9 +430,10 @@ impl App {
             }),
             ViewModel::Editor(editor) => Some(JobContent {
                 name: editor.file.clone(),
+                subtitle: Some(editor.directory.clone()),
                 mark: program_mark(&editor.process, self.glyphs),
                 status: editor.editor.label().to_string(),
-                right: editor.location.clone(),
+                right: String::new(),
                 details: editor.details.clone(),
                 output: editor.output.clone(),
                 progress: None,
@@ -448,6 +450,30 @@ impl App {
 
         let pad = type_metrics.pad();
         let text_width = (width - pad * 2.0).max(24.0);
+        // The headline keeps the compact size while the card is expanded: only
+        // the details grow. Fitting it against the live (expanded) size made
+        // the main text jump larger on hover and shrink on leave.
+        let base = self.base.get();
+        let base_metrics = Metrics::for_size(base.0, base.1);
+        let base_text_width = (base.0 - base_metrics.pad() * 2.0).max(24.0);
+        let subtitle_size = content
+            .as_ref()
+            .and_then(|content| content.subtitle.as_deref())
+            .filter(|text| !text.is_empty())
+            .map(|text| {
+                fit::fit_to_box(
+                    &context,
+                    text,
+                    base_text_width,
+                    type_metrics.detail() * 2.0,
+                    1,
+                    type_metrics.detail(),
+                    (type_metrics.detail() * 0.7).max(9.0),
+                    fit::MONO,
+                    pango::Weight::Ultrabold,
+                )
+            })
+            .unwrap_or(0.0);
         let (
             process_size,
             shell_name_size,
@@ -496,44 +522,25 @@ impl App {
                 } else {
                     0.0
                 };
-                let details_extra = if self.hovered.get() {
-                    let rows = [
-                        !content.details.command.is_empty(),
-                        !content.details.path.is_empty(),
-                        !content.details.branch.is_empty() || !content.details.started.is_empty(),
-                    ]
-                    .into_iter()
-                    .filter(|visible| *visible)
-                    .count() as f64;
-                    let output_lines = content
-                        .output
-                        .iter()
-                        .rev()
-                        .take(3)
-                        .filter(|line| !line.trim().is_empty())
-                        .count() as f64;
-                    rows * type_metrics.detail() * 1.3
-                        + (rows - 1.0).max(0.0) * type_metrics.gap() * 1.6
-                        + output_lines * type_metrics.output() * 1.5
-                        + type_metrics.unit * 30.0
-                        + type_metrics.gap() * 3.0
+                let compact_band = type_metrics.band_pad() * 2.0
+                    + type_metrics.timer().max(type_metrics.status()) * 1.1
+                    + progress_extra;
+                let subtitle_extra = if subtitle_size > 0.0 {
+                    subtitle_size * 1.5 + type_metrics.gap()
                 } else {
                     0.0
                 };
-                let band_height = type_metrics.band_pad() * 2.0
-                    + type_metrics.timer().max(type_metrics.status()) * 1.1
-                    + progress_extra
-                    + details_extra;
                 let process_height =
-                    (height - type_metrics.pad() * 2.0 - band_height).max(metrics.process() * 0.55);
+                    (base.1 - type_metrics.pad() * 2.0 - compact_band - subtitle_extra)
+                        .max(base_metrics.process() * 0.55);
                 let process_size = fit::fit_to_box(
                     &context,
                     &content.name,
-                    text_width,
+                    base_text_width,
                     process_height,
                     2,
-                    metrics.process(),
-                    (metrics.process() * 0.34).max(14.0),
+                    base_metrics.process(),
+                    (base_metrics.process() * 0.34).max(14.0),
                     fit::SANS,
                     pango::Weight::Ultraheavy,
                 );
@@ -609,6 +616,7 @@ impl App {
             shell_path_size,
             shell_name_lines,
             shell_path_lines,
+            subtitle_size,
             timer_size,
             status_size,
             detail_size: type_metrics.detail(),

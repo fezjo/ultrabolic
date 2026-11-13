@@ -14,6 +14,7 @@ pub struct Theme {
     pub shell_path_size: f64,
     pub shell_name_lines: usize,
     pub shell_path_lines: usize,
+    pub subtitle_size: f64,
     pub timer_size: f64,
     pub status_size: f64,
     pub detail_size: f64,
@@ -32,6 +33,7 @@ impl Theme {
         let m = self.metrics;
         let accent = self.accent.css();
         let surface = self.palette.surface_text.css();
+        let surface_muted = self.palette.surface_muted.css();
         let band_bg = self.palette.band_bg.css();
         let band_text = self.palette.band_text(self.accent).css();
         let muted = self.palette.band_muted.css();
@@ -66,6 +68,7 @@ impl Theme {
         let shell_branch = px(m.shell_branch());
         let branch_dot = px(m.shell_branch() * 0.52);
         let shell_hint = px(m.shell_branch() * 0.72);
+        let subtitle = px(self.subtitle_size);
         let shell_band_pad = px((m.band_pad() * 0.85).max(4.0));
         let timer = px(self.timer_size);
 
@@ -90,6 +93,12 @@ window.terminal-window {{
 }}
 .ghost {{
     color: {symbol};
+}}
+.subtitle {{
+    font-family: monospace;
+    font-size: {subtitle};
+    font-weight: 800;
+    color: {surface_muted};
 }}
 .band {{
     background-color: {band_bg};

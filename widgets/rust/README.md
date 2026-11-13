@@ -141,8 +141,9 @@ When the foreground process is a known editor, the card shows the file instead
 of the running job:
 
 - editors: Vim, Neovim, Helix, Emacs, Nano, VS Code/Codium, Micro
-- the file name is the headline; the short directory tail takes the place of
-  the elapsed timer; the editor's mark is the background logo
+- the file name is the headline, with the file's directory above it (the same
+  path-stack idea as the shell card); the band shows the editor name and the
+  background logo is the editor mark
 - hover shows the command, full path, branch and started time (GTK)
 - an editor with no file argument keeps the normal job card
 

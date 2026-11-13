@@ -20,6 +20,8 @@ use crate::style::Theme;
 /// share the layout; only the headline, right-hand value and progress differ.
 pub struct JobContent {
     pub name: String,
+    /// A small line above the headline: the directory for an editor.
+    pub subtitle: Option<String>,
     pub mark: JobMark,
     pub status: String,
     /// Elapsed time for a job, file directory for an editor.
@@ -34,6 +36,7 @@ pub struct JobCard {
     name: gtk::Label,
     name_clamp: WidthClamp,
     details_clamp: WidthClamp,
+    subtitle: gtk::Label,
     ghost_area: gtk::DrawingArea,
     ghost_mark: Rc<Cell<JobMark>>,
     ghost_size: Rc<Cell<f64>>,
@@ -109,6 +112,17 @@ impl JobCard {
             });
         }
 
+        let subtitle = gtk::Label::new(None);
+        subtitle.add_css_class("subtitle");
+        subtitle.set_xalign(0.0);
+        subtitle.set_yalign(0.0);
+        subtitle.set_hexpand(true);
+        subtitle.set_valign(gtk::Align::Start);
+        subtitle.set_single_line_mode(true);
+        subtitle.set_ellipsize(pango::EllipsizeMode::End);
+        subtitle.set_visible(false);
+        tighten(&subtitle);
+
         let name = gtk::Label::new(None);
         name.add_css_class("process");
         name.set_xalign(0.0);
@@ -132,6 +146,7 @@ impl JobCard {
         accent_area.add_css_class("accent-area");
         accent_area.set_hexpand(true);
         accent_area.set_vexpand(true);
+        accent_area.append(&subtitle);
         accent_area.append(&name_clamp);
 
         let overlay = gtk::Overlay::new();
@@ -253,6 +268,7 @@ impl JobCard {
             name,
             name_clamp,
             details_clamp,
+            subtitle,
             ghost_area,
             ghost_mark,
             ghost_size,
@@ -295,6 +311,9 @@ impl JobCard {
         detail_fade: f64,
     ) {
         self.name.set_text(&content.name);
+        let subtitle = content.subtitle.as_deref().unwrap_or("");
+        self.subtitle.set_text(subtitle);
+        self.subtitle.set_visible(!subtitle.is_empty());
         let text_width = (metrics.width - metrics.pad() * 2.0).max(24.0);
         self.name_clamp.set_max_width(text_width as i32);
         self.details_clamp.set_max_width(text_width as i32);
@@ -311,6 +330,7 @@ impl JobCard {
 
         self.status_text.set_text(&content.status);
         self.timer.set_text(&content.right);
+        self.timer.set_visible(!content.right.is_empty());
 
         let gap = metrics.gap();
         self.main_row.set_spacing((gap * 2.0).round() as i32);

@@ -137,8 +137,8 @@ Both frontends are verified in nested Umbriel:
 - branch job: BRANCH and STARTED share the last row
 - program mark: the Rust gear for `cargo`, the Python logo for `python3.12`,
   and a monogram for `helix`/`hx`; both frontends place it identically
-- editor card: file name headline, directory tail, editor mark and hover
-  details (`--demo editor`)
+- editor card: file name headline, directory above it, editor label in the
+  band, editor mark and hover details (`--demo editor`)
 - shell card at 128–160 px: the big path shrinks slightly to keep one line
   (`/ultrabolic` at 160 px) instead of ellipsizing or wrapping out an orphan;
   two lines are still used when one line would be unreadable. The client

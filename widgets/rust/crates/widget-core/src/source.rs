@@ -262,14 +262,12 @@ fn editor_view(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| basename(&argument));
     let directory = file_path.parent().map(display_path).unwrap_or_default();
-    let location = location_label(&directory);
     let details = details_for(command, cwd, started);
     Some(EditorView {
         editor,
         process: process.to_string(),
         file,
         directory,
-        location,
         branch: details.branch.clone(),
         details,
         output,
@@ -350,19 +348,6 @@ fn strip_line_suffix(argument: &str) -> &str {
     argument
 }
 
-/// Last one or two path components, for the compact band. The full directory
-/// stays in the hover details.
-fn location_label(directory: &str) -> String {
-    let parts: Vec<&str> = directory
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    parts[parts.len().saturating_sub(2)..].join("/")
-}
-
 fn resolve_editor_path(argument: &str, cwd: Option<&Path>) -> PathBuf {
     let path = Path::new(argument);
     if path.is_absolute() {
@@ -387,7 +372,6 @@ fn demo_view(kind: DemoKind) -> ViewModel {
             process: "hx".to_string(),
             file: "main.rs".to_string(),
             directory: "~/src/ultrabolic/src".to_string(),
-            location: "ultrabolic/src".to_string(),
             branch: "feat/editor-card".to_string(),
             details,
             output: Vec::new(),
