@@ -173,86 +173,34 @@ namespace ultrabolic {
         }
 
         using FnWindowAt = PHLWINDOW (*)(const Desktop::CViewHitTester*, const Vector2D&, uint16_t, PHLWINDOW);
-        std::unordered_map<const Desktop::View::CPopup*, Vector2D> g_popupAnchors;
-        std::unordered_map<const CXDGPopupResource*, Vector2D>       g_popupResourceAnchors;
 
         using FnPopupApplyPositioning = void (*)(CXDGPopupResource*, const CBox&, const Vector2D&);
         FnPopupApplyPositioning g_origPopupApplyPositioning = nullptr;
 
+        // Hyprland constrains window-owned popups to the monitor minus its
+        // reserved area. `tiled_scope = focus` reserves the stash bands there,
+        // which would confine every menu to the focus band. Add only the
+        // plugin's own band reservation back; real static and layer-shell
+        // reservations stay in effect.
         void hookPopupApplyPositioning(CXDGPopupResource* self, const CBox& box, const Vector2D& t1coord) {
-            g_origPopupApplyPositioning(self, box, t1coord);
-            if (!g_enabled || !g_pInputManager || !self)
-                return;
-            const CXDGPopupResource* top = self;
-            auto                     parent = self->m_parent.lock();
-            while (parent) {
-                const auto PARENT_POPUP = parent->m_popup.lock();
-                if (!PARENT_POPUP)
-                    break;
-                top    = PARENT_POPUP.get();
-                parent = PARENT_POPUP->m_parent.lock();
+            CBox constraint = box;
+            if (g_enabled && g_cfg.tiledScope == 1) {
+                if (const auto MONITOR = State::monitorState()->query().vec(t1coord).run()) {
+                    const SBands B = bandsPx(MONITOR->m_size.x);
+                    if (B.center > 0.5) {
+                        constraint.x -= B.left;
+                        constraint.w += B.left + B.right;
+                    }
+                }
             }
-            if (!g_popupResourceAnchors.contains(top))
-                g_popupResourceAnchors[top] = g_pInputManager->getMouseCoordsInternal();
-        }
-
-        const Desktop::View::CPopup* topPopupFor(const Desktop::View::CPopup* self) {
-            if (!self)
-                return nullptr;
-            const auto SURFACE = self->wlSurface();
-            if (!SURFACE || !SURFACE->resource())
-                return nullptr;
-            const auto ROLE = dynamicPointerCast<CXDGSurfaceRole>(SURFACE->resource()->m_role);
-            const auto XDG  = ROLE ? ROLE->m_xdgSurface.lock() : nullptr;
-            if (!XDG)
-                return nullptr;
-            const auto WINDOW = self->windowOwner();
-            if (!WINDOW)
-                return nullptr;
-            const auto WINDOW_ROLE = dynamicPointerCast<CXDGSurfaceRole>(WINDOW->wlSurface()->resource()->m_role);
-            const auto WINDOW_XDG  = WINDOW_ROLE ? WINDOW_ROLE->m_xdgSurface.lock() : nullptr;
-            if (!WINDOW_XDG)
-                return nullptr;
-
-            SP<CXDGSurfaceResource> current = XDG;
-            auto                    parent  = XDG->m_popup.lock() ? XDG->m_popup.lock()->m_parent.lock() : nullptr;
-            while (parent && parent != WINDOW_XDG) {
-                const auto PARENT_POPUP = parent->m_popup.lock();
-                if (!PARENT_POPUP)
-                    break;
-                current = parent;
-                parent  = PARENT_POPUP->m_parent.lock();
+            static auto LAST = std::chrono::steady_clock::time_point{};
+            const auto  NOW  = std::chrono::steady_clock::now();
+            if (NOW - LAST > std::chrono::milliseconds(100)) {
+                LAST = NOW;
+                dbg(std::format("popup pos: box=({:.1f},{:.1f},{:.1f},{:.1f}) out=({:.1f},{:.1f},{:.1f},{:.1f}) t1=({:.1f},{:.1f}) tiled={}",
+                                box.x, box.y, box.w, box.h, constraint.x, constraint.y, constraint.w, constraint.h, t1coord.x, t1coord.y, g_cfg.tiledScope));
             }
-            if (current == XDG)
-                return self;
-
-            const auto TOP_SURFACE = Desktop::View::CWLSurface::fromResource(current->m_surface.lock());
-            const auto TOP_VIEW    = TOP_SURFACE ? TOP_SURFACE->view() : nullptr;
-            const auto TOP_POPUP   = TOP_VIEW ? Desktop::View::CPopup::fromView(TOP_VIEW) : nullptr;
-            return TOP_POPUP.get();
-        }
-
-        using FnPopupMap = void (*)(Desktop::View::CPopup*);
-        FnPopupMap g_origPopupOnMap = nullptr;
-        FnPopupMap g_origPopupOnUnmap = nullptr;
-
-        void hookPopupOnMap(Desktop::View::CPopup* self) {
-            g_origPopupOnMap(self);
-            if (!g_enabled || !self)
-                return;
-            const auto WINDOW = self->windowOwner();
-            if (!WINDOW || !WINDOW->isFloating() || Fullscreen::controller()->isFullscreen(WINDOW) || windowScale(WINDOW) >= 0.999)
-                return;
-            const auto TOP = topPopupFor(self);
-            if (!TOP || g_popupAnchors.contains(TOP))
-                return;
-            if (g_pInputManager)
-                g_popupAnchors[TOP] = g_pInputManager->getMouseCoordsInternal();
-        }
-
-        void hookPopupOnUnmap(Desktop::View::CPopup* self) {
-            g_popupAnchors.erase(self);
-            g_origPopupOnUnmap(self);
+            g_origPopupApplyPositioning(self, constraint, t1coord);
         }
 
         // Popups are not scaled. A top-level popup belongs to the window's
@@ -317,25 +265,15 @@ namespace ultrabolic {
             }
 
             const CBox FIELD = windowFieldBox(WINDOW);
-            // Prefer the pointer position captured when the top-level popup
-            // mapped: this is the positioner's anchor point, which can differ
-            // from the popup origin after a flip/slide. Mapping the anchor keeps
-            // flipped menus at the drawn cursor instead of applying the real
-            // constraint offset twice.
-            const CXDGPopupResource* TOP_RES = POPUP.get();
-            auto                     topParent = POPUP->m_parent.lock();
-            while (topParent) {
-                const auto PARENT_POPUP = topParent->m_popup.lock();
-                if (!PARENT_POPUP)
-                    break;
-                TOP_RES    = PARENT_POPUP.get();
-                topParent = PARENT_POPUP->m_parent.lock();
-            }
-            const auto RES_ANCHOR = g_popupResourceAnchors.find(TOP_RES);
-            const bool HAVE_ANCHOR = RES_ANCHOR != g_popupResourceAnchors.end() && FIELD.copy().expand(96.0).containsPoint(RES_ANCHOR->second);
-            const Vector2D REAL_ANCHOR = HAVE_ANCHOR ? RES_ANCHOR->second :
-                                         WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + WINDOW->presentation().floatingOffset() -
-                                             WINDOW->backend().geometry().box.pos() + topOffset;
+            // The shift must move the popup's *real* anchor onto its drawn
+            // position: drawn = centre + (real - centre) * scale. The pointer is
+            // not that anchor: the popup is positioned relative to the real
+            // (unscaled) window, while the client's local anchor came from the
+            // mapped pointer. Using the pointer as the anchor left menus at
+            // 25% width 41 px off (the window-centre case happened to agree,
+            // which is why the CSD test passed).
+            const Vector2D REAL_ANCHOR = WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + WINDOW->presentation().floatingOffset() -
+                                         WINDOW->backend().geometry().box.pos() + topOffset;
             const Vector2D CENTRE = FIELD.middle();
             const Vector2D SHIFT  = (REAL_ANCHOR - CENTRE) * (scale - 1.0);
 
@@ -1038,30 +976,6 @@ namespace ultrabolic {
         if (!g_origPopupApplyPositioning)
             dbg("input: CXDGPopupResource::applyPositioning hook missing");
 
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "onMap")) {
-            if (!match.demangled.contains("CPopup::onMap"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookPopupOnMap));
-            if (hook && hook->hook()) {
-                g_origPopupOnMap = reinterpret_cast<FnPopupMap>(hook->m_original);
-                break;
-            }
-        }
-        if (!g_origPopupOnMap)
-            dbg("input: CPopup::onMap hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "onUnmap")) {
-            if (!match.demangled.contains("CPopup::onUnmap"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookPopupOnUnmap));
-            if (hook && hook->hook()) {
-                g_origPopupOnUnmap = reinterpret_cast<FnPopupMap>(hook->m_original);
-                break;
-            }
-        }
-        if (!g_origPopupOnUnmap)
-            dbg("input: CPopup::onUnmap hook missing");
-
         for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "coordsRelativeToParent")) {
             if (!match.demangled.contains("CPopup::coordsRelativeToParent"))
                 continue;
@@ -1074,12 +988,10 @@ namespace ultrabolic {
         if (!g_origCoordsRelativeToParent)
             dbg("input: popup coords hook missing");
 
-        dbg(std::format("input: hooks pointer={} touchDown={} touchMotion={} dataEnter={} dataMotion={} dataLeave={} popup={} mouseDown={}",
+        dbg(std::format("input: hooks pointer={} touchDown={} touchMotion={} dataEnter={} dataMotion={} dataLeave={} popup={} pos={} mouseDown={}",
                         g_origSetPointerFocus ? "yes" : "no", g_origTouchDown ? "yes" : "no", g_origTouchMotion ? "yes" : "no",
                         g_origDataEnter ? "yes" : "no", g_origDataMotion ? "yes" : "no", g_origDataLeave ? "yes" : "no",
-                        g_origCoordsRelativeToParent ? "yes" : "no", g_origMouseDownNormal ? "yes" : "no"));
-        dbg(std::format("input: popup hooks onMap={} onUnmap={} applyPos={}", g_origPopupOnMap ? "yes" : "no", g_origPopupOnUnmap ? "yes" : "no",
-                        g_origPopupApplyPositioning ? "yes" : "no"));
+                        g_origCoordsRelativeToParent ? "yes" : "no", g_origPopupApplyPositioning ? "yes" : "no", g_origMouseDownNormal ? "yes" : "no"));
 
         return installed;
     }

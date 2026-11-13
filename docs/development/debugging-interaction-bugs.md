@@ -106,6 +106,38 @@ When an interaction bug is reported, do this before changing code:
 6. **Remove the instrumentation once fixed**, and put the invariant into a
    regression test.
 
+## Case study: the pointer is not the popup anchor
+
+The `popup` live test opened a 120x80 menu at 25% of a scaled window and got
+`x=971` where the drawn pointer was at `1012` — a constant 41 px offset. The
+`popup-csd` test passed because it opened the menu at the window centre, where
+the pointer and the popup's real anchor happen to coincide.
+
+The plugin trace was enough to see the error:
+
+```
+popup: s=0.372 winpos=(850,200) field=(848,198,404,304)
+       out=(97,150) real=(1012,350) centre=(1050,350) shift=(23.9,0)
+```
+
+`out` is the popup offset from the real (unscaled) parent surface, so the real
+popup position is `850 + 97 = 947`, not `1012`. The correct shift is
+`(947 - 1050) * (0.372 - 1) = 64.7`; the code used the captured mouse position
+(`1012`) as the anchor and produced `23.9`, leaving the popup 41 px short.
+
+The client's local anchor (`97`) came from the *mapped* pointer, so the real
+popup is already at the unscaled position that should be transformed. The
+anchor must be the popup's real position:
+
+```
+realAnchor = windowPos + floatingOffset - geometryOrigin + popupOffset
+shift      = (realAnchor - fieldCentre) * (scale - 1)
+```
+
+Do not “fix” this by mapping the mouse anchor and applying the constraint offset
+in drawn space; that keeps agreement at the centre and hides the error elsewhere.
+The `popup`, `popup-nested` and `popup-csd` tests now cover the off-centre case.
+
 ## Coordinate invariants for this field
 
 Let `E` be the field-box size, `s` the field scale, `B` the field-box top-left,

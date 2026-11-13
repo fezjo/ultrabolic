@@ -56,9 +56,25 @@ below are open.
       1008 px terminal with `band_left = 0.25`). Live `clamp-wide-pin` covers
       it. The window is intentionally allowed to be smaller than the grid scale
       at its centre.
-- [ ] **Popup coordinates on scaled windows.** Top-level popups are translated
+- [x] **Popup coordinates on scaled windows.** Top-level popups are translated
       to the drawn parent anchor; nested popups inherit their parent's shift.
-      Covered by the `popup` live test.
+      The shift is computed from the popup's real anchor (window position +
+      offset), not from the pointer: the pointer is only the anchor's source
+      point, while the popup sits at `window + popup offset` in real space. The
+      old pointer-based shift left a menu opened at 25% of the window 41 px off
+      (at scale 0.372); opening at the window centre happened to agree, which is
+      why `popup-csd` passed. Covered by the `popup`, `popup-nested` and
+      `popup-csd` live tests.
+- [x] **Menus confined to the focus band under `tiled_scope = focus`.**
+      Hyprland constrains window-owned popups to
+      `PMONITOR->logicalBoxMinusReserved()`, which includes the plugin's own
+      stash-band reservation. `applyPositioning` now adds only those band widths
+      back before the positioner runs; real static and layer-shell reservations
+      stay in effect. `popup-reserved` opens a menu at 25% of a right-stash
+      window: it lands at the drawn pointer (1012) instead of being slid into
+      the focus band (931). The shared test client now requests the
+      `SLIDE`/`FLIP`/`RESIZE` adjustments real toolkits use, so the red case is
+      reproducible.
 - [x] **Stashed window grows while a menu/dialog is open.** Field scale, anchor,
       hit test, drag hotspot and transformer extents now use a field box that
       excludes popup-tree extents (`window_box.hpp`). Covered by the `popup`
@@ -221,14 +237,19 @@ below are open.
       remained. Fixed with `fieldOffset = windowPos - fieldBox.pos()` and the
       matching inverse for clamp reconciliation. Case study:
       `docs/development/debugging-interaction-bugs.md`.
-- [ ] **Popup placement in real apps.** Synthetic, nested and CSD tests pass;
-      live right-click menus are still off. Anchor comes from
-      `CXDGPopupResource::applyPositioning`; constraint flips/slides and
-      non-pointer anchors still need real-app evidence.
-- [ ] **Tiled drag.** No plugin code writes tiled geometry now, and the
-      press-time reservation drop was removed. A control test (field on vs off,
-      full vs focus) is still missing; live report says tiled windows still end
-      up in the wrong place.
+- [ ] **Popup placement in real apps.** Synthetic, nested, CSD and reserved-area
+      tests pass; the `tiled_scope = focus` confinement is fixed. Live right-
+      click menus still need a re-check after this change, especially real
+      constraint flips/slides and non-pointer anchors. The anchor comes from
+      `CPopup::coordsRelativeToParent` (the popup's final real position); the
+      old mouse-anchor capture in `applyPositioning` was removed.
+- [x] **Tiled drag.** A tiled window dragged with Super is floated by
+      Hyprland; the field must not write its geometry. The new `tiled-drag`
+      control compares field off, field on with `tiled_scope = full`, and field
+      on with `tiled_scope = focus`: while held the window follows the pointer
+      by the same delta in all three, and on release Hyprland re-tiles it to the
+      same slot in all three. Any remaining "wrong place" report is Hyprland's
+      own re-tile/swap behaviour, not plugin geometry.
 - [ ] **Focus highlight is partial.** Full-box damage was added on focus change,
       but the live report still shows half a border/highlight until a later
       repaint.
@@ -241,3 +262,17 @@ below are open.
 - [ ] **Popup/menu logs after the latest reload:** no `popup:` line was logged
       after the newest init, so the live menu may not be an xdg_popup. Confirm
       with the owning app before changing popup code again.
+- [x] **A stash drag lands in the next workspace, gets larger and never becomes
+      a widget.** Reported with the right stash: the window crossed the monitor
+      edge and appeared on workspace 3/4 instead of clamping. Root cause was not
+      the field: the live suite's private headless host output (`UBT-<pid>`) was
+      auto-placed to the right of the real monitor, and killed runs left theirs
+      behind. The window then entered that output's workspace, where the facing
+      side has no stash band, so it drew at 1:1 (larger), the widget trigger
+      never saw the minimum scale plus an edge push, and the clamp correctly
+      allowed the move to another output (requirements §5). The harness now
+      places its output below the host layout, removes stale `UBT-*` outputs
+      whose process is gone on start, and unwinds `SIGTERM`/`SIGHUP` so `stop()`
+      removes its own output. Stale `UBT-*` outputs were removed from the live
+      session. If a report says "goes to another workspace", check
+      `hyprctl monitors` for a phantom output before touching drag code.

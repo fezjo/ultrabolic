@@ -156,6 +156,76 @@ class HyprlandSession:
             return []
         return json.loads(proc.stdout) if proc.stdout.strip() else []
 
+    def _host_monitors(self, host_env):
+        proc = subprocess.run(["hyprctl", "-j", "monitors"], env=host_env, capture_output=True, text=True, timeout=10)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return []
+        try:
+            return json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            return []
+
+    @staticmethod
+    def _logical_monitor_box(monitor):
+        width, height = int(monitor.get("width", 0) or 0), int(monitor.get("height", 0) or 0)
+        if int(monitor.get("transform", 0) or 0) % 2 == 1:
+            width, height = height, width
+        scale = float(monitor.get("scale", 1) or 1)
+        if scale <= 0:
+            scale = 1.0
+        return int(monitor.get("x", 0) or 0), int(monitor.get("y", 0) or 0), round(width / scale), round(height / scale)
+
+    def _remove_stale_host_outputs(self, host_env):
+        """Remove headless outputs left behind by a killed test run.
+
+        A run that is SIGKILLed (or a `timeout` that lands after the graceful
+        window) never reaches `stop()`, leaving its `UBT-<pid>` output in the
+        user's layout. The output adds a workspace and, worse, a monitor edge
+        next to the real one: a window dragged into a horizontal stash lands on
+        that output's workspace, where the field has no stash on the facing side
+        (it renders at 1:1) and the widget trigger can never fire. Remove any
+        `UBT-*` output whose owning process is gone before creating our own.
+        """
+        for monitor in self._host_monitors(host_env):
+            name = monitor.get("name", "")
+            if not name.startswith("UBT-"):
+                continue
+            pid = name[len("UBT-"):]
+            if not pid.isdigit():
+                continue
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue
+            else:
+                continue
+            proc = subprocess.run(
+                ["hyprctl", "output", "remove", name], env=host_env, capture_output=True, text=True, timeout=10
+            )
+            if proc.returncode == 0:
+                print(f"harness: removed stale host output {name}")
+
+    def _prepare_host_output(self, host_env, output):
+        """Keep the private test output out of the host's horizontal row.
+
+        Hyprland auto-places a new headless output to the right of the user's
+        monitor. The field's stash is horizontal, so an output there silently
+        turns a stash drag into a move to another workspace. Create the monitor
+        rule *before* the output exists: it then maps below the host layout, and
+        the user's existing monitors are not re-evaluated or moved. Horizontal
+        drags on the real monitor cannot reach it; vertical dragging is not
+        clamped by the field, so nothing changes for the drag-bounds rule.
+        """
+        others = [self._logical_monitor_box(m) for m in self._host_monitors(host_env) if m.get("name") != output]
+        if not others:
+            return
+        x = min(bx for bx, _, _, _ in others)
+        y = max(by + bh for _, by, _, bh in others)
+        rule = f'hl.monitor({{output="{output}", mode="1920x1080", position="{x}x{y}", scale="1"}})'
+        subprocess.run(["hyprctl", "eval", rule], env=host_env, capture_output=True, text=True, timeout=10)
+
     def _host_dispatch(self, host_env, lua):
         subprocess.run(["hyprctl", "dispatch", lua], env=host_env, capture_output=True, text=True, timeout=10)
 
@@ -170,7 +240,7 @@ class HyprlandSession:
             return
         host_env, wl_socket = host
         target = None
-        deadline = time.monotonic() + 4.0
+        deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline and not target:
             for client in self._host_clients(host_env):
                 if client.get("address") in self._host_clients_before:
@@ -224,10 +294,15 @@ class HyprlandSession:
         nested compositor can wait forever for a frame.
         """
         host = self._host_hyprland()
-        if not host or not getattr(self, "nested_host_window", None):
+        if not host:
             return
         env, _ = host
-        address = self.nested_host_window
+        address = getattr(self, "nested_host_window", None)
+        if not address:
+            # The nested window was not found (or has not mapped yet). If the
+            # host runs the plugin, a full damage still forces a host frame.
+            self._host_damage()
+            return
         self._host_dispatch(env, f'hl.dsp.window.move({{x=1,y=0,relative=true,window="address:{address}"}})')
         self._host_dispatch(env, f'hl.dsp.window.move({{x=-1,y=0,relative=true,window="address:{address}"}})')
 
@@ -336,7 +411,9 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
                     self.host_workspace_before = json.loads(workspace.stdout).get("id")
             except Exception:
                 pass
+            self._remove_stale_host_outputs(host_env)
             output = f"UBT-{os.getpid()}"
+            self._prepare_host_output(host_env, output)
             proc = subprocess.run(
                 ["hyprctl", "output", "create", "headless", output],
                 env=host_env,
@@ -730,12 +807,16 @@ def colour_mask(image: Image.Image, colour, tolerance=2):
     return diff <= tolerance
 
 
-def find_window_box(image: Image.Image, background=TEST_BG, threshold=45, exclude=None):
+def find_window_box(image: Image.Image, background=TEST_BG, threshold=45, exclude=None, exclude_tolerance=2):
     """Largest contiguous non-background rectangle, ignoring thin grid lines.
 
     The nested test output is a solid colour with only the grid and one or two
     test windows. A horizontal scanline through the window therefore contains a
     run far wider than any grid line.
+
+    `exclude` lists colours to treat as background; `exclude_tolerance` widens
+    that match, which is useful for blended overlays such as the drag highlight
+    row that spans the whole monitor.
     """
     import numpy as np
 
@@ -743,7 +824,7 @@ def find_window_box(image: Image.Image, background=TEST_BG, threshold=45, exclud
     target = np.array(background, dtype=np.int16)
     mask = np.abs(data - target).max(axis=2) > threshold
     for colour in exclude or ():
-        mask &= np.abs(data - np.array(colour, dtype=np.int16)).max(axis=2) > 2
+        mask &= np.abs(data - np.array(colour, dtype=np.int16)).max(axis=2) > exclude_tolerance
 
     best = (0, None, None)  # length, row, x_start
     for y in range(mask.shape[0]):

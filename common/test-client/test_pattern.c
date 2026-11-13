@@ -436,6 +436,12 @@ static void open_popup(struct client* c, uint32_t serial) {
     xdg_positioner_set_anchor_rect(positioner, (int32_t)c->last_x, (int32_t)c->last_y, 1, 1);
     xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
     xdg_positioner_set_gravity(positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    // Real menus request the full set of constraint adjustments, so they are
+    // flipped/slid inside the compositor's usable box. Keep the test client
+    // representative; without this, reserved areas never affect the popup.
+    xdg_positioner_set_constraint_adjustment(positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y |
+                                                             XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+                                                             XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y);
     c->popup = xdg_surface_get_popup(c->popup_xdg, c->xdg_surface, positioner);
     xdg_positioner_destroy(positioner);
     xdg_popup_add_listener(c->popup, &popup_listener, c);

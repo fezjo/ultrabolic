@@ -20,6 +20,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -176,6 +177,10 @@ class LiveTests:
         self.ensure_client()
         address = self.client["address"]
         logical_w, logical_h = self.session.logical_size()
+        # Earlier tests may have left a button or the Super modifier logically
+        # held, which makes the next drag miss. The switch is also dwell-gated.
+        self.session.pointer("release 272")
+        self.session.ultrabolic("on")
         # A wide window exercises the effective-minimum-scale gate: it must not
         # switch while it is still shrinking, only once it has settled.
         win_w, win_h = (900, 400) if logical_w >= 1000 else (200, 150)
@@ -214,7 +219,7 @@ class LiveTests:
         self.settle(0.5)
 
         try:
-            self._drag_to_x(address, logical_w - 4)
+            self._drag_to_x(address, logical_w - 4, hold=0.4)
 
             def widget_window():
                 for client in self.session.clients():
@@ -682,6 +687,55 @@ class LiveTests:
         self.session.pointer("click 273")
         self.settle(0.2)
 
+    def test_popup_reserved_area(self):
+        """A menu must be able to leave the focus band the plugin reserves.
+
+        Hyprland constrains window-owned popups to the monitor minus reserved
+        area. `tiled_scope = focus` puts the stash bands into that reservation,
+        so without the applyPositioning adjustment every menu is slid back into
+        the focus band even though the window itself is in the right stash.
+        """
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        config_path.write_text('[layout]\ntiled_scope = "focus"\n')
+        try:
+            self._wait_for_config("tiled=focus")
+            reserved = self.session.monitor().get("reserved") or [0, 0, 0, 0]
+            assert reserved[2] > 100, f"tiled_scope=focus did not reserve the right stash band: {reserved}"
+            print(f"  reserved={reserved}")
+            self.ensure_client()
+            address = self.client["address"]
+            self.session.place(address, 850, 200, 400, 300)
+            self.settle(0.4)
+
+            before, _ = self.screenshot("popup-reserved-before")
+            box = find_window_box(before)
+            assert box is not None, "scaled client not visible"
+            px = int(round(box[0] + box[2] * 0.25))
+            py = int(round(box[1] + box[3] * 0.5))
+
+            self.session.pointer(f"move {px} {py}")
+            self.settle(0.2)
+            self.session.pointer("click 273")
+            self.settle(0.5)
+            after = self.capture_until("popup-reserved-open", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
+            popup = bbox_of(after, (160, 0, 255), tolerance=4)
+            assert popup is not None, "popup was not drawn"
+
+            popup_w = popup[2] - popup[0] + 1
+            popup_h = popup[3] - popup[1] + 1
+            assert abs(popup_w - 120) <= 3, f"popup width {popup_w}, expected 120"
+            assert abs(popup_h - 80) <= 3, f"popup height {popup_h}, expected 80"
+            print(f"  reserved popup: pointer=({px},{py}) popup=({popup[0]},{popup[1]})")
+            expect_close(popup[0], px, 2.0, "popup x outside the focus band")
+            expect_close(popup[1], py, 2.0, "popup y outside the focus band")
+
+            self.session.pointer("click 273")
+            self.settle(0.3)
+        finally:
+            config_path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            self.settle(0.4)
+
     def test_popup_csd_anchor(self):
         logical_w, logical_h = self.session.logical_size()
         if logical_w >= 1000:
@@ -1012,8 +1066,16 @@ class LiveTests:
 
         self.session.place(address, start_x, y, win_w, win_h)
         self.settle()
+
+        # During a move drag the row highlight spans the whole monitor at the
+        # dragged window's row. `find_window_box` would otherwise lock onto that
+        # 2 px band instead of the window. Its colour is the highlight colour
+        # blended over the magenta test background.
+        def find_box(image):
+            return find_window_box(image, exclude=[(255, 99, 161)], exclude_tolerance=60)
+
         before, _ = self.screenshot("fastdrag-before")
-        before_box = find_window_box(before)
+        before_box = find_box(before)
         assert before_box is not None
         logical_w, logical_h = self.session.logical_size()
         pixel_scale = before.width / logical_w
@@ -1033,7 +1095,7 @@ class LiveTests:
             if client["at"] != [start_x, y]:
                 mid_field = self.field(address)
                 mid_image, _ = self.screenshot("fastdrag-mid")
-                mid_box = find_window_box(mid_image)
+                mid_box = find_box(mid_image)
                 mid_expected = self.expected_content_box(client, mid_field, pixel_scale)
                 expect_box_close(mid_box, mid_expected, 6.0, "fast drag size while held")
 
@@ -1046,7 +1108,7 @@ class LiveTests:
                 self.settle(0.9)
 
                 after_image, _ = self.screenshot("fastdrag-after-release")
-                after_box = find_window_box(after_image)
+                after_box = find_box(after_image)
                 expect_box_close(after_box, mid_box, 3.0, "fast drag must not change size at release")
                 break
 
@@ -1067,8 +1129,69 @@ class LiveTests:
         assert scale < 0.9, f"fast drag did not reach the stash (scale={scale}, at={client['at']})"
         expected = self.expected_content_box(client, scale, pixel_scale)
         image, _ = self.screenshot("fastdrag-after")
-        found = find_window_box(image)
+        found = find_box(image)
         expect_box_close(found, expected, 6.0, "fast drag settled box")
+
+    def test_tiled_drag_keeps_geometry(self):
+        """A tiled window dragged with Super must follow the pointer exactly.
+
+        A window that is tiled when the drag begins is floated by Hyprland, not
+        by the field. The field must not write geometry, clamp it or leave a
+        scale override behind. The control matrix compares the real movement
+        with the field off, field on with `tiled_scope = full`, and field on
+        with `tiled_scope = focus` (which adds a reservation and re-layout).
+        """
+        tiled = self.session.launch_client(500, 350, app_id="ultrabolic-tiled", title="ultrabolic-tiled", log_name="tiled")
+        address = tiled["address"]
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        dx, dy = 120, 60
+        try:
+            wait_until(lambda: not self.window(address)["floating"], timeout=5, what="tiled test window")
+
+            self.session.ultrabolic("off")
+            self.settle(0.4)
+            off_before, off_held, off_after = self._drag_tiled(address, dx, dy)
+            self._retile(address)
+
+            self.session.ultrabolic("on")
+            self.settle(0.4)
+            full_before, full_held, full_after = self._drag_tiled(address, dx, dy)
+            self._retile(address)
+
+            config_path.write_text('[layout]\ntiled_scope = "focus"\n')
+            self._wait_for_config("tiled=focus")
+            focus_before, focus_held, focus_after = self._drag_tiled(address, dx, dy)
+
+            cases = (
+                ("off", off_before, off_held, off_after),
+                ("full", full_before, full_held, full_after),
+                ("focus", focus_before, focus_held, focus_after),
+            )
+            for name, before, held, after in cases:
+                print(f"  tiled {name}: before={before} held={held} after={after}")
+                assert held[2] is True, f"{name}: tiled window did not float while dragged"
+                # Hyprland re-tiles the window on release. The field must not
+                # change that: the final tiled slot is exactly the starting one.
+                expect_close(after[0][0], before[0][0], 1.0, f"{name}: final tiled x")
+                expect_close(after[0][1], before[0][1], 1.0, f"{name}: final tiled y")
+                expect_close(after[1][0], before[1][0], 1.0, f"{name}: final tiled width")
+                expect_close(after[1][1], before[1][1], 1.0, f"{name}: final tiled height")
+
+            base = (off_held[0][0] - off_before[0][0], off_held[0][1] - off_before[0][1])
+            expect_close(base[0], dx, 2.0, "off: tiled drag did not follow the pointer in x")
+            expect_close(base[1], dy, 2.0, "off: tiled drag did not follow the pointer in y")
+            for name, before, held, _after in cases[1:]:
+                delta = (held[0][0] - before[0][0], held[0][1] - before[0][1])
+                expect_close(delta[0], base[0], 3.0, f"{name}: tiled drag x delta")
+                expect_close(delta[1], base[1], 3.0, f"{name}: tiled drag y delta")
+        finally:
+            config_path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            self.session.ultrabolic("on")
+            self.session.close_client(tiled)
+            if self.client:
+                self._restore_client(self.client["address"])
+            self.settle(0.4)
 
     def _restore_client(self, address):
         try:
@@ -1107,7 +1230,7 @@ class LiveTests:
         scale = self.field(address)
         return client, scale, self.expected_content_box(client, scale)
 
-    def _drag_to_x(self, address, target_x, expect_window=True):
+    def _drag_to_x(self, address, target_x, expect_window=True, hold=0.0):
         _client, _scale, box = self._drawn_box(address)
         grab_x = box[0] + box[2] / 2.0
         grab_y = box[1] + box[3] / 2.0
@@ -1121,6 +1244,10 @@ class LiveTests:
             commands.append(f"move {x:.0f} {grab_y:.0f}")
         try:
             self.session.pointer(*commands)
+            if hold > 0:
+                # Keep the button down at the target so a dwell-gated action
+                # (the widget switch) can elapse before the release.
+                time.sleep(hold)
             self.settle(0.6)
             if not expect_window:
                 return None, None
@@ -1254,6 +1381,45 @@ class LiveTests:
         finally:
             config_path.unlink(missing_ok=True)
 
+    def _retile(self, address):
+        client = self.window(address)
+        if not client["floating"]:
+            return
+        self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+        self.session.dispatch('hl.dsp.window.float({action="toggle"})')
+        wait_until(lambda: not self.window(address)["floating"], timeout=3, what="window to be re-tiled")
+
+    def _drag_tiled(self, address, dx, dy):
+        """Drag a tiled window through the normal Super+drag gesture."""
+        client = self.window(address)
+        assert client["floating"] is False, f"window must start tiled: {client}"
+        before = (list(client["at"]), list(client["size"]))
+        cx = client["at"][0] + client["size"][0] / 2.0
+        cy = client["at"][1] + client["size"][1] / 2.0
+
+        super_proc = self.session.hold_super(8000)
+        time.sleep(0.35)
+        steps = 10
+        commands = [f"move {cx:.0f} {cy:.0f}", "press 272"]
+        for i in range(1, steps + 1):
+            commands.append(f"move {cx + dx * i / steps:.0f} {cy + dy * i / steps:.0f}")
+        try:
+            self.session.pointer(*commands)
+            self.settle(0.4)
+            held_client = self.window(address)
+            held = (list(held_client["at"]), list(held_client["size"]), held_client["floating"])
+        finally:
+            self.session.pointer("release 272")
+            super_proc.terminate()
+            try:
+                super_proc.wait(timeout=2)
+            except Exception:
+                super_proc.kill()
+            self.settle(0.6)
+
+        after = self.window(address)
+        return before, held, (list(after["at"]), list(after["size"]), after["floating"])
+
     def _check_visible_case(self, address, x, y, win_w, win_h, pixel_scale):
         """A fully visible window at any band position must be undistorted."""
         self.session.place(address, x, y, win_w, win_h)
@@ -1276,8 +1442,40 @@ class LiveTests:
         expect_close(marker_w, size, 2.5, "static marker width")
         expect_close(marker_h, size, 2.5, "static marker height")
 
-    def _check_side_clip_case(self, address, x, logical_w, y, win_w, win_h, pixel_scale):
-        """A window placed past a side edge must keep a uniform scale too."""
+    def _check_side_clamp_case(self, address, side, logical_w, pixel_scale):
+        """Dragging to a side edge pins the drawn box to the usable edge."""
+        target_x = 1 if side == "left" else logical_w - 2
+        self._drag_to_x(address, target_x)
+        self.settle(0.3)
+
+        client = self.window(address)
+        scale = self.field(address)
+        drawn = self.expected_content_box(client, scale, pixel_scale)
+        if side == "left":
+            over = -drawn[0]
+            marker_colour = PIXEL_TR
+        else:
+            over = drawn[0] + drawn[2] - logical_w
+            marker_colour = PIXEL_TL
+        assert abs(over) <= 6.0, f"drawn box not pinned to the {side} usable edge (over={over:.1f}px)"
+        assert scale < 0.65, f"window did not reach the stash scale at the {side} edge: {scale:.2f}"
+
+        image, _ = self.screenshot(f"clip-side-{side}")
+        marker = bbox_of(image, marker_colour, tolerance=24)
+        assert marker is not None, f"{side}: corner marker is missing"
+        marker_w = marker[2] - marker[0] + 1
+        marker_h = marker[3] - marker[1] + 1
+        size = 8.0 * scale * pixel_scale
+        print(f"  side {side} clamp: over={over:.0f} scale={scale:.2f} marker={marker_w}x{marker_h} expected={size:.1f}")
+        expect_close(marker_w, size, 2.5, f"{side} clamp marker width")
+        expect_close(marker_h, size, 2.5, f"{side} clamp marker height")
+
+    def _check_side_slice_case(self, address, x, logical_w, y, win_w, win_h, pixel_scale):
+        """An externally placed, partly off-screen window must not stretch.
+
+        A drag cannot reach this state (the usable-edge clamp stops it), but a
+        direct move can, so the renderer must still map the visible slice.
+        """
         self.session.place(address, x, y, win_w, win_h)
         self.settle(0.35)
 
@@ -1290,9 +1488,9 @@ class LiveTests:
         else:
             over = drawn[0] + drawn[2] - logical_w
             marker_colour = PIXEL_TL
-        assert over > 20.0, f"window is not clipped past the side edge (over={over:.1f}px)"
+        assert over > 100.0, f"window is not clipped past the side edge (over={over:.1f}px)"
 
-        image, _ = self.screenshot(f"clip-static-side-{x}")
+        image, _ = self.screenshot(f"clip-slice-side-{x}")
         marker = bbox_of(image, marker_colour, tolerance=24)
         assert marker is not None, "corner marker is missing"
         marker_w = marker[2] - marker[0] + 1
@@ -1417,10 +1615,11 @@ class LiveTests:
         The sweep walks a 40 px grid across the monitor plus exact brackets
         around each stash/focus horizon, so it covers deep stash, both horizons,
         the focus band and the screen side edges. Vertical drags clip 40-75%
-        past both edges at every position; windows parked past each side edge at
-        two depths cover the same source-slice mapping horizontally. Fully
-        visible windows are checked at every position as well. A square 8x8
-        corner marker must stay square everywhere.
+        past both edges at every position. Side edges cover both the product
+        clamp (a drag pins the drawn box to the usable edge) and the renderer
+        slice mapping (a direct placement ~180 px off-screen must not stretch).
+        Fully visible windows are checked at every position as well. A square
+        8x8 corner marker must stay square everywhere.
         """
         self.ensure_client()
         address = self.client["address"]
@@ -1470,13 +1669,22 @@ class LiveTests:
                     problems.append(f"static x={x}: {exc}")
                     print(f"FAIL static x={x}: {exc}")
 
-            # Partly off each side edge: the source slice is clipped in x.
-            for x in (-100, -200, logical_w - 300, logical_w - 200):
+            # Side edges: a real drag must pin the drawn box to the usable edge
+            # (the new clamp), and an externally placed window that really is
+            # half off-screen must still map its visible slice without stretch.
+            for side in ("left", "right"):
                 try:
-                    self._check_side_clip_case(address, x, logical_w, y, win_w, win_h, pixel_scale)
+                    self._check_side_clamp_case(address, side, logical_w, pixel_scale)
                 except (AssertionError, HarnessError) as exc:
-                    problems.append(f"side x={x}: {exc}")
-                    print(f"FAIL side x={x}: {exc}")
+                    problems.append(f"clamp {side}: {exc}")
+                    print(f"FAIL clamp {side}: {exc}")
+
+            for x in (-260, logical_w - 140):
+                try:
+                    self._check_side_slice_case(address, x, logical_w, y, win_w, win_h, pixel_scale)
+                except (AssertionError, HarnessError) as exc:
+                    problems.append(f"slice x={x}: {exc}")
+                    print(f"FAIL slice x={x}: {exc}")
 
             for index, x in enumerate(positions):
                 for direction in ("bottom", "top"):
@@ -1544,6 +1752,16 @@ def main():
     plugin_runtime.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(PLUGIN, plugin_runtime)
 
+    # `timeout` sends SIGTERM, whose default action skips the `finally` block
+    # below. Turn it into SystemExit so the nested compositor and the private
+    # host output are removed instead of becoming a phantom workspace in the
+    # user's layout.
+    def _graceful_exit(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    for _signal in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(_signal, _graceful_exit)
+
     session = HyprlandSession(keep=args.keep, transform=args.transform, scale=args.scale)
     failures = []
     try:
@@ -1568,6 +1786,7 @@ def main():
             ("pointer", tests.test_pointer_mapping),
             ("popup", tests.test_popup_anchor_stability),
             ("popup-nested", tests.test_popup_nested),
+            ("popup-reserved", tests.test_popup_reserved_area),
             ("popup-csd", tests.test_popup_csd_anchor),
             ("window-capture", tests.test_window_capture_full_res),
             ("dead-area", tests.test_dead_area_fallthrough),
@@ -1576,6 +1795,7 @@ def main():
             ("resize", tests.test_drawn_corner_resize),
             ("super-click", tests.test_super_click_no_jump),
             ("fast-drag", tests.test_fast_drag_settles),
+            ("tiled-drag", tests.test_tiled_drag_keeps_geometry),
             ("widget-switch", tests.test_widget_switch),
             ("drag-clip", tests.test_drag_vertical_clip_keeps_uniform_scale),
             ("layer-edge", tests.test_tiled_scope_keeps_layers_at_the_edge),
