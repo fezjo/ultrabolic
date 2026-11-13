@@ -1,0 +1,38 @@
+#!/bin/sh
+# Kill every terminal and music widget card, including stale cards without a
+# window, and clean the per-target lock files they leave behind.
+
+names="terminal-gtk music-gtk"
+
+for name in $names; do
+    pkill -x "$name" 2>/dev/null || true
+done
+
+tries=0
+while [ "$tries" -lt 40 ]; do
+    alive=0
+    for name in $names; do
+        pgrep -x "$name" >/dev/null 2>&1 && alive=1
+    done
+    [ "$alive" -eq 0 ] && break
+    sleep 0.05
+    tries=$((tries + 1))
+done
+
+for name in $names; do
+    pkill -9 -x "$name" 2>/dev/null || true
+done
+
+for f in "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/terminal-widget-*.pid \
+         "${XDG_RUNTIME_DIR:-/tmp}"/ultrabolic/music-widget-*.pid \
+         /run/user/*/u/*/ultrabolic/terminal-widget-*.pid \
+         /run/user/*/u/*/ultrabolic/music-widget-*.pid; do
+    [ -f "$f" ] || continue
+    pid=$(cat "$f" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+        echo "live lock $f -> $pid"
+    else
+        rm -f "$f"
+        echo "removed stale $f"
+    fi
+done

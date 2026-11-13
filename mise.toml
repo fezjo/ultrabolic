@@ -332,3 +332,7 @@ run = "cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk --"
 [tasks."widgets:music-stop"]
 description = "Stop all music widgets and remove stale target locks"
 run = "scripts/stop-music-widgets"
+
+[tasks."widgets:stop"]
+description = "Kill all terminal and music widget cards and remove stale target locks"
+run = "scripts/stop-widgets"
