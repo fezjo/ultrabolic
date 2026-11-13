@@ -342,6 +342,32 @@ public:
         return m_effect->handlePointerAxis(event);
     }
 
+    bool touchDown(TouchDownEvent *event) override
+    {
+        return m_effect->handleTouchDown(event);
+    }
+
+    bool touchMotion(TouchMotionEvent *event) override
+    {
+        return m_effect->handleTouchMotion(event);
+    }
+
+    bool touchUp(TouchUpEvent *event) override
+    {
+        return m_effect->handleTouchUp(event);
+    }
+
+    bool touchCancel() override
+    {
+        return m_effect->handleTouchCancel();
+    }
+
+    bool touchFrame() override
+    {
+        return m_effect->handleTouchFrame();
+    }
+
+
 private:
     UltrabolicEffect *m_effect;
 };
@@ -405,6 +431,13 @@ UltrabolicEffect::UltrabolicEffect()
             m_titlebarClickWindow = nullptr;
             m_titlebarClickClock.invalidate();
         }
+        if (m_touchWindow == w) {
+            if (SeatInterface *seat = waylandServer()->seat()) {
+                seat->notifyTouchCancel();
+            }
+            m_touchWindow = nullptr;
+            m_touchIds.clear();
+        }
         if (m_moveWindow == w) {
             m_moveWindow = nullptr;
             m_moveMoved = false;
@@ -438,6 +471,9 @@ UltrabolicEffect::~UltrabolicEffect()
             // it because the effect was unloaded mid-drag.
             input()->pointer()->removeEffectsOverrideCursor();
         }
+    }
+    if (m_touchWindow) {
+        handleTouchCancel();
     }
     m_inputFilter.reset();
 
@@ -551,6 +587,9 @@ void UltrabolicEffect::setEnabled(bool enabled)
         // A hovered client would otherwise keep pointer focus until the next
         // motion event.
         leave();
+        if (m_touchWindow) {
+            handleTouchCancel();
+        }
         m_pressWindow = nullptr;
         m_grabWindow = nullptr;
         m_decorationWindow = nullptr;
@@ -724,21 +763,24 @@ Window *UltrabolicEffect::windowAt(const QPointF &point, bool *deadArea) const
         }
         if (isLayerShell(window)) {
             // Shell surfaces (background, panels, launchers) are not ours.
+            // When a scaled window above them left a dead area, pass the
+            // event through to the shell surface instead of swallowing it.
             if (window->hitTest(point)) {
-                return nullptr;
+                return (deadArea && *deadArea) ? window : nullptr;
             }
             continue;
         }
         if (window->isPopupWindow()) {
-            // Popups are not scaled. Let KWin's own popup filter handle them.
+            // Popups are not scaled. Let KWin's own popup filter handle them,
+            // unless a dead area is the reason we are scanning behind.
             if (window->hitTest(point)) {
-                return nullptr;
+                return (deadArea && *deadArea) ? window : nullptr;
             }
             continue;
         }
         if (window->isDock() || window->isDesktop() || window->isSpecialWindow()) {
             if (window->hitTest(point)) {
-                return nullptr;
+                return (deadArea && *deadArea) ? window : nullptr;
             }
             continue;
         }
@@ -1564,6 +1606,91 @@ bool UltrabolicEffect::handlePointerAxis(PointerAxisEvent *event)
 }
 
 
+bool UltrabolicEffect::handleTouchDown(TouchDownEvent *event)
+{
+    if (!m_enabled) {
+        return false;
+    }
+    Window *window = m_touchWindow;
+    if (!window) {
+        window = windowAt(event->pos);
+        if (!window || !isScaled(window) || !window->surface()) {
+            return false;
+        }
+    }
+    SeatInterface *seat = waylandServer()->seat();
+    if (!seat) {
+        return false;
+    }
+    seat->setTimestamp(event->time);
+    const QPointF real = toReal(window, event->pos);
+    if (!seat->notifyTouchDown(window->surface(), window->bufferGeometry().topLeft(), event->id, real)) {
+        if (m_touchIds.isEmpty()) {
+            m_touchWindow = nullptr;
+        }
+        return false;
+    }
+    m_touchWindow = window;
+    m_touchIds.insert(event->id);
+    return true;
+}
+
+bool UltrabolicEffect::handleTouchMotion(TouchMotionEvent *event)
+{
+    if (!m_enabled || !m_touchWindow || !m_touchIds.contains(event->id)) {
+        return false;
+    }
+    SeatInterface *seat = waylandServer()->seat();
+    if (!seat) {
+        return false;
+    }
+    seat->setTimestamp(event->time);
+    seat->notifyTouchMotion(event->id, toReal(m_touchWindow, event->pos));
+    return true;
+}
+
+bool UltrabolicEffect::handleTouchUp(TouchUpEvent *event)
+{
+    if (!m_enabled || !m_touchWindow || !m_touchIds.contains(event->id)) {
+        return false;
+    }
+    SeatInterface *seat = waylandServer()->seat();
+    if (seat) {
+        seat->setTimestamp(event->time);
+        seat->notifyTouchUp(event->id);
+    }
+    m_touchIds.remove(event->id);
+    if (m_touchIds.isEmpty()) {
+        m_touchWindow = nullptr;
+    }
+    return true;
+}
+
+bool UltrabolicEffect::handleTouchCancel()
+{
+    if (!m_touchWindow) {
+        m_touchIds.clear();
+        return false;
+    }
+    if (SeatInterface *seat = waylandServer()->seat()) {
+        seat->notifyTouchCancel();
+    }
+    m_touchWindow = nullptr;
+    m_touchIds.clear();
+    return true;
+}
+
+bool UltrabolicEffect::handleTouchFrame()
+{
+    if (!m_touchWindow) {
+        return false;
+    }
+    if (SeatInterface *seat = waylandServer()->seat()) {
+        seat->notifyTouchFrame();
+    }
+    return true;
+}
+
 void UltrabolicEffect::prePaintScreen(ScreenPrePaintData &data)
 {
     effects->prePaintScreen(data);
@@ -1794,8 +1921,8 @@ void UltrabolicEffect::drawGrid(const RenderTarget &renderTarget, const RenderVi
     }
 
     GLTexture *gridTexture = m_overlays->gridTextureFor(output, m_config->config(), m_overlayRevision);
-    GLTexture *highlightTexture = m_overlays->highlightTextureFor(output, m_config->config(), rowSetFor(output), m_overlayRevision);
-    if (!gridTexture && !highlightTexture) {
+    const HighlightTexture highlight = m_overlays->highlightTextureFor(output, m_config->config(), rowSetFor(output), m_overlayRevision);
+    if (!gridTexture && !highlight.texture) {
         return;
     }
 
@@ -1813,9 +1940,8 @@ void UltrabolicEffect::drawGrid(const RenderTarget &renderTarget, const RenderVi
     const Rect geometry = output->geometry();
     const qreal scale = output->scale();
     const QSize deviceSize = viewport.deviceSize();
-    QMatrix4x4 mvp = viewport.projectionMatrix();
-    mvp.translate(geometry.x() * scale, geometry.y() * scale);
-    shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, mvp);
+    QMatrix4x4 baseMvp = viewport.projectionMatrix();
+    baseMvp.translate(geometry.x() * scale, geometry.y() * scale);
     shader->setColorspaceUniforms(ColorDescription::sRGB, renderTarget.colorDescription(), RenderingIntent::Perceptual);
 
     // GLTexture/GLVertexBuffer interpret the scissor region with a
@@ -1830,10 +1956,19 @@ void UltrabolicEffect::drawGrid(const RenderTarget &renderTarget, const RenderVi
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_SCISSOR_TEST);
     if (gridTexture) {
+        shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, baseMvp);
         gridTexture->render(scissor, QSizeF(deviceSize), true);
     }
-    if (highlightTexture) {
-        highlightTexture->render(scissor, QSizeF(deviceSize), true);
+    if (highlight.texture) {
+        // The highlight texture contains only the band that can hold the
+        // moving window. Translate it to the band's output-local position
+        // instead of stretching it over the whole output.
+        QMatrix4x4 highlightMvp = baseMvp;
+        highlightMvp.translate(0.0, std::round(highlight.top * scale));
+        shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, highlightMvp);
+        highlight.texture->render(scissor,
+                                  QSizeF(deviceSize.width(), std::round(highlight.height * scale)),
+                                  true);
     }
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);

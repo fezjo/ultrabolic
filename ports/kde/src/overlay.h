@@ -26,6 +26,17 @@ struct RowSet {
 };
 
 /**
+ * A highlight layer is built only for the rows that can contain the moving
+ * window, not for the whole output. `top` and `height` are output-local logical
+ * coordinates.
+ */
+struct HighlightTexture {
+    KWin::GLTexture *texture = nullptr;
+    double top = 0.0;
+    double height = 0.0;
+};
+
+/**
  * Per-output background layers. The grid and the drag highlight have separate
  * textures: the grid is static while the highlight row set changes during a
  * drag, and a drag must not rebuild the whole grid.
@@ -37,7 +48,7 @@ public:
     ~OverlayCache();
 
     KWin::GLTexture *gridTextureFor(KWin::LogicalOutput *output, const Config &config, quint64 revision);
-    KWin::GLTexture *highlightTextureFor(KWin::LogicalOutput *output, const Config &config, const RowSet &rows, quint64 revision);
+    HighlightTexture highlightTextureFor(KWin::LogicalOutput *output, const Config &config, const RowSet &rows, quint64 revision);
     void clear();
     void clearHighlight();
     void removeOutput(KWin::LogicalOutput *output);

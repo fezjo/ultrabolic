@@ -32,6 +32,9 @@ class WindowQuadList;
 struct PointerAxisEvent;
 struct PointerButtonEvent;
 struct PointerMotionEvent;
+struct TouchDownEvent;
+struct TouchMotionEvent;
+struct TouchUpEvent;
 }
 
 namespace ultrabolic
@@ -63,6 +66,11 @@ public:
     bool handlePointerMotion(KWin::PointerMotionEvent *event);
     bool handlePointerButton(KWin::PointerButtonEvent *event);
     bool handlePointerAxis(KWin::PointerAxisEvent *event);
+    bool handleTouchDown(KWin::TouchDownEvent *event);
+    bool handleTouchMotion(KWin::TouchMotionEvent *event);
+    bool handleTouchUp(KWin::TouchUpEvent *event);
+    bool handleTouchCancel();
+    bool handleTouchFrame();
 
 public Q_SLOTS:
     Q_SCRIPTABLE QString probe() const;
@@ -139,6 +147,9 @@ private:
     bool m_decorationKWinPolicy = false;
     QPointer<KWin::Window> m_titlebarClickWindow;
     QElapsedTimer m_titlebarClickClock;
+
+    QPointer<KWin::Window> m_touchWindow;
+    QSet<qint32> m_touchIds;
 
     QPointer<KWin::Window> m_pressWindow;
     QPointF m_pressPosition;

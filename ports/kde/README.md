@@ -102,6 +102,13 @@ for the tested session. For a normal Plasma login, either run
 then `mise run kde:tty`). Use `mise run kde:tty --isolated` for a throwaway
 config under `/tmp/ultrabolic-tty`, or `--no-launch` to only prepare it.
 
+The session is launched by `scripts/run-session`: it uses
+`/tmp/ultrabolic-tty/runtime` as `XDG_RUNTIME_DIR` and a private D-Bus bus, so
+it does not share `wayland-*` sockets or D-Bus names with Hyprland, Umbriel or
+another Plasma session. `kde:state`, `kde:reload`, `kde:on` and `kde:off`
+follow that session's bus. Use `mise run session status kde` and
+`mise run session stop kde` to manage it.
+
 The underlying scripts are in `ports/kde/dev/`:
 
 - `build.sh`
@@ -230,6 +237,9 @@ Test environment: Plasma/KWin 6.8.2, Qt 6.12, headless `kwin_wayland --virtual`,
 - Grid and drag highlight use separate cached textures; an active drag only
   rebuilds the highlight layer, and a row-set change repaints the whole output
   so the highlighted band has no missing tails
+- The drag highlight texture covers only the vertical band that can contain the
+  moving window, so a row-set change uploads a band rather than the whole
+  output
 - Scale/position changes damage the old and new drawn boxes; a copy of the
   window is not repainted every frame
 - Surface damage from a scaled window repaints its tight drawn frame box, so
@@ -295,11 +305,11 @@ Current result, KWin 6.8.2, 8 s × 2 runs, median:
 
 | Scenario | KWin CPU | vs loaded-off | FPS |
 |---|---:|---:|---:|
-| loaded-off | 5.9% | — | 60.0 |
-| grid-only | 5.9% | +0.0 pp | 60.0 |
-| scaled | 6.6% | +0.7 pp | 60.1 |
-| scaled + grid | 6.7% | +0.9 pp | 60.1 |
-| scaled + grid, no mips | 6.5% | +0.6 pp | 60.0 |
+| loaded-off | 5.6% | — | 60.0 |
+| grid-only | 5.6% | -0.1 pp | 60.1 |
+| scaled | 6.4% | +0.8 pp | 60.1 |
+| scaled + grid | 6.2% | +0.6 pp | 60.0 |
+| scaled + grid, no mips | 6.4% | +0.7 pp | 60.1 |
 
 The effect adds under one percentage point of one core at this workload and
 does not drop frames; the mip chain is within noise of the bilinear path. The
@@ -311,8 +321,9 @@ full Plasma desktop or a power measurement.
 
 - **Dead-area clicks** are implemented (the topmost scaled window is ignored
   when the point is outside its drawn box and the scan continues behind it).
-  Clicks over a panel/layer surface in a dead area are swallowed rather than
-  forwarded, because KWin exposes no public layer-surface hit test.
+  If a panel, shell surface or other window is behind the dead area, the event
+  is forwarded to it; only a point with no surface at all (bare wallpaper) is
+  consumed.
 - **Pointer remapping** is verified at the centre and under motion in `wev`,
   and uses the same anchor as the renderer. Subsurface and decoration-edge hit
   paths are implemented but not exercised against a real multi-subsurface app.
@@ -337,14 +348,18 @@ full Plasma desktop or a power measurement.
 - **Tiled windows** are excluded from scaling. `tiled_scope = "focus"` is not
   implemented: KWin's tiling area is not pluggable, and there is no public API
   to add a reserved area per output without fighting the user's layout.
-- **Widgets** (requirements §12) are not implemented.
+- **Widgets** (requirements §12) implement the trigger, ordered
+  app-id/title/process rules, hide-without-unmap, pinned placement,
+  `ULTRABOLIC_WIDGET_PID`, supervision and restore on drag-back/exit/rule
+  change. The headless nest has not yet exercised a real widget process; that
+  runtime check is still pending.
 - **Mip filtering** is implemented by replacing KWin's private offscreen path
   with a mipmapped texture. The client still renders at 1x, so text cannot
   exceed its source resolution, but downscales use a box-filtered mip level.
 - **Performance** was benchmarked in the headless nest (see above) but not on a
   real Plasma session. The grid is a cached full-output texture drawn once per output, immediately before the
   first non-desktop window in the scene's paint order. The highlight is a
-  separate cache. Scaled windows are marked translucent rather than transformed
+  separate band-sized cache. Scaled windows are marked translucent rather than transformed
   so KWin keeps its partial-damage path instead of repainting the whole screen
   every frame; the drawn box is smaller than the real box, so the scene's
   real-geometry clip is still safe. Initial repaint is scheduled explicitly so
@@ -384,7 +399,7 @@ through:
 |---|---|
 | Popup coordinates on scaled windows | **Not implemented.** KWin popups are separate windows; they keep their real parent anchor and can appear detached from the scaled parent. They are still hit-tested and usable at their real position. |
 | Stashed window grows while a menu/dialog is open | **Not reproduced.** KDE derives the field box from the window's own frame/visible geometry; popups are separate windows and are not included. Needs a real menu/dialog test. |
-| Touch remapping | **Not implemented.** Pointer, button and wheel are remapped; touch events are left to KWin. |
+| Touch remapping | **Implemented, not runtime-tested.** A touch sequence that starts on a scaled window is mapped through `toReal()` and delivered with `notifyTouchDown/Motion/Up`; it is cancelled on window deletion or disable. The nest has no touch injector. |
 | Drag-and-drop remapping | **Not implemented.** DnD motion/coordinates use KWin's real geometry. |
 | Resize by drawn corner/edge | **Not implemented.** Custom resize is not hooked; KWin's real-geometry resize path remains. |
 | Config watching | **Done.** `QFileSystemWatcher` watches the active file and its directory. |
@@ -392,7 +407,7 @@ through:
 | Mip filtering | **Done.** A custom offscreen texture carries a mip chain sampled with `GL_LINEAR_MIPMAP_LINEAR`. |
 | One-frame drag damage flash | Not separately verified; per-motion damage now covers old and new drawn boxes. |
 | Screencast/snapshot consistency | Full-output `ScreenShot2` captures include the grid and scaled windows in the nest. KWin's window captures follow KWin's pristine path. |
-| Band-sized highlight texture | **Not done.** The highlight layer is a full-output cached texture; it is separate from the grid, so a drag does not rebuild the grid. |
+| Band-sized highlight texture | **Done.** The highlight layer contains only the band that can hold the moving window; it is separate from the grid, so a drag does not rebuild the grid. |
 | Per-monitor vertical-line cache | **Done.** The grid texture is cached per `LogicalOutput`. |
 | Field-sample helper | The same `scaleFor()` / `scaleAt()` path is used by render, hit test, pointer mapping and clamp. |
 | Gated debug logging | Event/move diagnostics use `qCDebug(lcUltrabolic)`; info is limited to load/config. |

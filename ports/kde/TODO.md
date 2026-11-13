@@ -40,8 +40,8 @@ under “code present, not re-exercised”, not under “done”.
   directly through the scene renderer, bypassing effect `drawWindow`. Source
   inspection only; no runtime window-capture test was added.
 - Latest benchmark (1920×1080, 60 fps animating client, 8 s × 2, true median):
-  loaded-off 5.9%, grid-only 5.9%, scaled 6.6%, scaled+grid 6.7%,
-  scaled+grid without mips 6.5%. The benchmark asserts `redirects > 0` before
+  loaded-off 5.6%, grid-only 5.6%, scaled 6.4%, scaled+grid 6.2%,
+  scaled+grid without mips 6.4%. The benchmark asserts `redirects > 0` before
   every scaled scenario. It measures the render path; re-run it after any
   render-path change. FPS is still vsync-capped.
 
@@ -89,6 +89,12 @@ under “code present, not re-exercised”, not under “done”.
 - [x] **Wheel over a scaled decoration was swallowed.** If the client input
       surface cannot be entered, the wheel is offered to the decoration and,
       if it is not accepted, allowed to fall through instead of being consumed.
+- [x] **Band-sized highlight texture.** The drag highlight is built only for
+      the vertical band that can contain the moving window
+      (`OverlayCache::highlightTextureFor()` returns a `HighlightTexture` with
+      its output-local top/height) and rendered at that offset. It is no longer
+      a full-output upload per row-set change. Verified mid-drag: the orange
+      rows stayed aligned with the gray grid rows.
 - [x] **Relative pointer motion and warps were not mirrored.** Motion returns
       now call `relativePointerMotion()` with the delta divided by the field
       scale, and warped motion uses `notifyPointerWarp()`; both mirror KWin’s
@@ -121,8 +127,6 @@ under “code present, not re-exercised”, not under “done”.
 - [ ] **Resize from the drawn edge/corner.** Custom resize is not hooked;
       KWin’s real-geometry resize path remains. Move is custom because it needs
       the drawn hotspot.
-- [ ] **Touch remapping.** Pointer, button, wheel and relative motion are
-      mapped; touch is left to KWin.
 - [ ] **Drag-and-drop remapping.** DnD coordinates still use real geometry.
 - [ ] **Popup anchor for scaled parents.** KWin popups are separate windows;
       they keep the real parent anchor and can appear detached from the drawn
@@ -141,8 +145,13 @@ under “code present, not re-exercised”, not under “done”.
 - [ ] **`tiled_scope = "focus"`.** Parsed (`config.h:30`, `config.cpp:139-151`)
       but unused. KWin’s tiling area is not pluggable; this needs an
       approximation or a documented, accepted gap.
-- [ ] **Widgets (requirements §12).** The switch-to-widget mechanic is not
-      implemented in the KDE port.
+- [x] **Widgets (requirements §12) — trigger wired.** `effect.cpp` reads the
+      same `[widgets]` rules as the Hyprland port, triggers at move end when the
+      drawn frame reaches the usable stash edge, launches the widget detached,
+      correlates it by PID/descendant PID, pins it to the edge, hides the
+      original with `Window::setHidden()`, and restores on widget drag-back,
+      widget deletion, rule change, disable and unload. Builds against KWin
+      6.8.2; a nested live widget process is still unexercised.
 - [ ] **Rotation.** The overlay texture is built unrotated, and the grid scissor
       path uses pre-transform device coordinates; rotation is unsupported.
 - [ ] **Multi-output runtime test.** Geometry, caches and the drag clamp now use
@@ -152,9 +161,6 @@ under “code present, not re-exercised”, not under “done”.
       damaged, the grid is painted from `paintScreen` after the scene, so it can
       cross the cursor overlay. A scene/background hook is needed for a complete
       fix.
-- [ ] **Band-sized highlight texture.** The highlight layer is a full-output
-      texture; it is separate from the grid, so dragging does not rebuild the
-      grid, but the highlight is still a full-screen upload per row-set change.
 - [ ] **Live Plasma verification.** The headless nest is tested; a live tty
       Plasma session, real noctalia/dux shell and panel struts still need a pass.
       In particular, re-check backdrop blur/contrast with the new role clearing.
@@ -163,12 +169,12 @@ under “code present, not re-exercised”, not under “done”.
 
 ## Open — correctness / lifecycle
 
-- [ ] **Dead-area clicks with nothing behind are swallowed.** `windowAt()`
-      correctly skips the scaled window and scans behind it, but when nothing is
-      behind, `handlePointerMotion/Button` return `dead` and consume the event.
-      A click in the dead area over the desktop never reaches the desktop.
-      Forwarding to the desktop/panel needs a synthesized target or a documented
-      limitation.
+- [ ] **Dead-area clicks over a bare wallpaper are still swallowed.**
+      `windowAt()` now returns the shell/window surface behind a scaled
+      window's dead area instead of `nullptr`, so clicks and wheel pass through
+      to a background layer-shell surface, panel or window behind. When no
+      surface exists at all (a bare wallpaper with no desktop surface), the
+      event is consumed rather than synthesized into a desktop click.
 - [ ] **Verify release clamp with a panel strut and crossed bounds.** The
       usable-area clamp is implemented, but the nest has no panel strut; test a
       wide window whose bounds cross, and a sidebar toggled mid-drag.
@@ -207,6 +213,10 @@ touched the same paths, so they are not “done”:
 - [ ] Mipmap fallback stickiness and the no-mips path after a driver failure.
 - [ ] Maximized/tiled/fullscreen exclusion and show-desktop exclusion.
 - [ ] Seat timestamps and `nativeButton` forwarding.
+- [ ] Touch remapping: a touch sequence that starts on a scaled window is
+      mapped through `toReal()` and delivered with `notifyTouchDown/Motion/Up`
+      (and cancelled on window deletion/disable). The nest has no touch
+      injector, so this is code-only.
 - [ ] Relative-pointer client behaviour after the new delta scaling and warp
       forwarding.
 

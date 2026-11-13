@@ -85,13 +85,17 @@ runtime evidence are in [`TODO.md`](TODO.md); the short version:
   scaled window are unverified.
 - **KWin snapping/edge outlines** are bypassed while a pointer move is taken
   over; the effect consumes motion at the `Effects` filter weight.
-- **Touch and drag-and-drop** are not remapped.
+- **Touch remapping** is implemented (code-only; the nest has no touch
+  injector). Drag-and-drop is not remapped.
 - **Rotation** is not supported; the grid texture is built unrotated and the
   scissor path uses pre-transform device coordinates. Fractional scale is
   handled through `RenderViewport`.
 - **Relative-pointer clients** have code but no runtime test.
 - **Live Plasma blur/contrast** with the new role clearing is unverified.
-- **Dead-area clicks with nothing behind** are still consumed.
+- **Dead-area clicks over a bare wallpaper** are still consumed. A click or
+  wheel now passes through to a shell/window surface behind the scaled window
+  (including layer-shell backgrounds and panels); only a point with no surface
+  at all remains swallowed.
 - **Benchmark FPS** is still a vsync-capped paint-pass counter; the benchmark
   was re-run after the render-path changes (`TODO.md` has the numbers).
 
