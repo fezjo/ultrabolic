@@ -196,7 +196,10 @@ below are open.
       basis of the total number; profile only real-session regressions.
 - [ ] Measure the cost of mip-chain generation on first minification, the
       per-frame grid/highlight pass, and the transformed-window offscreen pass
-      separately.
+      separately. Border damage currently redraws the whole transformed box
+      twice per animation tick, so a looping `borderangle` animation re-renders
+      every scaled window each frame; damage only the drawn ring if that shows
+      up in a profile.
 - [x] **KDE headless benchmark.** `mise run kde:bench`: 1920×1080, 60 fps
       animating client, 8 s × 2. KWin CPU 5.9% loaded-off, 6.1% grid-only,
       6.5% scaled, 6.4% scaled+grid, 6.2% scaled+grid without mips; 60 fps
@@ -250,8 +253,13 @@ below are open.
       by the same delta in all three, and on release Hyprland re-tiles it to the
       same slot in all three. Any remaining "wrong place" report is Hyprland's
       own re-tile/swap behaviour, not plugin geometry.
-- [ ] **Focus highlight is partial.** Full-box damage was added on focus change,
-      but the live report still shows half a border/highlight until a later
+- [x] **Focus highlight is partial.** Hyprland's border damage
+      (`CHyprBorderDecoration::damageEntire`) covers the real border ring only.
+      A scaled window draws its border at the transformed box, so animated
+      gradient transitions left the drawn outline stale after the focus
+      damage's first frame. The hook now extends border damage to the
+      transformed window box. Verified against the live report; the nested
+      harness cannot observe this, because every capture forces a full monitor
       repaint.
 - [x] **Turning off.** Reported resolved on the latest build: grid removal,
       reservation drop and retiling work. `off-restores` stays as the regression

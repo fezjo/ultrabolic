@@ -183,6 +183,30 @@ namespace ultrabolic {
                                         const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
         FnRenderWindow g_origRenderWindow = nullptr;
 
+        // Border damage covers the real border ring only. A scaled window draws
+        // its border at the transformed box, so gradient transitions would
+        // otherwise leave the drawn outline stale after the first frame.
+        using FnBorderDamageEntire = void (*)(IHyprWindowDecoration*);
+        FnBorderDamageEntire g_origBorderDamageEntire = nullptr;
+
+        void hookBorderDamageEntire(IHyprWindowDecoration* self) {
+            g_origBorderDamageEntire(self);
+            if (!g_enabled || g_unloading || !self || !g_pHyprRenderer || !Desktop::windowState())
+                return;
+
+            for (const auto& WINDOW : Desktop::windowState()->windows()) {
+                if (!WINDOW || !WINDOW->mapped())
+                    continue;
+
+                if (!WINDOW->presentation().containsDecoration(self))
+                    continue;
+
+                if (WINDOW->isFloating() && !Fullscreen::controller()->isFullscreen(WINDOW) && windowScale(WINDOW) < 0.999)
+                    g_pHyprRenderer->damageWindow(WINDOW);
+                return;
+            }
+        }
+
         // Hyprland renders tiled windows' popups before the floating pass, so a
         // floating window covers a menu opened from a tiled window. Defer that
         // pass and replay it after renderWorkspaceWindows() has drawn the
@@ -281,6 +305,18 @@ namespace ultrabolic {
             return false;
         }
 
+        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "damageEntire")) {
+            if (!match.demangled.contains("CHyprBorderDecoration::damageEntire"))
+                continue;
+
+            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookBorderDamageEntire));
+            if (hook && hook->hook()) {
+                g_origBorderDamageEntire = reinterpret_cast<FnBorderDamageEntire>(hook->m_original);
+                break;
+            }
+        }
+        if (!g_origBorderDamageEntire)
+            dbg("render: border damage hook missing");
         return true;
     }
 

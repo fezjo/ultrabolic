@@ -59,9 +59,8 @@ mod imp {
             // at. During the size animation the surface is narrower than the
             // width the child will be allocated (the cap), so measure it at
             // the cap instead of wrapping details into a very tall block.
-            let for_child = if orientation == gtk::Orientation::Vertical && cap > 0 && for_size >= 0
-            {
-                for_size.min(cap)
+            let for_child = if orientation == gtk::Orientation::Vertical && cap > 0 {
+                cap
             } else {
                 for_size
             };

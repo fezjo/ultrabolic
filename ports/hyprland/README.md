@@ -216,7 +216,7 @@ still useful to force a reload. A malformed file keeps the last good values.
 ## Known open interaction bugs
 
 See `ports/hyprland/TODO.md` (“Hyprland open bugs”). Current open items are
-real-app popup placement, tiled drags and partial focus-key borders; the
+real-app popup placement and the fullscreen popup-z-order caveat; the
 first-pixel/release drag bug is fixed and documented in
 `docs/development/debugging-interaction-bugs.md`.
 

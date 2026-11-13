@@ -166,6 +166,14 @@ Working:
   walk checks all tiled windows separately: a recently raised tiled window can
   sit at a later window-list index than a floating window even though it is
   drawn below it, so list order alone cannot be trusted.
+- **border damage.** Hyprland's animated border changes damage the real border
+  ring only (`CHyprBorderDecoration::damageEntire`). The hook adds the
+  transformed window box, so a scaled window's drawn outline follows focus and
+  gradient transitions instead of freezing after the first frame. Verified
+  against the live report and the damage path; the nested live suite cannot see
+  missing damage because its captures force a full repaint. Damage is the whole
+  transformed box, twice per animation tick, so a looping `borderangle`
+  animation redraws every scaled window per frame.
 - **popup anchoring.** `CPopup::coordsRelativeToParent` is hooked for
   top-level popups of a scaled window: the popup is not scaled, but its offset
   is moved to the drawn parent anchor. The real anchor is reproduced exactly:
