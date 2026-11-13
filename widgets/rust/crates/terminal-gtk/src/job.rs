@@ -20,7 +20,8 @@ use crate::style::Theme;
 /// share the layout; only the headline, right-hand value and progress differ.
 pub struct JobContent {
     pub name: String,
-    /// A small line above the headline: the directory for an editor.
+    /// A small line above the headline: the working directory for a job or
+    /// the file's directory for an editor.
     pub subtitle: Option<String>,
     pub mark: JobMark,
     pub status: String,
@@ -476,10 +477,13 @@ impl JobCard {
     }
 
     /// Natural height of the band at `width`, optionally including the
-    /// details. Used to size the hover expansion to its actual content.
+    /// details. Used to size the hover expansion to its actual content. The
+    /// details visibility the fade is driving is restored afterwards.
     pub fn band_height(&self, width: i32, details_visible: bool) -> i32 {
+        let visible = self.details_clamp.is_visible();
         self.details_clamp.set_visible(details_visible);
         let (_, natural, _, _) = self.band.measure(gtk::Orientation::Vertical, width);
+        self.details_clamp.set_visible(visible);
         natural
     }
 

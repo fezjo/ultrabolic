@@ -585,27 +585,35 @@ impl App {
 
     fn check_size(&self) {
         let actual = (self.window.width(), self.window.height());
-        if actual == self.last_alloc.get() {
-            return;
+        let changed = actual != self.last_alloc.get();
+        if changed {
+            self.last_alloc.set(actual);
         }
-        self.last_alloc.set(actual);
         if self.settling.get() {
             let presented = (f64::from(actual.0), f64::from(actual.1));
-            if approx(presented, self.base.get()) {
+            if changed && approx(presented, self.base.get()) {
                 self.settling.set(false);
                 self.shrink_pending.set(false);
                 self.last_expanded.set((0.0, 0.0));
                 self.window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
                 self.render();
             }
-        } else {
-            if !self.hovered.get() && !self.shrink_pending.get() {
-                let presented = (f64::from(actual.0), f64::from(actual.1));
-                if !approx(presented, self.base.get()) {
-                    self.base.set(presented);
-                    self.last_expanded.set((0.0, 0.0));
-                }
+            return;
+        }
+        let presented = (f64::from(actual.0), f64::from(actual.1));
+        if !self.hovered.get() {
+            if approx(presented, self.base.get()) {
+                self.shrink_pending.set(false);
+            } else if !self.shrink_pending.get() {
+                // The presented slot is authoritative. Adopt it before the
+                // render so the header and band are sized for the same slot.
+                self.base.set(presented);
+                self.last_expanded.set((0.0, 0.0));
+                self.render();
+                return;
             }
+        }
+        if changed {
             self.render();
         }
     }
@@ -632,6 +640,17 @@ impl App {
 
     fn render(&self) {
         let (width, height) = self.metrics_size();
+        // Adopt an idle size before fitting anything. Doing this after the
+        // layout would leave the header and band sized for the previous slot
+        // until some later event forced another render.
+        if !self.hovered.get() && !self.settling.get() && !self.shrink_pending.get() {
+            if let Some(actual) = self.actual_size() {
+                if !approx(actual, self.base.get()) {
+                    self.base.set(actual);
+                    self.last_expanded.set((0.0, 0.0));
+                }
+            }
+        }
         let metrics = Metrics::for_size(width, height);
         // The band, details and shell footer keep the compact type scale when
         // the card expands. Hovering grows the card to make room for more
@@ -728,53 +747,12 @@ impl App {
                 pango::Weight::Ultrabold,
             )
         };
-        let progress_extra = if content
-            .as_ref()
-            .and_then(|content| content.progress.as_ref())
-            .is_some()
-        {
-            type_metrics.progress_height()
-                + type_metrics.gap() * 1.4
-                + type_metrics.percentage() * 1.45
-        } else {
-            0.0
-        };
-        // Editors have no timer; do not reserve a hidden row. The line-height
-        // factor is an upper bound, so the band is never taller than its slot.
-        let band_text = if content
-            .as_ref()
-            .map(|content| !content.right.is_empty())
-            .unwrap_or(false)
-        {
-            type_metrics.timer().max(type_metrics.status())
-        } else {
-            type_metrics.status()
-        };
-        let compact_band = type_metrics.band_pad() * 2.0 + band_text * 1.45 + progress_extra;
-        let header_height = (base.1 - compact_band).max(20.0);
-        let (
-            process_size,
-            shell_name_size,
-            shell_path_size,
-            timer_size,
-            status_size,
-            shell_name_lines,
-            shell_path_lines,
-            subtitle_size,
-            subtitle_lines,
-        ) = match &*view {
-            ViewModel::Job(_) | ViewModel::Editor(_) => {
-                let content = content.as_ref().expect("job or editor content");
-                let timer_text = content.right.clone();
-                let status_text = content.status.clone();
+        let (status_size, timer_size) = match content.as_ref() {
+            Some(content) => {
+                let status_text = content.status.as_str();
                 let measure_status = |size: f64| {
-                    fit::measure_width(
-                        &context,
-                        &status_text,
-                        size,
-                        fit::SANS,
-                        pango::Weight::Ultrabold,
-                    ) + size * 0.12 * status_text.chars().count() as f64
+                    fit::measure_width(&context, status_text, size, fit::SANS, pango::Weight::Heavy)
+                        + size * 0.12 * status_text.chars().count() as f64
                 };
                 let base_status = type_metrics.status();
                 let min_timer = (type_metrics.timer() * 0.32).max(28.0);
@@ -794,6 +772,87 @@ impl App {
                 };
                 let timer_width =
                     (base_text_width - status_width - status_size * 0.45 - gaps).max(24.0);
+                let timer_size = fit::fit_to_box(
+                    &context,
+                    &content.right,
+                    timer_width,
+                    type_metrics.timer() * 1.3,
+                    1,
+                    type_metrics.timer(),
+                    (type_metrics.timer() * 0.24).max(11.0),
+                    fit::MONO,
+                    pango::Weight::Heavy,
+                );
+                (status_size, timer_size)
+            }
+            None => (type_metrics.status(), type_metrics.timer()),
+        };
+        // Measure the rows the band actually shows at their rendered sizes.
+        // A font-size factor alone leaves the band reserving more height than
+        // its content, which shows up as a gap above the rounded bottom edge.
+        let (band_text, progress_extra) = match content.as_ref() {
+            Some(content) => {
+                let status_height = fit::line_height(
+                    &context,
+                    &content.status,
+                    status_size,
+                    fit::SANS,
+                    pango::Weight::Heavy,
+                );
+                let text_height = if content.right.is_empty() {
+                    status_height
+                } else {
+                    status_height.max(fit::line_height(
+                        &context,
+                        &content.right,
+                        timer_size,
+                        fit::MONO,
+                        pango::Weight::Heavy,
+                    ))
+                };
+                let progress = content.progress.as_ref().map(|progress| {
+                    let percentage_height = fit::line_height(
+                        &context,
+                        &progress.text,
+                        type_metrics.percentage(),
+                        fit::MONO,
+                        pango::Weight::Heavy,
+                    );
+                    (type_metrics.gap() * 1.4).round()
+                        + type_metrics
+                            .progress_height()
+                            .round()
+                            .max(3.0)
+                            .max(percentage_height)
+                });
+                (text_height, progress.unwrap_or(0.0))
+            }
+            None => (
+                fit::line_height(
+                    &context,
+                    "RUNNING",
+                    type_metrics.status(),
+                    fit::SANS,
+                    pango::Weight::Heavy,
+                ),
+                0.0,
+            ),
+        };
+        let compact_band = type_metrics.band_pad() * 2.0 + band_text + progress_extra;
+        let header_height = (base.1 - compact_band).max(20.0);
+        let (
+            process_size,
+            shell_name_size,
+            shell_path_size,
+            timer_size,
+            status_size,
+            shell_name_lines,
+            shell_path_lines,
+            subtitle_size,
+            subtitle_lines,
+        ) = match &*view {
+            ViewModel::Job(_) | ViewModel::Editor(_) => {
+                let content = content.as_ref().expect("job or editor content");
                 let usable = (base.1 - base_metrics.pad() * 2.0 - compact_band).max(20.0);
                 let name_floor = (base_metrics.process() * 0.34).max(14.0);
                 let name_floor_height = fit::block_height(
@@ -810,7 +869,7 @@ impl App {
                     .as_deref()
                     .filter(|text| !text.is_empty())
                     .map(|text| {
-                        // The directory may use the height the file name does
+                        // The directory may use the height the headline does
                         // not need at its readable floor.
                         let budget = (usable - name_floor_height).max(12.0);
                         let size = fit::fit_to_box(
@@ -891,17 +950,6 @@ impl App {
                     base_metrics.process(),
                     name_floor,
                     fit::SANS,
-                    pango::Weight::Ultraheavy,
-                );
-                let timer_size = fit::fit_to_box(
-                    &context,
-                    &timer_text,
-                    timer_width,
-                    type_metrics.timer() * 1.3,
-                    1,
-                    type_metrics.timer(),
-                    (type_metrics.timer() * 0.24).max(11.0),
-                    fit::MONO,
                     pango::Weight::Ultraheavy,
                 );
                 (
@@ -1044,16 +1092,6 @@ impl App {
                 self.hovered.get(),
                 self.detail_fade.get(),
             );
-        }
-
-        if !self.hovered.get() && !self.settling.get() {
-            if let Some(actual) = self.actual_size() {
-                if approx(actual, self.base.get()) {
-                    self.shrink_pending.set(false);
-                } else if !self.shrink_pending.get() {
-                    self.base.set(actual);
-                }
-            }
         }
 
         let title = match &*view {

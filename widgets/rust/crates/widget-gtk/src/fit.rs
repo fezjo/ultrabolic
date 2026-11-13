@@ -68,6 +68,19 @@ pub fn measure_width(
     f64::from(width)
 }
 
+/// Natural height of one rendered text line, in pixels.
+pub fn line_height(
+    context: &pango::Context,
+    text: &str,
+    size: f64,
+    family: &str,
+    weight: pango::Weight,
+) -> f64 {
+    let layout = layout(context, text, size, family, weight);
+    let (_, height) = layout.pixel_size();
+    f64::from(height)
+}
+
 /// Width a label actually gets for its text. An ellipsized GTK label reserves
 /// room for the ellipsis, so fitting against the full allocation lets a string
 /// that needed a few more pixels wrap or ellipsize even though the card looks
