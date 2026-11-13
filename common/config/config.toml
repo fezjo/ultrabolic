@@ -1,0 +1,59 @@
+# ultrabolic configuration
+#
+# Example configuration. Copy it to one of:
+#   <wm config dir>/ultrabolic.toml          e.g. ~/.config/hypr/ultrabolic.toml
+#   $XDG_CONFIG_HOME/ultrabolic/config.toml
+# It is NOT created automatically.
+#
+# Every value is commented out, so the built-in defaults apply. Uncomment only
+# what you want to change.
+#
+# Precedence, highest first:
+#   1. native compositor config values that were explicitly set
+#      (Hyprland: plugin.ultrabolic.* via hl.config)
+#   2. <wm config dir>/ultrabolic.toml        (replaces the shared file)
+#   3. $XDG_CONFIG_HOME/ultrabolic/config.toml
+#   4. built-in defaults
+# Reload without restarting the compositor:
+#   Hyprland: hyprctl ultrabolic reload
+#   Umbriel:  umbriel msg ultrabolic reload   (see the port's docs)
+
+[field]
+# Band widths as fractions of the monitor width. They are normalised, do not
+# have to sum to 1, and 0 disables that band.
+# band_left   = 0.0
+# band_center = 0.6666667
+# band_right  = 0.3333333
+
+# Scale at the monitor edge, 0.02 to 1.0. 1/9 shrinks to 11.1%; 1 disables the
+# field. Magnification is not supported.
+# edge_scale = 0.1111111
+
+[grid]
+# none | grid | highlight
+# mode = "highlight"
+
+# RGB colour; opacity comes from the alpha keys.
+# color = "#ffffff"
+# alpha = 0.105
+# thickness = 2.25
+# highlight_color = "#ffb454"
+# highlight_alpha = 0.55
+# highlight_thickness = 2.6
+
+[layout]
+# full | focus
+# tiled_scope = "full"
+
+[widgets]
+# Reserved for the switch-to-widget mechanic. Not read by any implementation
+# yet; the keys below are the planned schema.
+# enabled = false
+# edge_threshold = 24
+
+# [[widgets.rules]]
+# match_app_id    = "foot"
+# match_title     = ""
+# widget          = "ultrabolic-terminal-widget"
+# width           = 320
+# height          = 200
