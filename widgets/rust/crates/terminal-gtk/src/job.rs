@@ -122,7 +122,6 @@ impl JobCard {
         subtitle.set_wrap_mode(pango::WrapMode::Char);
         subtitle.set_justify(gtk::Justification::Left);
         subtitle.set_lines(1);
-        subtitle.set_ellipsize(pango::EllipsizeMode::End);
         subtitle.set_visible(false);
         tighten(&subtitle);
 
@@ -525,7 +524,6 @@ fn detail_value() -> gtk::Label {
     label.set_wrap(true);
     label.set_wrap_mode(pango::WrapMode::WordChar);
     label.set_lines(3);
-    label.set_ellipsize(pango::EllipsizeMode::End);
     tighten(&label);
     label
 }

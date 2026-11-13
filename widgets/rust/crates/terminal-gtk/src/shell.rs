@@ -64,7 +64,6 @@ impl ShellCard {
         name.set_wrap_mode(pango::WrapMode::Char);
         name.set_justify(gtk::Justification::Left);
         name.set_lines(2);
-        name.set_ellipsize(pango::EllipsizeMode::Middle);
         tighten(&name);
 
         let path = gtk::Label::new(None);
@@ -77,7 +76,6 @@ impl ShellCard {
         path.set_wrap_mode(pango::WrapMode::Char);
         path.set_justify(gtk::Justification::Left);
         path.set_lines(2);
-        path.set_ellipsize(pango::EllipsizeMode::Middle);
         tighten(&path);
 
         let name_clamp = WidthClamp::new();
@@ -114,7 +112,6 @@ impl ShellCard {
         branch.set_valign(gtk::Align::Center);
         branch.set_lines(1);
         branch.set_single_line_mode(true);
-        branch.set_ellipsize(pango::EllipsizeMode::Middle);
         tighten(&branch);
         let branch_clamp = WidthClamp::new();
         branch_clamp.set_hexpand(true);

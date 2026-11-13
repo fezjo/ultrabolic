@@ -166,7 +166,8 @@ pub fn fit_middle(
         let layout = layout(context, candidate, size, family, weight);
         let usable = usable_width(context, width, size, family, weight);
         layout.set_width((usable * f64::from(pango::SCALE)) as i32);
-        layout.set_wrap(pango::WrapMode::Char);
+        // Match the wrapped labels in the tray.
+        layout.set_wrap(pango::WrapMode::WordChar);
         (layout.line_count() as usize) <= max_lines
     };
     if fits(text) {
