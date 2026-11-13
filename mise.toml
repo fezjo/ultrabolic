@@ -292,3 +292,35 @@ run = "python3 ports/umbriel/tests/displays.py"
 description = "Measure compositor CPU for off/grid/1:1/scaled scenarios (headless)"
 depends = ["umbriel:build", "client:build"]
 run = "python3 ports/umbriel/tests/bench.py"
+
+[tasks."widgets:build"]
+description = "Build the Rust terminal widget binaries"
+run = "cargo build --manifest-path widgets/rust/Cargo.toml --bins"
+
+[tasks."widgets:check"]
+description = "Type-check the Rust terminal widget workspace"
+run = "cargo check --manifest-path widgets/rust/Cargo.toml --bins"
+
+[tasks."widgets:test"]
+description = "Run the Rust terminal widget tests"
+run = "cargo test --manifest-path widgets/rust/Cargo.toml"
+
+[tasks."widgets:fmt"]
+description = "Format the Rust terminal widget workspace"
+run = "cd widgets/rust && cargo fmt --all"
+
+[tasks."widgets:terminal-gtk"]
+description = "Run the GTK4 terminal widget (pass -- --demo running)"
+run = "cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk --"
+
+[tasks."widgets:terminal-pango"]
+description = "Run the Cairo/Pango terminal widget (pass -- --demo running)"
+run = "cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-pango --"
+
+[tasks."widgets:build:release"]
+description = "Build release Rust terminal widgets (used by the compositor rule)"
+run = "cargo build --release --manifest-path widgets/rust/Cargo.toml --bins"
+
+[tasks."widgets:music"]
+description = "Dump the active MPRIS player as JSON (pass -- --player spotify)"
+run = "cargo run --manifest-path widgets/rust/Cargo.toml -p music-core --bin music-dump -- --dump"
