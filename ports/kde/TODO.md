@@ -35,6 +35,12 @@ under “code present, not re-exercised”, not under “done”.
 - Config creation while running: reload with no file made the effect report
   `<defaults>`; writing `~/.config/ultrabolic/config.toml` afterwards was
   noticed and the effect switched to the new file without a D-Bus call.
+- Widget card corners: `CaptureActiveWindow` shows alpha 0 at the rounded
+  corners after `#ultrabolic-terminal { background: transparent; }`; the GTK
+  theme window background (colour and image) no longer shows through.
+- Widget detach/reattach: a 15 px pull from the usable edge stays a widget;
+  more than `detach_fraction` of the stash band (≈21 px at 1280) restores the
+  original; a new press on the restored window wraps it again immediately.
 - Window/toplevel capture policy: KWin’s
   `ScreenShotManager::takeScreenShot(Window*)` renders the `WindowItem`
   directly through the scene renderer, bypassing effect `drawWindow`. Source
@@ -182,9 +188,8 @@ under “code present, not re-exercised”, not under “done”.
       edge band during a move clears the suppression. The source window is
       hidden before the card is placed. The `terminal-gtk` card window is
       styled by the `ultrabolic-terminal` widget name with the `background`
-      shorthand, which
-      clears the desktop GTK theme's window background (colour and image) and
-      leaves the rounded corners transparent.
+      shorthand, which clears the desktop GTK theme's window background
+      (colour and image) and leaves the rounded corners transparent.
       `push_fraction` widens the edge tolerance. A real noctalia/dux widget
       process and multiple simultaneous slots are still unexercised.
 - [ ] **Rotation verification.** The overlay damage clip and the "upper window
