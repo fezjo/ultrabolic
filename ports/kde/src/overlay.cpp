@@ -1,5 +1,6 @@
 #include "overlay.h"
 
+#include "band.h"
 #include "config.h"
 #include "field.h"
 
@@ -145,44 +146,6 @@ void drawHighlight(QPainter &painter, const Geometry &geometry, const Config &co
     }
 }
 
-struct Band
-{
-    double top = 0.0;
-    double bottom = 0.0;
-    bool valid = false;
-};
-
-Band highlightBand(const Geometry &geometry, const RowSet &rows, qreal scale, const Config &config)
-{
-    if (!rows.active) {
-        return {};
-    }
-
-    const double kMin = rows.kc - rows.span;
-    const double kMax = rows.kc + rows.span;
-    double top = std::numeric_limits<double>::infinity();
-    double bottom = -std::numeric_limits<double>::infinity();
-    // Row y is height/2 + k * CELL * sh(x), so the extrema over the row range
-    // and the field range are at these four corners.
-    for (const double k : {kMin, kMax}) {
-        for (const double sh : {geometry.smin, 1.0}) {
-            const double y = geometry.height / 2.0 + k * CELL * sh;
-            top = std::min(top, y);
-            bottom = std::max(bottom, y);
-        }
-    }
-
-    // The highlight pen width is in device pixels; convert it to logical and
-    // leave room for antialiasing.
-    const double margin = config.highlightThickness / std::max<double>(scale, 1e-6) + 2.0;
-    top = std::max(0.0, top - margin);
-    bottom = std::min<double>(geometry.height, bottom + margin);
-    if (bottom - top < 1.0) {
-        return {};
-    }
-    return {top, bottom, true};
-}
-
 std::unique_ptr<KWin::GLTexture> buildTexture(const KWin::Rect &rect,
                                               qreal scale,
                                               const Config &config,
@@ -307,7 +270,8 @@ HighlightTexture OverlayCache::highlightTextureFor(KWin::LogicalOutput *output, 
     }
 
     const Geometry geometry = fieldGeometry(rect, scale, config);
-    const Band band = highlightBand(geometry, rows, scale, config);
+    const BandSpan band = highlightBand(geometry.height, geometry.smin, rows.kc, rows.span,
+                                        scale, config.highlightThickness);
     if (!band.valid) {
         layer.texture.reset();
         layer.valid = false;

@@ -60,4 +60,12 @@ if(BUILD_TESTING)
         tomlplusplus::tomlplusplus
     )
     add_test(NAME field-math COMMAND ultrabolic-field-test)
+
+    add_executable(ultrabolic-band-test
+        tests/test_band.cpp
+    )
+    target_include_directories(ultrabolic-band-test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    add_test(NAME highlight-band COMMAND ultrabolic-band-test)
 endif()
