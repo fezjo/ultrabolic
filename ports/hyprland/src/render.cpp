@@ -183,9 +183,48 @@ namespace ultrabolic {
                                         const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
         FnRenderWindow g_origRenderWindow = nullptr;
 
+        // Hyprland renders tiled windows' popups before the floating pass, so a
+        // floating window covers a menu opened from a tiled window. Defer that
+        // pass and replay it after renderWorkspaceWindows() has drawn the
+        // floating windows.
+        struct SDeferredPopup {
+            PHLWINDOW                         window;
+            PHLMONITOR                        monitor;
+            Render::SWindowRenderPresentation presentation;
+            Time::steady_tp                   time;
+            bool                              decorate       = true;
+            Render::eRenderPassMode           mode           = Render::eRenderPassMode::RENDER_PASS_POPUP;
+            bool                              ignorePosition = false;
+            bool                              standalone     = false;
+        };
+
+        using FnRenderWorkspaceWindows = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLMONITOR, PHLWORKSPACE, const Time::steady_tp&,
+                                                  Render::eSceneMode);
+        FnRenderWorkspaceWindows     g_origRenderWorkspaceWindows = nullptr;
+        std::vector<SDeferredPopup>* g_popupSink                  = nullptr;
+
+        void hookRenderWorkspaceWindows(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLMONITOR monitor, PHLWORKSPACE workspace,
+                                        const Time::steady_tp& time, Render::eSceneMode sceneMode) {
+            std::vector<SDeferredPopup> deferred;
+            auto* const                 PREVIOUS = g_popupSink;
+            g_popupSink                          = &deferred;
+
+            g_origRenderWorkspaceWindows(self, ctx, monitor, workspace, time, sceneMode);
+
+            g_popupSink = PREVIOUS;
+            for (const auto& POPUP : deferred)
+                g_origRenderWindow(self, ctx, POPUP.window, POPUP.monitor, POPUP.presentation, POPUP.time, POPUP.decorate, POPUP.mode, POPUP.ignorePosition,
+                                   POPUP.standalone);
+        }
+
         void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW window, PHLMONITOR monitor,
                               const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time, bool decorate, Render::eRenderPassMode mode,
                               bool ignorePosition, bool standalone) {
+            if (g_popupSink && g_enabled && !g_unloading && mode == Render::eRenderPassMode::RENDER_PASS_POPUP && window) {
+                g_popupSink->emplace_back(SDeferredPopup{window, monitor, presentation, time, decorate, mode, ignorePosition, standalone});
+                return;
+            }
+
             CFieldTransformer* field = nullptr;
             if (window && g_enabled && window->isFloating() && !Fullscreen::controller()->isFullscreen(window)) {
                 const auto& TRANSFORMERS = window->effects().transformers();
@@ -209,6 +248,10 @@ namespace ultrabolic {
 
     }
 
+    bool tiledPopupsAboveFloating() {
+        return g_enabled && !g_unloading && g_origRenderWorkspaceWindows != nullptr;
+    }
+
     bool installRenderHook(HANDLE handle) {
         for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "renderWindow")) {
             if (!match.demangled.contains("IHyprRenderer::renderWindow"))
@@ -217,10 +260,28 @@ namespace ultrabolic {
             const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookRenderWindow));
             if (hook && hook->hook()) {
                 g_origRenderWindow = reinterpret_cast<FnRenderWindow>(hook->m_original);
-                return true;
+                break;
             }
         }
-        return false;
+        if (!g_origRenderWindow)
+            return false;
+
+        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "renderWorkspaceWindows")) {
+            if (!match.demangled.contains("IHyprRenderer::renderWorkspaceWindows(") || !match.demangled.contains("eSceneMode)"))
+                continue;
+
+            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookRenderWorkspaceWindows));
+            if (hook && hook->hook()) {
+                g_origRenderWorkspaceWindows = reinterpret_cast<FnRenderWorkspaceWindows>(hook->m_original);
+                break;
+            }
+        }
+        if (!g_origRenderWorkspaceWindows) {
+            dbg("render: workspace windows hook missing");
+            return false;
+        }
+
+        return true;
     }
 
     void removeTransformers() {

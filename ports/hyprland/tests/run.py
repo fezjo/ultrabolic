@@ -736,6 +736,185 @@ class LiveTests:
             self.session.ultrabolic("reload")
             self.settle(0.4)
 
+    def test_popup_over_floating(self):
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, logical_h = self.session.logical_size()
+        if logical_w < 1000:
+            print("  skipping: needs room for a tiled window and a floating overlap")
+            return
+
+        # A tiled owner must fill the output for the pointer to land on it.
+        self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+        if self.window(address).get("floating"):
+            self.session.dispatch('hl.dsp.window.float({action="toggle"})')
+        wait_until(
+            lambda: self.window(address)["size"] == [logical_w, logical_h],
+            timeout=5,
+            what="tiled popup owner at full size",
+        )
+        self.settle(0.3)
+
+        floating_x = int(logical_w * 0.55)
+        floating_y = int(logical_h * 0.25)
+        floating_w = max(150, int(logical_w * 0.2))
+        floating_h = max(120, int(logical_h * 0.25))
+        over = self.session.launch_client(
+            floating_w, floating_h, app_id="ultrabolic-over", title="ultrabolic-over", log_name="popup-over"
+        )
+        try:
+            self.session.place(over["address"], floating_x, floating_y, floating_w, floating_h)
+            self.settle(0.4)
+            assert self.field(over["address"]) > 0.999, "the floating window must stay at 1:1"
+
+            # The popup opens at the pointer and extends 120 px right, so its
+            # right part sits under the floating window.
+            px = floating_x - 50
+            py = floating_y + 10
+            self.session.pointer(f"move {px} {py}")
+            self.settle(0.2)
+            self.session.pointer("click 273")
+            self.settle(0.5)
+
+            after = self.capture_until("popup-over-floating", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
+            popup = bbox_of(after, (160, 0, 255), tolerance=4)
+            assert popup is not None, "popup was not drawn"
+
+            pixel_scale = after.width / logical_w
+            popup_w = popup[2] - popup[0] + 1
+            popup_h = popup[3] - popup[1] + 1
+            assert abs(popup_w - 120 * pixel_scale) <= 4, f"popup is clipped by the floating window: width {popup_w}"
+            assert abs(popup_h - 80 * pixel_scale) <= 4, f"popup height {popup_h}, expected {80 * pixel_scale}"
+            expect_close(popup[0], px * pixel_scale, 3.0, "popup x")
+            expect_close(popup[1], py * pixel_scale, 3.0, "popup y")
+
+            # This strip is inside both the popup and the floating window.
+            strip = after.crop(
+                (
+                    round((floating_x + 10) * pixel_scale),
+                    round((py + 10) * pixel_scale),
+                    round((floating_x + 60) * pixel_scale),
+                    round((py + 70) * pixel_scale),
+                )
+            )
+            magenta = count_colour(strip, (160, 0, 255), tolerance=4)
+            assert magenta > strip.width * strip.height * 0.5, (
+                f"the floating window covers the tiled window's popup ({magenta}/{strip.width * strip.height} magenta)"
+            )
+
+            self.session.pointer("click 273")
+            self.settle(0.2)
+        finally:
+            self.session.close_client(over)
+
+    def test_menu_near_floating(self):
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, logical_h = self.session.logical_size()
+        if logical_w < 1000:
+            print("  skipping: needs room for a tiled window and a scaled floating window")
+            return
+
+        # The tiled owner fills the output.
+        self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+        if self.window(address).get("floating"):
+            self.session.dispatch('hl.dsp.window.float({action="toggle"})')
+        wait_until(
+            lambda: self.window(address)["size"] == [logical_w, logical_h],
+            timeout=5,
+            what="tiled menu owner at full size",
+        )
+        self.settle(0.3)
+
+        left_band, center_band, right_band = bands(self.shape, logical_w)
+        if right_band < 120:
+            print("  skipping: no right stash band")
+            return
+
+        # Just inside the right stash: scaled, but large enough that the menu
+        # overlap exists at any output size.
+        fw, fh = max(240, int(logical_w * 0.25)), max(180, int(logical_h * 0.3))
+        centre_x = left_band + center_band + 0.16 * right_band
+        fx, fy = int(round(centre_x - fw / 2.0)), int(logical_h * 0.25)
+        over = self.session.launch_client(fw, fh, app_id="ultrabolic-menu-over", title="ultrabolic-menu-over", log_name="menu-over")
+        try:
+            self.session.place(over["address"], fx, fy, fw, fh)
+            self.settle(0.4)
+            scale = self.field(over["address"])
+            assert 0.5 < scale < 0.999, f"the floating window is not scaled (field={scale})"
+
+            over_win = self.window(over["address"])
+            ox, oy = over_win["at"]
+            ocx, ocy = ox + fw / 2.0, oy + fh / 2.0
+            drawn_w, drawn_h = fw * scale, fh * scale
+
+            # Inside the floating window's real box, outside its drawn box.
+            px = int(ox + 10)
+            py = int(oy + 30)
+            assert ox <= px < ox + fw and oy <= py < oy + fh
+            assert not (ocx - drawn_w / 2 <= px < ocx + drawn_w / 2 and ocy - drawn_h / 2 <= py < ocy + drawn_h / 2), (
+                "test setup: the floating window is drawn under the click"
+            )
+
+            self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+            self.settle(0.3)
+            # Raise the tiled window in the window list while it stays visually
+            # below the floating one. The dead-area walk must not rely on list
+            # order to find it.
+            self.session.dispatch(f'hl.dsp.window.alter_zorder({{mode="top", window="address:{address}"}})')
+            self.settle(0.2)
+            main_events = self.client["events"]
+            over_events = over["events"]
+            main_off = main_events.stat().st_size if main_events.exists() else 0
+            over_off = over_events.stat().st_size if over_events.exists() else 0
+
+            self.session.pointer(f"move {px} {py}", "click 273")
+            self.settle(0.5)
+
+            main_new, _ = read_new_events(main_events, main_off)
+            assert any(e.get("event") == "button" and e.get("button") == 273 and e.get("state") == 1 for e in main_new), (
+                f"the tiled window received no right click: {main_new}"
+            )
+            over_new, _ = read_new_events(over_events, over_off)
+            assert not [e for e in over_new if e.get("event") in ("enter", "motion", "button")], (
+                f"the floating window consumed the click: {over_new}"
+            )
+
+            image = self.capture_until("menu-near-floating", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
+            popup = bbox_of(image, (160, 0, 255), tolerance=4)
+            assert popup is not None, "the tiled window's menu did not open"
+            pixel_scale = image.width / logical_w
+            assert abs((popup[2] - popup[0] + 1) - 120 * pixel_scale) <= 4, "the menu is clipped"
+
+            # Click inside the menu where it overlaps the floating window's
+            # drawn box. The menu owns that click, not the window behind it.
+            left = max(px + 1, int(math.ceil(ocx - drawn_w / 2 + 1)))
+            right = min(px + 119, int(math.floor(ocx + drawn_w / 2 - 1)))
+            top = max(py + 1, int(math.ceil(ocy - drawn_h / 2 + 1)))
+            bottom = min(py + 79, int(math.floor(ocy + drawn_h / 2 - 1)))
+            assert left <= right and top <= bottom, "test setup: the menu does not overlap the floating window's drawn box"
+            qx, qy = (left + right) // 2, (top + bottom) // 2
+            main_off = main_events.stat().st_size
+            over_off = over_events.stat().st_size
+            self.session.pointer(f"move {qx} {qy}", "click 272")
+            self.settle(0.5)
+
+            main_new, _ = read_new_events(main_events, main_off)
+            over_new, _ = read_new_events(over_events, over_off)
+            assert any(e.get("event") == "button" and e.get("button") == 272 and e.get("state") == 1 for e in main_new), (
+                f"the menu did not receive the click: {main_new}"
+            )
+            assert not [e for e in over_new if e.get("event") in ("enter", "motion", "button")], (
+                f"the floating window stole a menu click: {over_new}"
+            )
+            active = self.session.hyprctl("activewindow")
+            assert active and active.get("address") == address, f"focus moved to {active}"
+
+            self.session.pointer("click 273")
+            self.settle(0.2)
+        finally:
+            self.session.close_client(over)
+
     def test_popup_csd_anchor(self):
         logical_w, logical_h = self.session.logical_size()
         if logical_w >= 1000:
@@ -1787,6 +1966,8 @@ def main():
             ("popup", tests.test_popup_anchor_stability),
             ("popup-nested", tests.test_popup_nested),
             ("popup-reserved", tests.test_popup_reserved_area),
+            ("popup-over-floating", tests.test_popup_over_floating),
+            ("menu-near-floating", tests.test_menu_near_floating),
             ("popup-csd", tests.test_popup_csd_anchor),
             ("window-capture", tests.test_window_capture_full_res),
             ("dead-area", tests.test_dead_area_fallthrough),

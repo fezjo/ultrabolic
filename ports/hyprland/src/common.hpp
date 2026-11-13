@@ -112,6 +112,8 @@ namespace ultrabolic {
     void forgetOverlayMonitor(Monitor::CMonitor* mon);
 
     bool installRenderHook(HANDLE handle);
+    // True when tiled-window popups are drawn above floating windows.
+    bool tiledPopupsAboveFloating();
     bool installInputHooks(HANDLE handle);
     bool installLayoutHook(HANDLE handle);
     void removeTransformers();

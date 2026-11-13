@@ -156,6 +156,16 @@ Working:
   grow the real box (for damage/snapping) without changing the drawn window.
   `sourceBoxForOutput()` maps the scaled output back to the field region, so the
   offscreen source canvas contains no popup margin.
+- **popup z-order.** `renderWorkspaceWindows` draws tiled popups before the
+  floating pass. The hook defers `RENDER_PASS_POPUP` and replays it after the
+  floating pass, so a menu from a tiled window stays above floating windows.
+  Only the non-fullscreen workspace path is hooked. Other tiled-window popups
+  (tooltips) move with the menu. Input follows the same rule: the hit test
+  returns the tiled popup owner before a floating window hit, and the
+  drawn-border resize ignores presses that belong to that popup. The dead-area
+  walk checks all tiled windows separately: a recently raised tiled window can
+  sit at a later window-list index than a floating window even though it is
+  drawn below it, so list order alone cannot be trusted.
 - **popup anchoring.** `CPopup::coordsRelativeToParent` is hooked for
   top-level popups of a scaled window: the popup is not scaled, but its offset
   is moved to the drawn parent anchor. The real anchor is reproduced exactly:

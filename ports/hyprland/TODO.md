@@ -262,6 +262,22 @@ below are open.
 - [ ] **Popup/menu logs after the latest reload:** no `popup:` line was logged
       after the newest init, so the live menu may not be an xdg_popup. Confirm
       with the owning app before changing popup code again.
+- [x] **Menus from tiled windows are drawn behind floating windows.**
+      `renderWorkspaceWindows` draws tiled popups before the floating pass, so
+      any floating window hides them. The render hook now defers the
+      `RENDER_PASS_POPUP` calls and replays them after the floating pass.
+      `popup-over-floating` covers a tiled owner with a floating window over
+      part of its menu; the old build clipped the menu to the exposed 50 px.
+      The hit test now returns the tiled popup owner before a floating window
+      hit, and a drawn-border resize no longer starts on a press that belongs
+      to that popup. The dead-area walk also scans all tiled windows: a tiled
+      window sits at a later window-list index when it was raised most recently,
+      even though it is drawn below every floating window, and the old walk
+      only looked below the hit's index. `menu-near-floating` opens a menu
+      through a scaled floating window's real box (after raising the tiled owner
+      in the window list), clicks it where it overlaps the floating window, and
+      checks that focus stays on the tiled owner. Only the non-fullscreen
+      workspace path is hooked; a fullscreen workspace keeps Hyprland's order.
 - [x] **A stash drag lands in the next workspace, gets larger and never becomes
       a widget.** Reported with the right stash: the window crossed the monitor
       edge and appeared on workspace 3/4 instead of clamping. Root cause was not

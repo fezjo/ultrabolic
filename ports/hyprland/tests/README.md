@@ -51,6 +51,10 @@ hyprctl output remove UBT-<pid>
   window; CSD geometry inset is covered; a menu opened from a right-stash
   window under `tiled_scope = focus` may cross the plugin's reserved band
   (the test popup requests the same constraint adjustments as real toolkits)
+- a menu from a tiled window is drawn above a floating window; a right click in
+  the floating window's real box but outside its drawn box opens the menu, and
+  a click where the menu overlaps the floating window stays with the menu and
+  keeps focus on the tiled owner
 - Super+click with no movement changes nothing
 - fast drag is the right size while held, not only after release
 - a tiled window dragged with Super floats and follows the pointer by the same

@@ -172,6 +172,39 @@ namespace ultrabolic {
             return CBox{centre.x - box.w * scale / 2.0, centre.y - box.h * scale / 2.0, box.w * scale, box.h * scale}.containsPoint(pos);
         }
 
+        // Tiled popups are replayed above the floating pass, so the window
+        // owning a popup under the pointer owns the click even when a floating
+        // window's real box is hit first.
+        PHLWINDOW tiledPopupOwnerAt(const Vector2D& pos, PHLWINDOW hit) {
+            if (!tiledPopupsAboveFloating() || !hit || !Desktop::windowState())
+                return nullptr;
+            if (!hit->isFloating() || (hit->m_state & Desktop::View::WINDOW_STATE_PINNED) || Fullscreen::controller()->isFullscreen(hit))
+                return nullptr;
+
+            const auto WORKSPACE = hit->m_workspace;
+            if (!WORKSPACE || !WORKSPACE->visible() || Fullscreen::controller()->hasFullscreen(WORKSPACE))
+                return nullptr;
+
+            const auto  MONITOR = hit->m_monitor.lock();
+            const auto& WINDOWS = Desktop::windowState()->windows();
+            for (auto it = WINDOWS.rbegin(); it != WINDOWS.rend(); ++it) {
+                const auto WINDOW = *it;
+                if (!WINDOW || WINDOW->isFloating() || !WINDOW->mapped() || !WINDOW->acceptsInput() || WINDOW->isHidden())
+                    continue;
+                if (WINDOW->m_workspace != WORKSPACE)
+                    continue;
+                if (MONITOR && WINDOW->m_monitor.lock() != MONITOR)
+                    continue;
+                if (WINDOW->shouldntFocus() || WINDOW->m_ruleApplicator->noFocus().valueOrDefault())
+                    continue;
+                if (!WINDOW->backend().isX11() && WINDOW->backend().traits().hasModalChild)
+                    continue;
+                if (WINDOW->hasPopupAt(pos))
+                    return WINDOW;
+            }
+            return nullptr;
+        }
+
         using FnWindowAt = PHLWINDOW (*)(const Desktop::CViewHitTester*, const Vector2D&, uint16_t, PHLWINDOW);
 
         using FnPopupApplyPositioning = void (*)(CXDGPopupResource*, const CBox&, const Vector2D&);
@@ -300,6 +333,12 @@ namespace ultrabolic {
             if (window == ignore)
                 return nullptr;
 
+            if (window->isFloating() && !(properties & Desktop::View::FLOATING_ONLY) && !(properties & Desktop::View::FOCUS_PRIORITY)) {
+                const auto POPUP_OWNER = tiledPopupOwnerAt(pos, window);
+                if (POPUP_OWNER && POPUP_OWNER != ignore)
+                    return POPUP_OWNER;
+            }
+
             // The compositor's hit is either drawn where it is, or it is not a
             // floating window this plugin scales: nothing to fall through.
             if (!window->isFloating() || pointInVisualBox(window, pos))
@@ -349,6 +388,34 @@ namespace ultrabolic {
                     continue;
                 if (pointInVisualBox(CANDIDATE, pos))
                     return CANDIDATE;
+            }
+
+            // A tiled window is always drawn below every floating window, but
+            // it can sit at a later index in the window list when it was raised
+            // most recently. The walk above only looks below the hit's index,
+            // so consider every tiled window once the floating dead areas are
+            // exhausted.
+            if (!(properties & Desktop::View::FLOATING_ONLY)) {
+                const auto  HIT_WORKSPACE = window->m_workspace;
+                const auto  HIT_MONITOR   = window->m_monitor.lock();
+                for (auto it = WINDOWS.rbegin(); it != WINDOWS.rend(); ++it) {
+                    const auto CANDIDATE = *it;
+                    if (!CANDIDATE || CANDIDATE == ignore || !CANDIDATE->mapped() || !CANDIDATE->acceptsInput() || CANDIDATE->isHidden())
+                        continue;
+                    if (CANDIDATE->isFloating())
+                        continue;
+                    if (!HIT_WORKSPACE || CANDIDATE->m_workspace != HIT_WORKSPACE)
+                        continue;
+                    if (HIT_MONITOR && CANDIDATE->m_monitor.lock() != HIT_MONITOR)
+                        continue;
+                    if (CANDIDATE->shouldntFocus() || CANDIDATE->m_ruleApplicator->noFocus().valueOrDefault())
+                        continue;
+                    if (!CANDIDATE->backend().isX11() && CANDIDATE->backend().traits().hasModalChild)
+                        continue;
+                    if (!CANDIDATE->layoutBox().containsPoint(pos))
+                        continue;
+                    return CANDIDATE;
+                }
             }
 
             return nullptr;
@@ -604,12 +671,14 @@ namespace ultrabolic {
             if (g_enabled && configInt("general:resize_on_border", 0) != 0 && e.state == WL_POINTER_BUTTON_STATE_PRESSED && e.button == BTN_LEFT && g_layoutManager) {
                 const Vector2D POS = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
                 if (const auto WINDOW = scaledWindowNearDrawnBorder(POS)) {
-                    const auto CORNER = drawnCorner(drawnFieldBox(WINDOW), POS);
-                    if (CORNER != Layout::CORNER_NONE) {
-                        if (const auto FOCUS = Desktop::focusState())
-                            FOCUS->fullWindowFocus(WINDOW, Desktop::FOCUS_REASON_CLICK_DOWN);
-                        g_layoutManager->beginDragTarget(WINDOW->layoutTarget(), MBIND_RESIZE, CORNER);
-                        return;
+                    if (!tiledPopupOwnerAt(POS, WINDOW)) {
+                        const auto CORNER = drawnCorner(drawnFieldBox(WINDOW), POS);
+                        if (CORNER != Layout::CORNER_NONE) {
+                            if (const auto FOCUS = Desktop::focusState())
+                                FOCUS->fullWindowFocus(WINDOW, Desktop::FOCUS_REASON_CLICK_DOWN);
+                            g_layoutManager->beginDragTarget(WINDOW->layoutTarget(), MBIND_RESIZE, CORNER);
+                            return;
+                        }
                     }
                 }
             }
