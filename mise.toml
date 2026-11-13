@@ -47,6 +47,11 @@ description = "Benchmark KWin CPU in a headless nest (grid/scaling/mip path)"
 depends = ["kde:build"]
 run = "python3 ports/kde/tests/bench.py"
 
+[tasks."kde:test"]
+description = "Run the KDE field-math unit tests"
+depends = ["kde:build"]
+run = "ctest --test-dir build-kde --output-on-failure"
+
 [tasks."kde:state"]
 description = "Print effect state from the nest if up, else the Plasma session"
 run = "ports/kde/dev/effect.sh state"

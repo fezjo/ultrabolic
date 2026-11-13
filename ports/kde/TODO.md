@@ -1,27 +1,242 @@
 # KDE/KWin port — task list
 
-Current state and architecture are in [`README.md`](README.md).
+Current state and architecture are in [`README.md`](README.md). The independent
+review is in [`REVIEW.md`](REVIEW.md). `docs/design/requirements.md` is the
+source of truth.
 
-## Open
+This file only treats something as verified when it has direct evidence on
+KWin 6.8.2 / Qt 6.12. Code that exists but has not been exercised is listed
+under “code present, not re-exercised”, not under “done”.
 
-- [ ] **Resize from the drawn edge/corner.** Custom resize is not hooked; KWin's
-      real-geometry resize path remains.
-- [ ] **Touch remapping.** Pointer/button/wheel are mapped; touch is left to KWin.
+## Evidence from the latest pass (2026-11-13, nested KWin, 1280×720)
+
+- `mise run kde:build` builds `build-kde/bin/ultrabolic.so` against KWin 6.8.2.
+- `mise run kde:test` now runs the field-math unit tests (CTest target
+  `field-math`): ease anchors, band normalisation, monotonicity, and exact
+  drag equilibria.
+- `mise run kde:smoke` starts a private headless nest, loads the effect,
+  reports `redirects=1`, and asserts `enabled=true` and `redirects >= 1`. The
+  screenshot shows the grid and a field-scaled `foot` window.
+- D-Bus lifecycle: `org.kde.kwin.Effects.unloadEffect ultrabolic` makes
+  `isEffectLoaded` false; `loadEffect` makes it true again; the
+  `org.kde.kwin.ultrabolic.state` call still answers; nest shutdown is clean.
+- Titlebar drag on a scaled window: press at the drawn titlebar, drag right,
+  hold for 1.2 s, release. `moveScale` was `0.184337` both during the hold and
+  after release, and the drawn box stayed inside the right edge.
+- Alt+left drag from the drawn titlebar to the left edge with symmetric
+  one-third bands: `moveScale` was `0.18559` during the hold and after release,
+  and the drawn box stayed inside the left edge.
+- Esc cancel of a native move started from scale 1: drag from `x = 200` toward
+  `x = 900`, press Esc. `frameGeometry` returned to `x = 200` and the window
+  was drawn at scale 1, not settled at the pointer.
+- Decoration policy: two titlebar left clicks 300 ms apart on a scaled window
+  maximized it (the second `processDecorationButtonPress` ran KWin's
+  double-click operation), and a single press-and-drag still moved the window.
+- Config creation while running: reload with no file made the effect report
+  `<defaults>`; writing `~/.config/ultrabolic/config.toml` afterwards was
+  noticed and the effect switched to the new file without a D-Bus call.
+- Window/toplevel capture policy: KWin’s
+  `ScreenShotManager::takeScreenShot(Window*)` renders the `WindowItem`
+  directly through the scene renderer, bypassing effect `drawWindow`. Source
+  inspection only; no runtime window-capture test was added.
+- Latest benchmark (1920×1080, 60 fps animating client, 8 s × 2, true median):
+  loaded-off 5.9%, grid-only 5.9%, scaled 6.6%, scaled+grid 6.7%,
+  scaled+grid without mips 6.5%. The benchmark asserts `redirects > 0` before
+  every scaled scenario. It measures the render path; re-run it after any
+  render-path change. FPS is still vsync-capped.
+
+## Fixed in the 2026-11-13 follow-up pass
+
+- [x] **Rate-limited drag scale lag.** The limiter was removed; every motion
+      solves the exact equilibrium. Evidence: the right and left drags above
+      were identical during the hold and after release.
+- [x] **`clearHighlight()` without a current GL context.** `finishMove()` now
+      makes the compositor context current before clearing the highlight
+      layer.
+- [x] **Unloading mid-drag left the override cursor.** The destructor removes
+      an effects override cursor, and so does a move that is cancelled by a
+      window deletion.
+- [x] **Disabling did not release client hover.** `setEnabled(false)` now sends
+      pointer leave and drops press/grab/decoration state.
+- [x] **Config creation was not watched.** Both candidate directories
+      (`~/.config` and `~/.config/ultrabolic`) and any existing files are
+      watched; creating a local override while the shared file (or no file) is
+      active triggers a reload. Verified in the nest.
+- [x] **Reserved-edge clamp.** `clampX()` uses
+      `workspace()->clientArea(PlacementArea, output)` (panel/dock struts and
+      gaps) instead of the raw output rect, and the horizontal bound is
+      computed from the decorated frame box rather than the shadow box. The
+      port reserves no space of its own, so nothing is added back. The left and
+      right clamps were exercised; a live panel strut and a crossed-bounds wide
+      window are still unverified.
+- [x] **Drawn box included shadow margins in the clamp.** The clamp now uses
+      `frameGeometry()`; `scaleFor()`/`drawnBox()` still use the visible box
+      because that is the render anchor.
+- [x] **Native-move cancel was exact-match only.** The press handler records
+      `frameGeometry()` at the press, and `beginNativeMove()` uses that frame
+      when a press snapshot exists. Esc after a late native-move start was
+      verified above.
+- [x] **Multi-output drag mixed two outputs.** `clampX()` takes the output used
+      by `updateMove()`; the final release clamp uses the window’s output.
+- [x] **Per-output caches were not pruned.** `EffectsHandler::screenRemoved`
+      now drops the `OverlayCache` entry (with the GL context current) and the
+      `m_lastRows`/`m_screenDamage`/`m_gridDrawn` keys.
+- [x] **Offscreen render could sample backdrop blur/contrast.** `maybeRender()`
+      clears `WindowForceBlurRole` and `WindowForceBackgroundContrastRole`
+      around `effects->drawWindow()` and restores them afterwards, matching
+      `CrossFadeEffect`. Live Plasma with blur/contrast enabled is still
+      unverified.
+- [x] **Wheel over a scaled decoration was swallowed.** If the client input
+      surface cannot be entered, the wheel is offered to the decoration and,
+      if it is not accepted, allowed to fall through instead of being consumed.
+- [x] **Relative pointer motion and warps were not mirrored.** Motion returns
+      now call `relativePointerMotion()` with the delta divided by the field
+      scale, and warped motion uses `notifyPointerWarp()`; both mirror KWin’s
+      `ForwardInputFilter`. Not exercised with a relative-pointer client yet.
+- [x] **Decoration actions beyond buttons.** A titlebar press now runs
+      `Window::processDecorationButtonPress()`/`...Release()`, so double-click,
+      mouse-command policies and the window menu are KWin’s, while the effect
+      still takes over the drag. Double-click maximize and titlebar drag were
+      verified; the window menu and a non-default mouse-command binding are
+      not.
+- [x] **KDE unit tests.** `ports/kde/tests/test_field.cpp` is built by CMake as
+      `ultrabolic-field-test` and registered with CTest
+      (`mise run kde:test`). The solver test exposed an exact-root bisection
+      bug: an endpoint equal to the root was treated as the opposite sign and
+      the search moved past it. The bisection now handles exact endpoints and
+      compares strict signs.
+- [x] **Smoke test assertions.** `kde:smoke` fails if the screenshot is
+      missing, the effect is disabled, or `redirects < 1`.
+- [x] **Benchmark median.** Even repeat counts average the two middle values.
+- [x] **Shell robustness.** `nest.sh` uses arrays instead of a `bash -c` string,
+      checks that a PID belongs to KWin before signalling it, and quotes the
+      nest environment. `effect.sh` never falls back to the live session when a
+      nest bus file exists.
+- [x] **`shot.py` cleanup.** Both pipe descriptors are closed in `finally`
+      blocks and the decoded image mode is normalised before saving.
+- [x] **Unused helpers.** `minScale()` and `m_hoverWindow` were removed.
+
+## Open — behaviour not implemented
+
+- [ ] **Resize from the drawn edge/corner.** Custom resize is not hooked;
+      KWin’s real-geometry resize path remains. Move is custom because it needs
+      the drawn hotspot.
+- [ ] **Touch remapping.** Pointer, button, wheel and relative motion are
+      mapped; touch is left to KWin.
 - [ ] **Drag-and-drop remapping.** DnD coordinates still use real geometry.
-- [ ] **Popup anchor for scaled parents.** KWin popups are separate windows; they
-      keep the real parent anchor and can appear detached.
+- [ ] **Popup anchor for scaled parents.** KWin popups are separate windows;
+      they keep the real parent anchor and can appear detached from the drawn
+      box. They are still hit-tested at their real position.
 - [ ] **Popup/dialog stability test.** Verify a menu or attached dialog does not
-      change the parent's drawn size.
-- [ ] **Rotation.** The overlay texture is built unrotated; fractional scale is
-      handled through RenderViewport.
-- [ ] **Multi-output.** Geometry and caches are per output, but only one headless
-      output has been exercised.
+      change the parent’s drawn size. KDE uses the parent’s own frame/visible
+      geometry and excludes popups, so this should hold, but it has not been
+      exercised.
+- [ ] **Window menu and non-default titlebar commands.** The default
+      double-click and titlebar drag work; verify the window menu from a
+      right-click and a user-configured mouse command on a scaled window.
+- [ ] **KWin snapping / edge outlines.** While a pointer move is taken over, the
+      effect consumes motion at the `Effects` filter weight, so KWin’s electric
+      borders, Shift-tiling and edge outlines do not run for the affected
+      floating window.
+- [ ] **`tiled_scope = "focus"`.** Parsed (`config.h:30`, `config.cpp:139-151`)
+      but unused. KWin’s tiling area is not pluggable; this needs an
+      approximation or a documented, accepted gap.
+- [ ] **Widgets (requirements §12).** The switch-to-widget mechanic is not
+      implemented in the KDE port.
+- [ ] **Rotation.** The overlay texture is built unrotated, and the grid scissor
+      path uses pre-transform device coordinates; rotation is unsupported.
+- [ ] **Multi-output runtime test.** Geometry, caches and the drag clamp now use
+      one output consistently, but only one headless output has been exercised.
+      Test a cross-output drag and a removed output.
+- [ ] **Grid fallback can draw over the cursor.** When only the wallpaper is
+      damaged, the grid is painted from `paintScreen` after the scene, so it can
+      cross the cursor overlay. A scene/background hook is needed for a complete
+      fix.
+- [ ] **Band-sized highlight texture.** The highlight layer is a full-output
+      texture; it is separate from the grid, so dragging does not rebuild the
+      grid, but the highlight is still a full-screen upload per row-set change.
+- [ ] **Live Plasma verification.** The headless nest is tested; a live tty
+      Plasma session, real noctalia/dux shell and panel struts still need a pass.
+      In particular, re-check backdrop blur/contrast with the new role clearing.
+- [ ] **Noctalia/dux layering.** Quickshell background + top bar was tested; a
+      real noctalia/dux configuration has not.
+
+## Open — correctness / lifecycle
+
+- [ ] **Dead-area clicks with nothing behind are swallowed.** `windowAt()`
+      correctly skips the scaled window and scans behind it, but when nothing is
+      behind, `handlePointerMotion/Button` return `dead` and consume the event.
+      A click in the dead area over the desktop never reaches the desktop.
+      Forwarding to the desktop/panel needs a synthesized target or a documented
+      limitation.
+- [ ] **Verify release clamp with a panel strut and crossed bounds.** The
+      usable-area clamp is implemented, but the nest has no panel strut; test a
+      wide window whose bounds cross, and a sidebar toggled mid-drag.
+- [ ] **Verify native-move takeover with CSD clients.** Titlebar SSD drag and
+      Esc are re-verified; Pinta (GTK CSD) and keyboard window movement after
+      the latest input changes are not.
+- [ ] **Verify grid partial damage.** The independent review claimed the grid
+      scissor is vertically flipped twice. A direct red-grid scissor test showed
+      the current pre-flip is required, but this needs a partial-damage
+      screenshot (not `ScreenShot2`, which forces a full repaint). Do not change
+      the flip without reproducing a partial-damage artifact.
 - [ ] **One-frame drag damage at the top/bottom edge.** Per-motion damage covers
-      old and new boxes; the flash is not proven eliminated.
-- [ ] **Live Plasma performance.** The headless benchmark is within ~0.5 pp of the
-      loaded-off baseline; a live Plasma session is unmeasured.
-- [ ] **Band-sized highlight texture.** The highlight layer is full-output; it is
-      separate from the grid, so dragging does not rebuild the grid.
+      old/new boxes; the flash is not proven eliminated.
+- [ ] **Show-desktop verification.** Hidden-by-show-desktop windows are excluded
+      from the redirect/field set and caches are cleared on the signal, but the
+      headless nest has no functional show-desktop toggle. Live Super+D test
+      pending.
+- [ ] **Screencast region/window capture runtime test.** Full-output
+      `ScreenShot2` includes the grid and scaled windows (seen in the nest).
+      Window capture is pristine by KWin’s source path; add a real capture test
+      and check that a region capture matches the same crop of a full capture.
+
+## Code present, not re-exercised after the latest edits
+
+These were exercised in an earlier nest pass, but the latest input changes
+touched the same paths, so they are not “done”:
+
+- [ ] Pointer mapping 1:1 in `wev`, subsurface mapping, and dead-area rejection.
+- [ ] Titlebar drag of an SSD window at scale 1 and CSD native-move takeover
+      from `s = 1` (Pinta and `foot`).
+- [ ] Implicit-grab continuation when the pointer leaves the drawn box.
+- [ ] Decoration close button on a scaled SSD window.
+- [ ] Grid behind a Quickshell background and a top bar; grid behind a KDE panel.
+- [ ] Mipmapped text sharpness at `s ≈ 0.4` (rendering works; sharpness has not
+      been compared).
+- [ ] Mipmap fallback stickiness and the no-mips path after a driver failure.
+- [ ] Maximized/tiled/fullscreen exclusion and show-desktop exclusion.
+- [ ] Seat timestamps and `nativeButton` forwarding.
+- [ ] Relative-pointer client behaviour after the new delta scaling and warp
+      forwarding.
+
+## Source-confirmed only (no runtime claim)
+
+- `kwin.ultrabolic` logging defaults to `QtInfoMsg`; event logs are `qCDebug`.
+- Metadata has no `Id` field.
+- Config is never created automatically; `common/config/config.toml` is the
+  example.
+- Non-finite TOML values are sanitized; unknown keys warn.
+- Mipmap failure is sticky until `mipmaps` changes.
+- Second-button presses stay with the active implicit grab.
+- Moving into a decoration sends pointer leave to the client; `leave()` checks
+  the seat’s focused surface.
+- `leave()` does not clear another component’s seat focus.
+- GL context is made current around overlay invalidation, window unredirect,
+  highlight clearing and effect teardown.
+- Offscreen renders clear and restore the forced blur/contrast roles.
+- `nest.sh script` uses a unique KWin script name; `bench.py` asserts
+  `redirects > 0`.
+- `nest.sh down` refuses to signal a PID that is not KWin.
+
+## Open — tooling / benchmark / tests
+
+- [ ] **Benchmark FPS semantics.** `frameCount` is vsync-capped and counts
+      `paintScreen` passes; document or replace it with a real frame-time metric.
+- [ ] **`tiled_scope` is parsed but unused.** Either implement the focus-band
+      reservation or remove the key and the `Config::tiledScope` field.
+- [ ] **Shared field math.** The KDE port now has its own field test, but the
+      math is still duplicated from the Hyprland reference rather than shared.
 
 ## Shared rules
 

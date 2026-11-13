@@ -16,6 +16,7 @@ mise run hypr:dev              # build + load a fresh plugin
 mise run hypr:unit             # pure-math tests
 mise run test:live:hyprland    # private nested Hyprland live suite
 mise run kde:build             # KWin effect
+mise run kde:test              # KWin field-math tests
 mise run umbriel:build         # Umbriel layout patch
 ```
 

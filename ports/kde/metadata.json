@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Name": "Ultrabolic",
+        "Description": "Field-scaled floating windows with a square scale grid",
+        "Category": "Window Management",
+        "License": "GPL-2.0-or-later",
+        "EnabledByDefault": false,
+        "Version": "0.1.0"
+    },
+    "X-KDE-Ordering": 60
+}

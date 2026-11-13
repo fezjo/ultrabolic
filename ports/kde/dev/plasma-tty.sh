@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Set up and start a Plasma/Wayland session on the current text VT.
+#
+#   ports/kde/dev/plasma-tty.sh [--isolated] [--fake-input] [--no-launch]
+#
+# Run this from the VT you want to use (for example Ctrl+Alt+F5), not from a
+# terminal inside an existing graphical session. KWin needs DRM master; a
+# nested or live compositor keeps it until you switch away.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+BUILD=${ULTRABOLIC_BUILD:-$ROOT/build-kde}
+ISOLATED=0
+FAKE_INPUT=0
+NO_LAUNCH=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --isolated) ISOLATED=1 ;;
+    --fake-input) FAKE_INPUT=1 ;;
+    --no-launch) NO_LAUNCH=1 ;;
+    --help | -h)
+        sed -n '2,12p' "$0"
+        exit 0
+        ;;
+    *)
+        echo "unknown option: $1" >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
+
+# Make the per-user plugin visible. This is also what `mise run kde:install`
+# does, but keeping the script self-contained avoids a half-set-up session.
+ULTRABOLIC_BUILD="$BUILD" "$ROOT/ports/kde/dev/install-user.sh" >/dev/null
+
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=KDE
+export XDG_SESSION_DESKTOP=KDE
+export QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}:/usr/lib/qt6/plugins"
+[ "$FAKE_INPUT" = 1 ] && export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
+
+if [ "$ISOLATED" = 1 ]; then
+    export XDG_CONFIG_HOME=${ULTRABOLIC_TTY_CONFIG:-/tmp/ultrabolic-tty/config}
+    mkdir -p "$XDG_CONFIG_HOME/ultrabolic"
+    kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled true
+    if [ ! -f "$XDG_CONFIG_HOME/ultrabolic/config.toml" ]; then
+        cat > "$XDG_CONFIG_HOME/ultrabolic/config.toml" <<'EOF'
+[field]
+band_left   = 0.0
+band_center = 0.6666667
+band_right  = 0.3333333
+edge_scale  = 0.1111111
+
+[grid]
+mode = "highlight"
+EOF
+    fi
+else
+    kwriteconfig6 --file kwinrc --group Plugins --key ultrabolicEnabled true
+fi
+
+if [ "$NO_LAUNCH" = 1 ]; then
+    cat <<EOF
+Plasma session configured.
+  XDG_CONFIG_HOME=$XDG_CONFIG_HOME
+  XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR
+  QT_PLUGIN_PATH=$QT_PLUGIN_PATH
+Switch to the target VT and launch:
+  /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland
+EOF
+    exit 0
+fi
+
+case "$(tty 2>/dev/null || true)" in
+/dev/tty[0-9]* | /dev/tty[0-9][0-9]*) ;;
+*)
+    cat >&2 <<'EOF'
+This must run from a text virtual console, not from a terminal inside an
+existing graphical session. Switch to a free VT first, for example Ctrl+Alt+F5,
+then log in and run the mise task or this script again.
+EOF
+    exit 1
+    ;;
+esac
+
+echo "starting Plasma/Wayland on $(tty) with the ultrabolic effect enabled"
+exec /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland
