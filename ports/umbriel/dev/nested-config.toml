@@ -1,0 +1,22 @@
+# Minimal nested-session config for the ultrabolic Umbriel port.
+# Used by ports/umbriel/dev/nest.sh and the mise tasks.
+
+[general]
+mod_key = "Super"
+show_cheatsheet = false
+
+[layout]
+mode = "ultrabolic"
+
+# The nested harness tests with compositor-drawn title bars, which also gives a
+# real chrome bar to grab and watch scale.
+[appearance.title_bar]
+mode = "forced"
+
+# The field itself comes from the shared ultrabolic config. Point it at a
+# throwaway file when testing, or use the defaults:
+#   XDG_CONFIG_HOME=$UMBRIEL_STATE_DIR/xdg
+#
+# Example override for the nested session:
+#   mkdir -p /tmp/opencode/umbriel-nested/xdg/umbriel
+#   $EDITOR /tmp/opencode/umbriel-nested/xdg/umbriel/ultrabolic.toml
