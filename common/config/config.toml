@@ -46,10 +46,16 @@
 # tiled_scope = "full"
 
 [widgets]
-# Reserved for the switch-to-widget mechanic. Not read by any implementation
-# yet; the keys below are the planned schema.
+# Switch-to-widget (requirements §12). Opt-in. A matching floating window
+# dragged to the outer stash edge is replaced by a standalone widget process.
+# The switch needs the window at its effective minimum scale, a short push past
+# the usable edge, and a short hold in that state. The widget then stays pinned;
+# pulling it inward by the detach fraction turns it back into the real window.
 # enabled = false
-# edge_threshold = 24
+# edge_threshold = 24      # logical px
+# detach_fraction = 0.05   # of the stash band width
+# push_fraction = 0.01     # of the monitor width
+# dwell_ms = 150
 
 # [[widgets.rules]]
 # match_app_id    = "foot"
