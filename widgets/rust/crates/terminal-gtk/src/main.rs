@@ -35,8 +35,7 @@ const DEFAULT_WIDTH: i32 = 480;
 const DEFAULT_HEIGHT: i32 = 300;
 const MIN_WIDTH: i32 = 96;
 const MIN_HEIGHT: i32 = 110;
-const TICK_MS: u64 = 500;
-const RESIZE_MS: u64 = 33;
+const TICK_MS: u64 = 2000;
 /// Hover grows the card by the details it actually shows, not by a fixed
 /// multiplier; the headline area keeps its compact height.
 const HOVER_WIDTH_FACTOR: f64 = 1.5;
@@ -75,6 +74,12 @@ impl Card {
         match self {
             Self::Job(card) => card.band_height(width, details_visible),
             _ => 0,
+        }
+    }
+
+    fn set_dynamic(&self, view: &ViewModel) {
+        if let (Self::Job(card), ViewModel::Job(job)) = (self, view) {
+            card.set_dynamic(&format_duration(job.elapsed), &job.progress);
         }
     }
 
@@ -163,6 +168,7 @@ struct App {
     target: Option<i32>,
     /// Per-target lock file so only the newest card for a terminal survives.
     instance_lock: Option<PathBuf>,
+    poll_count: Cell<u64>,
 }
 
 fn initial_size() -> (f64, f64) {
@@ -219,6 +225,7 @@ impl App {
             system_theme: Cell::new(system_theme),
             target,
             instance_lock,
+            poll_count: Cell::new(0),
         }
     }
 
@@ -535,8 +542,66 @@ impl App {
         self.window.queue_resize();
     }
 
+    fn check_life(&self) -> bool {
+        let Some(target) = self.target else {
+            return true;
+        };
+        if !PathBuf::from(format!("/proc/{target}")).exists() {
+            self.window.close();
+            return false;
+        }
+        if let Some(path) = self.instance_lock.as_ref() {
+            let own = std::process::id().to_string();
+            match fs::read_to_string(path) {
+                Ok(pid) if pid.trim() == own => {}
+                Ok(pid) if PathBuf::from(format!("/proc/{}", pid.trim())).exists() => {
+                    self.window.close();
+                    return false;
+                }
+                _ => {
+                    let _ = fs::write(path, own);
+                }
+            }
+        }
+        true
+    }
+
+    fn check_size(&self) {
+        let actual = (self.window.width(), self.window.height());
+        if actual == self.last_alloc.get() {
+            return;
+        }
+        self.last_alloc.set(actual);
+        if self.settling.get() {
+            let presented = (f64::from(actual.0), f64::from(actual.1));
+            if approx(presented, self.base.get()) {
+                self.settling.set(false);
+                self.shrink_pending.set(false);
+                self.last_expanded.set((0.0, 0.0));
+                self.window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
+                self.render();
+            }
+        } else {
+            self.render();
+        }
+    }
+
     fn reload(&self) {
         let view = self.provider.snapshot();
+        let refresh_only = {
+            let current = self.view.borrow();
+            if *current == view {
+                return;
+            }
+            same_except_clock(&current, &view)
+        };
+        if refresh_only {
+            if let Some(card) = self.card.borrow().as_ref() {
+                card.set_dynamic(&view);
+            }
+            *self.view.borrow_mut() = view;
+            return;
+        }
         *self.view.borrow_mut() = view;
         self.render();
     }
@@ -882,6 +947,23 @@ impl App {
     }
 }
 
+/// True when the views differ only in the live clock or progress, which can be
+/// updated in place instead of re-fitting the whole card.
+fn same_except_clock(left: &ViewModel, right: &ViewModel) -> bool {
+    match (left, right) {
+        (ViewModel::Job(a), ViewModel::Job(b)) => {
+            a.process == b.process
+                && a.command == b.command
+                && a.state == b.state
+                && a.pid == b.pid
+                && a.exit_code == b.exit_code
+                && a.details == b.details
+                && a.output == b.output
+        }
+        _ => false,
+    }
+}
+
 fn approx(left: (f64, f64), right: (f64, f64)) -> bool {
     (left.0 - right.0).abs() <= 2.0 && (left.1 - right.1).abs() <= 2.0
 }
@@ -983,60 +1065,21 @@ fn install(app: &Rc<App>) {
 }
 
 fn start_timers(app: &Rc<App>) {
-    {
-        let check_app = Rc::clone(app);
-        glib::timeout_add_local(Duration::from_secs(2), move || {
-            let Some(target) = check_app.target else {
-                return glib::ControlFlow::Break;
-            };
-            if !PathBuf::from(format!("/proc/{target}")).exists() {
-                check_app.window.close();
-                return glib::ControlFlow::Break;
-            }
-            if let Some(path) = check_app.instance_lock.as_ref() {
-                let own = std::process::id().to_string();
-                match fs::read_to_string(path) {
-                    Ok(pid) if pid.trim() == own => {}
-                    Ok(pid) if PathBuf::from(format!("/proc/{}", pid.trim())).exists() => {
-                        // A newer card took over this terminal.
-                        check_app.window.close();
-                        return glib::ControlFlow::Break;
-                    }
-                    _ => {
-                        let _ = fs::write(path, own);
-                    }
-                }
-            }
-            glib::ControlFlow::Continue
-        });
-    }
-
     let tick_app = Rc::clone(app);
     glib::timeout_add_local(Duration::from_millis(TICK_MS), move || {
-        tick_app.reload();
-        glib::ControlFlow::Continue
-    });
-
-    let resize_app = Rc::clone(app);
-    glib::timeout_add_local(Duration::from_millis(RESIZE_MS), move || {
-        let actual = (resize_app.window.width(), resize_app.window.height());
-        if actual != resize_app.last_alloc.get() {
-            resize_app.last_alloc.set(actual);
-            if resize_app.settling.get() {
-                // Keep the collapse as one transition: no CSS/type rebuild
-                // for intermediate surface sizes.
-                let presented = (f64::from(actual.0), f64::from(actual.1));
-                if approx(presented, resize_app.base.get()) {
-                    resize_app.settling.set(false);
-                    resize_app.shrink_pending.set(false);
-                    resize_app.last_expanded.set((0.0, 0.0));
-                    resize_app.window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
-                    resize_app.render();
-                }
-            } else {
-                resize_app.render();
-            }
+        let count = tick_app.poll_count.get() + 1;
+        tick_app.poll_count.set(count);
+        let is_job = matches!(&*tick_app.view.borrow(), ViewModel::Job(_));
+        // Jobs poll every 2 s; shell/editor/placeholder views change rarely
+        // and poll every 6 s.
+        if count.is_multiple_of(2) && !tick_app.check_life() {
+            return glib::ControlFlow::Break;
         }
+        let poll = is_job || count.is_multiple_of(3);
+        if poll {
+            tick_app.reload();
+        }
+        tick_app.check_size();
         glib::ControlFlow::Continue
     });
 }

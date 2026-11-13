@@ -2,7 +2,6 @@ use crate::git;
 use crate::model::*;
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -187,11 +186,8 @@ fn details_for(command: &str, cwd: Option<&Path>, started: f64) -> Details {
 }
 
 fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
-    let table = proc_table();
-    if !table.contains_key(&pid) {
-        return None;
-    }
-    let foreground = foreground_pid(pid, &table);
+    let own_info = read_stat(pid)?;
+    let (foreground, foreground_start) = foreground_pid(pid, own_info);
     let comm = read_comm(foreground);
     if let Some(shell) = ShellKind::from_comm(&comm) {
         let cwd = read_cwd(foreground)
@@ -214,9 +210,7 @@ fn process_view(pid: i32, options: &Options) -> Option<ViewModel> {
             name
         }
     };
-    let started = table
-        .get(&foreground)
-        .and_then(|info| start_epoch(info.starttime));
+    let started = foreground_start.and_then(start_epoch);
     let elapsed = started.map(|started| (now() - started).max(0.0));
     let cwd = read_cwd(foreground).or_else(|| options.cwd.clone());
     if let Some(editor) = editor_view(
@@ -533,72 +527,55 @@ fn format_percent(percent: f64) -> String {
 
 #[derive(Debug, Clone)]
 struct ProcInfo {
-    ppid: i32,
     pgrp: i32,
     tpgid: i32,
     starttime: u64,
 }
 
-fn proc_table() -> HashMap<i32, ProcInfo> {
-    let mut table = HashMap::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return table;
-    };
-    for entry in entries.flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
-            continue;
-        };
-        let Ok(text) = fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        let Some((_, rest)) = text.rsplit_once(')') else {
-            continue;
-        };
-        let fields: Vec<&str> = rest.split_whitespace().collect();
-        if fields.len() < 20 {
-            continue;
-        }
-        let Ok(ppid) = fields[1].parse() else {
-            continue;
-        };
-        let Ok(pgrp) = fields[2].parse() else {
-            continue;
-        };
-        let Ok(tpgid) = fields[5].parse() else {
-            continue;
-        };
-        let Ok(starttime) = fields[19].parse() else {
-            continue;
-        };
-        table.insert(
-            pid,
-            ProcInfo {
-                ppid,
-                pgrp,
-                tpgid,
-                starttime,
-            },
-        );
+fn read_stat(pid: i32) -> Option<ProcInfo> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = text.rsplit_once(')')?;
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    if fields.len() < 20 {
+        return None;
     }
-    table
+    Some(ProcInfo {
+        pgrp: fields[2].parse().ok()?,
+        tpgid: fields[5].parse().ok()?,
+        starttime: fields[19].parse().ok()?,
+    })
 }
 
-fn descendants(pid: i32, table: &HashMap<i32, ProcInfo>) -> Vec<i32> {
-    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
-    for (child, info) in table {
-        children.entry(info.ppid).or_default().push(*child);
+/// Direct children from the per-thread `children` files, without scanning all
+/// of `/proc`.
+fn child_pids(pid: i32) -> Vec<i32> {
+    let mut children = Vec::new();
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return children;
+    };
+    for task in tasks.flatten() {
+        let Ok(text) = fs::read_to_string(task.path().join("children")) else {
+            continue;
+        };
+        for token in text.split_whitespace() {
+            if let Ok(child) = token.parse() {
+                children.push(child);
+            }
+        }
     }
+    children
+}
+
+fn targeted_descendants(pid: i32) -> Vec<i32> {
     let mut result = Vec::new();
     let mut queue = vec![pid];
     let mut seen = std::collections::HashSet::new();
     seen.insert(pid);
     while let Some(parent) = queue.pop() {
-        if let Some(list) = children.get(&parent) {
-            for child in list {
-                if seen.insert(*child) {
-                    result.push(*child);
-                    queue.push(*child);
-                }
+        for child in child_pids(parent) {
+            if seen.insert(child) {
+                result.push(child);
+                queue.push(child);
             }
         }
     }
@@ -611,12 +588,11 @@ fn tty_path(pid: i32) -> Option<String> {
         .map(|path| path.to_string_lossy().to_string())
 }
 
-fn foreground_pid(pid: i32, table: &HashMap<i32, ProcInfo>) -> i32 {
-    if !table.contains_key(&pid) {
-        return pid;
-    }
+/// Resolve the terminal's foreground process and its start time without
+/// building a table of every process on the system.
+fn foreground_pid(pid: i32, own_info: ProcInfo) -> (i32, Option<u64>) {
     let mut tty_pid = None;
-    for candidate in std::iter::once(pid).chain(descendants(pid, table)) {
+    for candidate in std::iter::once(pid).chain(targeted_descendants(pid)) {
         if let Some(path) = tty_path(candidate) {
             if path.starts_with("/dev/pts/") {
                 tty_pid = Some(candidate);
@@ -625,21 +601,23 @@ fn foreground_pid(pid: i32, table: &HashMap<i32, ProcInfo>) -> i32 {
         }
     }
     let Some(tty_pid) = tty_pid else {
-        return pid;
+        return (pid, Some(own_info.starttime));
     };
-    let foreground = table.get(&tty_pid).map(|info| info.tpgid).unwrap_or(0);
-    if foreground <= 0 {
-        return tty_pid;
-    }
-    if table.contains_key(&foreground) {
-        return foreground;
-    }
-    for (candidate, info) in table {
-        if info.pgrp == foreground {
-            return *candidate;
+    let tty_info = read_stat(tty_pid);
+    let foreground = tty_info.as_ref().map(|info| info.tpgid).unwrap_or(0);
+    if foreground > 0 {
+        if let Some(info) = read_stat(foreground) {
+            return (foreground, Some(info.starttime));
+        }
+        for child in targeted_descendants(tty_pid) {
+            if let Some(info) = read_stat(child) {
+                if info.pgrp == foreground {
+                    return (child, Some(info.starttime));
+                }
+            }
         }
     }
-    tty_pid
+    (tty_pid, tty_info.map(|info| info.starttime))
 }
 
 fn read_comm(pid: i32) -> String {
