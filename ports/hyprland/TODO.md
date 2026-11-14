@@ -364,9 +364,10 @@ below are open.
 - [ ] **One drag session.** Move `g_dragGrab`, `g_dragResize`,
       `g_dragActive`/`g_dragWindow`/`g_dragIsWidget` into one state with one
       teardown. Widget-swap re-entry stays a two-phase handoff.
-- [ ] **Field policy instead of `windowScale()` calling widgets.** Add
-      `fieldScaled(window)` and keep the widget 1:1 rule out of the generic
-      sampler; this breaks the `field -> widgets -> field` cycle.
+- [x] **Field policy instead of `windowScale()` calling widgets.**
+      `visualScale()` in the widget module applies the 1:1 card policy; the
+      field sampler no longer reaches into widget state, so the
+      `field -> widgets -> field` source cycle is gone.
 - [ ] **Table-driven config.** One descriptor list for native registration,
       native read, TOML parse, validation and defaults. Add the missing native
       `widget_enabled` key.

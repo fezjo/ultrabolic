@@ -178,7 +178,7 @@ namespace ultrabolic {
         }
 
         CBox drawnBox(PHLWINDOW window) {
-            return scaledFieldBox(windowFieldBox(window), windowScale(window));
+            return scaledFieldBox(windowFieldBox(window), visualScale(window));
         }
 
         bool atStashEdge(PHLWINDOW window, PHLMONITOR monitor, bool& atLeft, bool& atRight) {
@@ -230,7 +230,7 @@ namespace ultrabolic {
             if (!widget || !monitor)
                 return;
 
-            // Widgets render at 1:1 (see windowScale()), so the real box is the
+            // Widgets render at 1:1 (see visualScale()), so the real box is the
             // drawn box. Pin the outer edge directly instead of solving a field
             // fixed point.
             const SUsableEdges EDGES = horizontalUsable(monitor);
@@ -347,7 +347,7 @@ namespace ultrabolic {
 
             const CBox DRAWN = drawnBox(window);
             dbg(std::format("widget: switch app={} drawn={}x{}+{}+{} scale={:.3f} edge={}", window->metadata().appID(), DRAWN.w, DRAWN.h,
-                            DRAWN.x, DRAWN.y, windowScale(window), atRight ? "right" : "left"));
+                            DRAWN.x, DRAWN.y, visualScale(window), atRight ? "right" : "left"));
             beginLaunch(window, *RULE, atRight, static_cast<int>(std::lround(DRAWN.middle().y)));
             return true;
         }
@@ -395,7 +395,7 @@ namespace ultrabolic {
             const double PUSH = AT_RIGHT ? pushX : -pushX;
             const double REQUIRED_PUSH = std::max(1.0, monitor->m_size.x * g_cfg.widgetPushFraction);
 
-            if (windowScale(window) > MIN_SCALE + 0.01) {
+            if (visualScale(window) > MIN_SCALE + 0.01) {
                 RESET();
                 return;
             }
@@ -641,6 +641,13 @@ namespace ultrabolic {
 
     bool widgetsIsWidget(PHLWINDOW window) {
         return window && slotForWidget(window.get()) != nullptr;
+    }
+
+    double visualScale(PHLWINDOW window) {
+        // Widgets are readable cards, not miniature previews of a client.
+        // Field-scaling them made the text blurry and let them grow/shrink
+        // while being moved. Keep them at their authored size.
+        return widgetsIsWidget(window) ? 1.0 : windowScale(window);
     }
 
     void widgetsRaise(PHLWINDOW window) {

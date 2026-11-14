@@ -67,7 +67,7 @@ namespace ultrabolic {
             const double   CX  = BOX.middle().x - MONITOR->m_position.x;
 
             return std::format("enabled={} x={:.0f} size={:.0f}x{:.0f} mon={:.0f} floating={} field={:.3f} curve={:.3f} {}", g_enabled, CX, SIZ.x, SIZ.y, MONITOR->m_size.x,
-                               WINDOW->isFloating(), windowScale(WINDOW), scaleAt(CX, MONITOR->m_size.x), describeConfig());
+                               WINDOW->isFloating(), visualScale(WINDOW), scaleAt(CX, MONITOR->m_size.x), describeConfig());
         }
 
         void reloadAll() {

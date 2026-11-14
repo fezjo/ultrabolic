@@ -72,12 +72,6 @@ namespace ultrabolic {
         if (!window)
             return 1.0;
 
-        // Widgets are readable cards, not miniature previews of a client.
-        // Field-scaling them made the text blurry and let them grow/shrink
-        // while being moved. Keep them at their authored size.
-        if (widgetsIsWidget(window))
-            return 1.0;
-
         if (const auto IT = g_scaleOverrides.find(window.get()); IT != g_scaleOverrides.end())
             return IT->second;
 

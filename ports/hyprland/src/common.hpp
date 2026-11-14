@@ -87,7 +87,9 @@ namespace ultrabolic {
 
     SUsableEdges horizontalUsable(PHLMONITOR monitor);
 
-    // Drawn scale of a window, including a transient drag override.
+    // Drawn scale of a window, including a transient drag override and the
+    // widget 1:1 policy.
+    double visualScale(PHLWINDOW window);
     double windowScale(PHLWINDOW window);
     void   setWindowScaleOverride(PHLWINDOW window, double scale);
     void   clearWindowScaleOverride(PHLWINDOW window);

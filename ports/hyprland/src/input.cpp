@@ -82,7 +82,7 @@ namespace ultrabolic {
             if (!window->isFloating() || Fullscreen::controller()->isFullscreen(window))
                 return local;
 
-            const double scale = windowScale(window);
+            const double scale = visualScale(window);
             if (scale >= 0.999)
                 return local;
 
@@ -110,7 +110,7 @@ namespace ultrabolic {
             const auto CENTRE  = windowFieldBox(window).middle();
             dbg(std::format("pointer: win={:x} s={:.3f} centre=({:.0f},{:.0f}) real=({:.1f},{:.1f}) visual=({:.1f},{:.1f})",
                             reinterpret_cast<uintptr_t>(window.get()),
-                            windowScale(window), CENTRE.x, CENTRE.y, real.x, real.y, visual.x,
+                            visualScale(window), CENTRE.x, CENTRE.y, real.x, real.y, visual.x,
                             visual.y));
         }
 
@@ -163,7 +163,7 @@ namespace ultrabolic {
             if (!window->isFloating() || Fullscreen::controller()->isFullscreen(window))
                 return true;
 
-            const double scale = windowScale(window);
+            const double scale = visualScale(window);
             if (scale >= 0.999)
                 return true;
 
@@ -264,7 +264,7 @@ namespace ultrabolic {
             if (!WINDOW || !WINDOW->isFloating() || Fullscreen::controller()->isFullscreen(WINDOW))
                 return out;
 
-            const double scale = windowScale(WINDOW);
+            const double scale = visualScale(WINDOW);
             if (scale >= 0.999)
                 return out;
 
@@ -492,7 +492,7 @@ namespace ultrabolic {
             if (!MONITOR)
                 return pos;
 
-            if (windowScale(window) >= 0.999)
+            if (visualScale(window) >= 0.999)
                 return pos;
 
             // Let the drag leave the monitor horizontally when the cursor does,
@@ -562,7 +562,7 @@ namespace ultrabolic {
 
             const CBox     box   = windowFieldBox(window);
             const Vector2D mouse = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
-            const double   scale = windowScale(window);
+            const double   scale = visualScale(window);
 
             const Vector2D drawnTopLeft = scaledFieldBox(box, scale).pos();
             g_dragGrab = {.window  = window,
@@ -572,7 +572,7 @@ namespace ultrabolic {
         }
 
         CBox drawnFieldBox(PHLWINDOW window) {
-            return scaledFieldBox(windowFieldBox(window), windowScale(window));
+            return scaledFieldBox(windowFieldBox(window), visualScale(window));
         }
 
         constexpr double DRAWN_GRAB_AREA = 12.0;
@@ -595,7 +595,7 @@ namespace ultrabolic {
                 const auto MONITOR = W->m_monitor.lock();
                 if (!MONITOR || !CBox{MONITOR->m_position, MONITOR->m_size}.containsPoint(pos))
                     continue;
-                const double scale = windowScale(W);
+                const double scale = visualScale(W);
                 if (scale >= 0.999)
                     continue;
 
@@ -689,7 +689,7 @@ namespace ultrabolic {
             g_dragResize = {};
 
             if (g_enabled && WAS_FLOATING && WINDOW && mode == MBIND_RESIZE && forcedEdge && *forcedEdge != Layout::CORNER_NONE) {
-                const double scale = windowScale(WINDOW);
+                const double scale = visualScale(WINDOW);
                 if (scale < 0.999) {
                     g_dragResize = {.window     = WINDOW,
                                     .startDrawn = drawnFieldBox(WINDOW),
@@ -737,7 +737,7 @@ namespace ultrabolic {
                         } else if (Layout::edgeBottom(g_dragResize.corner))
                             drawn.h += delta.y;
 
-                        const double currentScale = windowScale(WINDOW);
+                        const double currentScale = visualScale(WINDOW);
                         const double minDrawnW    = 20.0 * currentScale;
                         const double minDrawnH    = 20.0 * currentScale;
                         if (drawn.w < minDrawnW) {
@@ -798,7 +798,7 @@ namespace ultrabolic {
 
                 // Use the scale from the previous solution, not the scale at
                 // the position Hyprland's own drag code just wrote. On the
-                // first motion there is no override yet, so windowScale() can
+                // first motion there is no override yet, so visualScale() can
                 // point at a different branch/root and make the first pixel
                 // jump; subsequent motions then look fine.
                 const double previous = g_dragGrab.scale;
@@ -826,9 +826,9 @@ namespace ultrabolic {
                 const SUsableEdges EDGES    = horizontalUsable(MONITOR);
                 const double   finalScale =
                     math::effectiveScaleAt(g_cfg.shape, centre.x - MONITOR->m_position.x, MONITOR->m_size.x, extent.x, EDGES.left, EDGES.right, EDGES.clampLeft, EDGES.clampRight);
-                if (std::abs(finalScale - windowScale(WINDOW)) > 1e-4)
+                if (std::abs(finalScale - visualScale(WINDOW)) > 1e-4)
                     setWindowScaleOverride(WINDOW, finalScale);
-                g_dragGrab.scale = windowScale(WINDOW);
+                g_dragGrab.scale = visualScale(WINDOW);
             }
 
             // Positive when the unclamped drag asks to go further right than
@@ -866,7 +866,7 @@ namespace ultrabolic {
                 return "null";
 
             const CBox   FIELD   = windowFieldBox(w);
-            const double S       = windowScale(w);
+            const double S       = visualScale(w);
             const CBox   DRAWN   = scaledFieldBox(FIELD, S);
             const CBox   UNIFIED = w->getWindowBoxUnified(PROPS);
             const CBox   GEOM    = w->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);

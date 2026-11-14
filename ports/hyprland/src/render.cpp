@@ -125,7 +125,7 @@ namespace ultrabolic {
             if (Fullscreen::controller()->isFullscreen(W))
                 return false;
 
-            return windowScale(W) < 0.999;
+            return visualScale(W) < 0.999;
         }
 
         CBox CFieldTransformer::transformedExtents(const CBox& currentBox) const {
@@ -137,7 +137,7 @@ namespace ultrabolic {
             if (!MON)
                 return currentBox;
 
-            const double S = windowScale(W);
+            const double S = visualScale(W);
             if (S >= 0.999)
                 return currentBox;
 
@@ -158,7 +158,7 @@ namespace ultrabolic {
             if (!W)
                 return outputBox;
 
-            const double S = windowScale(W);
+            const double S = visualScale(W);
             if (S >= 0.999)
                 return outputBox;
 
@@ -196,7 +196,7 @@ namespace ultrabolic {
                 if (!WINDOW->presentation().containsDecoration(self))
                     continue;
 
-                if (WINDOW->isFloating() && !Fullscreen::controller()->isFullscreen(WINDOW) && windowScale(WINDOW) < 0.999)
+                if (WINDOW->isFloating() && !Fullscreen::controller()->isFullscreen(WINDOW) && visualScale(WINDOW) < 0.999)
                     g_pHyprRenderer->damageWindow(WINDOW);
                 return;
             }
