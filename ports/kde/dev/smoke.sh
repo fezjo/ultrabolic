@@ -11,6 +11,12 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 STATE=${ULTRABOLIC_NEST_STATE:-${XDG_RUNTIME_DIR:-/tmp}/ultrabolic-nest}
 SHOT=${ULTRABOLIC_SMOKE_SHOT:-$STATE/smoke.png}
 
+cleanup() {
+    [ "${NEST_KEEP:-0}" = 1 ] && return 0
+    "$HERE/nest.sh" down >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
 "$HERE/nest.sh" up
 "$HERE/nest.sh" run foot -a ultrabolic-test >/dev/null 2>&1 &
 sleep 2
@@ -44,6 +50,3 @@ if [ -z "$REDIRECTS" ] || [ "$REDIRECTS" -lt 1 ]; then
 fi
 
 echo "screenshot: $SHOT"
-if [ "${NEST_KEEP:-0}" != 1 ]; then
-    "$HERE/nest.sh" down
-fi

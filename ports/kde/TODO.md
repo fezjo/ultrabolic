@@ -289,6 +289,13 @@ touched the same paths, so they are not “done”:
 
 ## Open — tooling / benchmark / tests
 
+- [x] **Abandoned nests and fixtures piled up.** Each `nest.sh up` that no one
+      stopped kept a `kwin_wayland --virtual`, its private bus, portals and
+      clients alive; 35 such nests held about 5 GB and swapped out the rest of
+      the machine. Nests now stop themselves after `NEST_IDLE_TIMEOUT` or
+      `NEST_MAX_LIFETIME`, `up` reaps expired ones, `reap` stops all, and `down`
+      kills the session's process group. `run-session` applies the same rule to
+      fixtures (an explicit `--state`).
 - [ ] **Benchmark frame-time metric.** `frameCount` is a vsync-capped
       `paintScreen` counter, so wall-clock FPS is not a render-cost metric. The
       benchmark now documents this and reports `cpu_ms/frame` (KWin CPU time per

@@ -11,10 +11,17 @@
 #   dev/nest.sh script FILE   load a KWin script into the nest
 #   dev/nest.sh fakein        feed fake-input commands on stdin
 #   dev/nest.sh log           tail the nested KWin log
+#   dev/nest.sh reap          stop every nest on this machine
 #
 # The nest is headless by default (kwin_wayland --virtual) and does not need a
 # live graphical session. NEST_WINDOWED=1 tries to run it inside the current
 # Wayland session; that path is experimental.
+#
+# A nest stops itself when no command and no client has used it for
+# NEST_IDLE_TIMEOUT seconds (default 1800) or when it is older than
+# NEST_MAX_LIFETIME seconds (default 7200). Set either to 0 to disable that
+# limit. `up` reaps nests that are already past a limit, so an abandoned nest
+# cannot keep a compositor, its bus and its D-Bus services alive for hours.
 #
 # The machine may need a newer libcrypto than the one installed, while KWin
 # was built against it. If plain kwin_wayland cannot start, point
@@ -43,6 +50,8 @@ HEIGHT=${NEST_HEIGHT:-720}
 CONF=$STATE/config
 PLUGINS=$STATE/plugins
 LOG=$STATE/kwin.log
+IDLE_TIMEOUT=${NEST_IDLE_TIMEOUT:-1800}
+MAX_LIFETIME=${NEST_MAX_LIFETIME:-7200}
 
 bus() { cat "$STATE/bus" 2>/dev/null || true; }
 nq() { DBUS_SESSION_BUS_ADDRESS="$(bus)" qdbus6 "$@"; }
@@ -63,6 +72,128 @@ pid_is_kwin() {
 alive() {
     [ -f "$STATE/pid" ] || return 1
     pid_is_kwin "$(cat "$STATE/pid")"
+}
+
+touch_used() { : >"$STATE/last-used" 2>/dev/null || true; }
+
+pgid_of() { awk '{print $5}' "/proc/$1/stat" 2>/dev/null || true; }
+
+argv_has() {
+    local pid=$1 want=$2 arg
+    [ -r "/proc/$pid/cmdline" ] || return 1
+    while IFS= read -r -d '' arg; do
+        [ "$arg" = "$want" ] && return 0
+    done 2>/dev/null <"/proc/$pid/cmdline"
+    return 1
+}
+
+env_has() {
+    local pid=$1 want=$2 kv
+    [ -r "/proc/$pid/environ" ] || return 1
+    while IFS= read -r -d '' kv; do
+        [ "$kv" = "$want" ] && return 0
+    done 2>/dev/null <"/proc/$pid/environ"
+    return 1
+}
+
+client_in_nest() {
+    env_has "$1" "XDG_RUNTIME_DIR=$2/runtime"
+}
+
+kill_clients() {
+    local state=$1 pid
+    [ -f "$state/clients" ] || return 0
+    while read -r pid; do
+        if [ -n "$pid" ] && client_in_nest "$pid" "$state"; then
+            kill -TERM "$pid" 2>/dev/null || true
+        fi
+    done <"$state/clients"
+    sleep 0.2
+    while read -r pid; do
+        if [ -n "$pid" ] && client_in_nest "$pid" "$state"; then
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
+    done <"$state/clients"
+    rm -f "$state/clients"
+}
+
+clear_state() {
+    local state=$1
+    rm -f "$state/bus" "$state/pid" "$state/last-used" "$state/started" "$state/instance" \
+        "$state/runtime/$SOCKET" "$state/runtime/$SOCKET.lock"
+}
+
+nest_pids() {
+    local p
+    for p in /proc/[0-9]*; do
+        [ "$(cat "$p/comm" 2>/dev/null)" = kwin_wayland ] || continue
+        argv_has "${p#/proc/}" "$SOCKET" || continue
+        printf '%s\n' "${p#/proc/}"
+    done
+}
+
+nest_busy() {
+    local state=$1 pid
+    [ -f "$state/clients" ] || return 1
+    while read -r pid; do
+        if [ -n "$pid" ] && client_in_nest "$pid" "$state"; then return 0; fi
+    done <"$state/clients"
+    return 1
+}
+
+nest_state_dir() {
+    local pgid
+    pgid=$(pgid_of "$1")
+    [ -n "$pgid" ] || return 1
+    readlink "/proc/$pgid/cwd" 2>/dev/null
+}
+
+nest_stale() {
+    local state=$1 now started used
+    now=$(date +%s)
+    started=$(stat -c %Y "$state/started" 2>/dev/null || echo 0)
+    used=$(stat -c %Y "$state/last-used" 2>/dev/null || echo 0)
+    if [ "$MAX_LIFETIME" -gt 0 ] && [ "$started" -gt 0 ] &&
+        [ $((now - started)) -ge "$MAX_LIFETIME" ]; then
+        return 0
+    fi
+    if nest_busy "$state"; then return 1; fi
+    if [ "$IDLE_TIMEOUT" -gt 0 ]; then
+        # A nest from before last-used existed has been abandoned.
+        [ "$used" -eq 0 ] && return 0
+        [ $((now - used)) -ge "$IDLE_TIMEOUT" ] && return 0
+    fi
+    return 1
+}
+
+stop_nest() {
+    local pid=$1 state=${2:-} pgid mine
+    pgid=$(pgid_of "$pid")
+    [ -n "$pgid" ] || return 1
+    mine=$(pgid_of $$)
+    # Never signal this script's own process group.
+    [ "$pgid" = "$mine" ] && return 1
+    if [ -n "$state" ]; then kill_clients "$state"; fi
+    kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+}
+
+reap() {
+    local all=${1:-0} p state n=0
+    while read -r p; do
+        [ -n "$p" ] || continue
+        state=$(nest_state_dir "$p" || true)
+        if [ "$all" != 1 ] && [ -n "$state" ]; then
+            [ "$state" = "$STATE" ] && continue
+            nest_stale "$state" || continue
+        fi
+        if stop_nest "$p" "$state"; then
+            if [ -n "$state" ]; then clear_state "$state"; fi
+            n=$((n + 1))
+        fi
+    done < <(nest_pids)
+    if [ "$n" -gt 0 ]; then echo "reaped $n nest(s)"; fi
 }
 
 NEST_ENV=(
@@ -118,13 +249,21 @@ kwin_command() {
 }
 
 up() {
+    reap 0
     if alive; then
-        echo "already up (pid $(cat "$STATE/pid"))"
-        return
+        if nest_stale "$STATE"; then
+            down >/dev/null
+        else
+            echo "already up (pid $(cat "$STATE/pid"))"
+            return
+        fi
     fi
     seed
     build
     rm -f "$STATE/bus" "$STATE/pid" "$STATE/clients" "$LOG"
+    touch_used
+    date +%s >"$STATE/started"
+    date +%s%N >"$STATE/instance"
 
     kwin_command || return 1
     local -a kwin_args=(--width "$WIDTH" --height "$HEIGHT" --socket "$SOCKET" --no-lockscreen)
@@ -140,18 +279,82 @@ up() {
     (
         cd "$STATE"
         setsid -f env "${NEST_ENV[@]}" QT_PLUGIN_PATH="$PLUGINS" \
+            NEST_STATE_PATH="$STATE" NEST_IDLE="$IDLE_TIMEOUT" NEST_MAX="$MAX_LIFETIME" \
+            ULTRABOLIC_NEST_INSTANCE="$(cat "$STATE/instance")" \
             NEST_HOST_WAYLAND="$HOST_WAYLAND" NEST_HOST_DISPLAY="$HOST_DISPLAY" \
             KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 QT_LOGGING_TO_CONSOLE=1 \
             dbus-run-session -- bash -c '
-                echo "$DBUS_SESSION_BUS_ADDRESS" > "$1/bus"
-                echo $$ > "$1/pid"
-                shift
+                state=$NEST_STATE_PATH
+                echo "$DBUS_SESSION_BUS_ADDRESS" > "$state/bus"
                 # The bus and daemons stay on the nest socket. Only KWin itself
                 # connects to the host compositor in windowed mode.
                 if [ -n "$NEST_HOST_WAYLAND" ]; then export WAYLAND_DISPLAY="$NEST_HOST_WAYLAND"; fi
                 if [ -n "$NEST_HOST_DISPLAY" ]; then export DISPLAY="$NEST_HOST_DISPLAY"; fi
-                exec "$@"
-            ' _ "$STATE" "${KWIN_CMD[@]}" "${kwin_args[@]}" > "$LOG" 2>&1
+                "$@" &
+                kwin=$!
+                echo "$kwin" > "$state/pid"
+                (
+                    while kill -0 "$kwin" 2>/dev/null; do
+                        sleep 20
+                        now=$(date +%s)
+                        why=
+                        started=$(cat "$state/started" 2>/dev/null || echo 0)
+                        if [ "$NEST_MAX" -gt 0 ] && [ "$started" -gt 0 ] &&
+                            [ $((now - started)) -ge "$NEST_MAX" ]; then
+                            why="max lifetime"
+                        fi
+                        if [ -z "$why" ] && [ "$NEST_IDLE" -gt 0 ]; then
+                            used=$(stat -c %Y "$state/last-used" 2>/dev/null || echo 0)
+                            if [ "$used" -gt 0 ] && [ $((now - used)) -ge "$NEST_IDLE" ]; then
+                                busy=
+                                if [ -s "$state/clients" ]; then
+                                    while read -r client; do
+                                        if [ -n "$client" ] && kill -0 "$client" 2>/dev/null; then
+                                            busy=1
+                                            break
+                                        fi
+                                    done < "$state/clients"
+                                fi
+                                [ -z "$busy" ] && why="idle"
+                            fi
+                        fi
+                        if [ -n "$why" ]; then
+                            echo "nest: $why reached, stopping" >&2
+                            kill -TERM "$kwin" 2>/dev/null
+                            sleep 3
+                            kill -KILL "$kwin" 2>/dev/null
+                            break
+                        fi
+                    done
+                ) &
+                wait "$kwin"
+                # The bus daemon and D-Bus activated services are children of
+                # this session, not of KWin. Stop the ones that are still here,
+                # but only this launch: a restart uses the same runtime path.
+                sweep() {
+                    local sig=$1 d pid kv hit seen_runtime seen_instance
+                    for d in /proc/[0-9]*; do
+                        pid=${d#/proc/}
+                        [ "$pid" = "$$" ] && continue
+                        [ -r "$d/environ" ] || continue
+                        hit= seen_runtime= seen_instance=
+                        while IFS= read -r -d "" kv; do
+                            case "$kv" in
+                            "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR") seen_runtime=1 ;;
+                            "ULTRABOLIC_NEST_INSTANCE=$ULTRABOLIC_NEST_INSTANCE") seen_instance=1 ;;
+                            esac
+                            if [ -n "$seen_runtime" ] && [ -n "$seen_instance" ]; then
+                                hit=1
+                                break
+                            fi
+                        done 2>/dev/null <"$d/environ"
+                        if [ -n "$hit" ]; then kill "-$sig" "$pid" 2>/dev/null; fi
+                    done
+                }
+                sweep TERM
+                sleep 1
+                sweep KILL
+            ' _ "${KWIN_CMD[@]}" "${kwin_args[@]}" >"$LOG" 2>&1
     )
 
     for _ in $(seq 1 80); do
@@ -174,19 +377,10 @@ down() {
     local pid
     pid=$(cat "$STATE/pid" 2>/dev/null || true)
     if pid_is_kwin "$pid"; then
-        pkill -TERM -P "$pid" 2>/dev/null || true
-        kill -TERM "$pid" 2>/dev/null || true
-        sleep 0.5
-        pkill -KILL -P "$pid" 2>/dev/null || true
-        kill -KILL "$pid" 2>/dev/null || true
+        stop_nest "$pid" "$STATE"
     fi
-    if [ -f "$STATE/clients" ]; then
-        while read -r client; do
-            kill -TERM "$client" 2>/dev/null || true
-        done < "$STATE/clients"
-        rm -f "$STATE/clients"
-    fi
-    rm -f "$STATE/bus" "$STATE/pid" "$STATE/runtime/$SOCKET" "$STATE/runtime/$SOCKET.lock"
+    kill_clients "$STATE"
+    clear_state "$STATE"
     echo "nest down"
 }
 
@@ -196,10 +390,17 @@ cmd_on() { nq org.kde.KWin /Ultrabolic org.kde.kwin.ultrabolic.setEnabled true; 
 cmd_off() { nq org.kde.KWin /Ultrabolic org.kde.kwin.ultrabolic.setEnabled false; }
 
 cmd_run() {
-    env "${NEST_ENV[@]}" "$@" &
-    local client=$!
-    echo "$client" >> "$STATE/clients"
-    wait "$client"
+    touch_used
+    env "${NEST_ENV[@]}" "ULTRABOLIC_NEST_INSTANCE=$(cat "$STATE/instance" 2>/dev/null || true)" "$@" &
+    local client=$! rc=0
+    echo "$client" >>"$STATE/clients"
+    wait "$client" || rc=$?
+    if [ -f "$STATE/clients" ]; then
+        awk -v p="$client" '$1 != p' "$STATE/clients" >"$STATE/clients.tmp" || true
+        mv "$STATE/clients.tmp" "$STATE/clients"
+    fi
+    touch_used
+    return "$rc"
 }
 
 cmd_shot() {
@@ -219,23 +420,25 @@ cmd_fakein() {
     local bin=${NEST_FAKEINPUT:-}
     [ -n "$bin" ] || bin=$(command -v fakeinput || true)
     [ -n "$bin" ] || { echo "set NEST_FAKEINPUT to a built kwin-canvas tools/fakeinput" >&2; return 1; }
-    env "${NEST_ENV[@]}" "$bin" --display "$SOCKET"
+    env "${NEST_ENV[@]}" "ULTRABOLIC_NEST_INSTANCE=$(cat "$STATE/instance" 2>/dev/null || true)" \
+        "$bin" --display "$SOCKET"
 }
 
 case "${1:-}" in
 up) up ;;
 down) down ;;
+reap) reap 1 ;;
 run) shift; cmd_run "$@" ;;
-shot) shift; cmd_shot "${1:-$STATE/shot.png}" ;;
-state) cmd_state ;;
-reload) cmd_reload ;;
-on) cmd_on ;;
-off) cmd_off ;;
-script) shift; cmd_script "$@" ;;
-fakein) cmd_fakein ;;
+shot) shift; touch_used; cmd_shot "${1:-$STATE/shot.png}" ;;
+state) touch_used; cmd_state ;;
+reload) touch_used; cmd_reload ;;
+on) touch_used; cmd_on ;;
+off) touch_used; cmd_off ;;
+script) shift; touch_used; cmd_script "$@" ;;
+fakein) touch_used; cmd_fakein ;;
 log) tail -n "${2:-80}" "$LOG" ;;
 *)
-    sed -n '2,25p' "$0"
+    sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'
     exit 1
     ;;
 esac

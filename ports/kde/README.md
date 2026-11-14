@@ -188,11 +188,19 @@ ports/kde/dev/nest.sh shot /tmp/ultrabolic-nest.png
 ports/kde/dev/nest.sh state
 ports/kde/dev/nest.sh log
 ports/kde/dev/nest.sh down
+ports/kde/dev/nest.sh reap      # stop every nest on this machine
 ```
 
 `dev/nest.sh` keeps the compositor, its bus, config, cache and plugin path under
 `${XDG_RUNTIME_DIR:-/tmp}/ultrabolic-nest`. It builds into
 `build-kde` unless `ULTRABOLIC_BUILD` is set.
+
+A nest stops itself when no command and no client has used it for
+`NEST_IDLE_TIMEOUT` seconds (default 1800) or when it is older than
+`NEST_MAX_LIFETIME` seconds (default 7200); set either to 0 to disable that
+limit. `up` reaps nests that are already past a limit, and `reap` stops all of
+them, so a forgotten nest does not keep a compositor, a D-Bus bus and its
+activated services running.
 
 If `kwin_wayland` cannot start because the installed KWin was built against a
 newer libcrypto than the system provides, unpack a matching openssl package into
