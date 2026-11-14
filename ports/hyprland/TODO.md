@@ -370,8 +370,9 @@ below are open.
 - [ ] **Table-driven config.** One descriptor list for native registration,
       native read, TOML parse, validation and defaults. Add the missing native
       `widget_enabled` key.
-- [ ] **One hit-test predicate.** The floating walk, tiled walk, popup owner
-      and `hittest` still repeat the candidate guards.
+- [x] **One hit-test predicate.** `interactiveCandidate()` owns the mapped,
+      input, hidden, focus, override-redirect and modal guards used by the
+      popup-owner, floating and tiled walks.
 - [x] **Hook-install table.** One template installs all twelve hooks, retries
       every matching symbol, and separates required from optional. A failed
       required hook now raises a notification instead of only logging while

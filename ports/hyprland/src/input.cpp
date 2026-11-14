@@ -171,6 +171,23 @@ namespace ultrabolic {
             return scaledFieldBox(box, scale).containsPoint(pos);
         }
 
+        bool interactiveCandidate(PHLWINDOW window, PHLWINDOW ignore = nullptr) {
+            if (!window || window == ignore || !window->mapped() || !window->acceptsInput() || window->isHidden())
+                return false;
+
+            // X11 override-redirect windows (menus, tooltips) can be click
+            // targets without accepting focus. Keep them hittable while they
+            // are floating, as CViewHitTester does.
+            const bool KEEP_OVERRIDE_REDIRECT = window->isFloating() && window->backend().traits().overrideRedirect;
+            if (!KEEP_OVERRIDE_REDIRECT && (window->shouldntFocus() || window->m_ruleApplicator->noFocus().valueOrDefault()))
+                return false;
+
+            if (!window->backend().isX11() && window->backend().traits().hasModalChild)
+                return false;
+
+            return window->m_workspace && window->m_workspace->visible();
+        }
+
         // Tiled popups are replayed above the floating pass, so the window
         // owning a popup under the pointer owns the click even when a floating
         // window's real box is hit first.
@@ -188,15 +205,11 @@ namespace ultrabolic {
             const auto& WINDOWS = Desktop::windowState()->windows();
             for (auto it = WINDOWS.rbegin(); it != WINDOWS.rend(); ++it) {
                 const auto WINDOW = *it;
-                if (!WINDOW || WINDOW->isFloating() || !WINDOW->mapped() || !WINDOW->acceptsInput() || WINDOW->isHidden())
+                if (!interactiveCandidate(WINDOW) || WINDOW->isFloating())
                     continue;
                 if (WINDOW->m_workspace != WORKSPACE)
                     continue;
                 if (MONITOR && WINDOW->m_monitor.lock() != MONITOR)
-                    continue;
-                if (WINDOW->shouldntFocus() || WINDOW->m_ruleApplicator->noFocus().valueOrDefault())
-                    continue;
-                if (!WINDOW->backend().isX11() && WINDOW->backend().traits().hasModalChild)
                     continue;
                 if (WINDOW->hasPopupAt(pos))
                     return WINDOW;
@@ -361,16 +374,7 @@ namespace ultrabolic {
             while (it != WINDOWS.begin()) {
                 --it;
                 const auto CANDIDATE = *it;
-                if (!CANDIDATE || CANDIDATE == ignore || !CANDIDATE->mapped() || !CANDIDATE->acceptsInput() || CANDIDATE->isHidden())
-                    continue;
-                if ((CANDIDATE->shouldntFocus() || CANDIDATE->m_ruleApplicator->noFocus().valueOrDefault()) && !CANDIDATE->backend().traits().overrideRedirect)
-                    continue;
-                // Same modal blocking as CViewHitTester::windowAt(): a parent
-                // shadowed by a modal child is not interactive and must not be
-                // returned just because it is below a dead area.
-                if (!CANDIDATE->backend().isX11() && CANDIDATE->backend().traits().hasModalChild)
-                    continue;
-                if (!CANDIDATE->m_workspace || !CANDIDATE->m_workspace->visible())
+                if (!interactiveCandidate(CANDIDATE, ignore))
                     continue;
 
                 if (!CANDIDATE->isFloating()) {
@@ -399,17 +403,11 @@ namespace ultrabolic {
                 const auto  HIT_MONITOR   = window->m_monitor.lock();
                 for (auto it = WINDOWS.rbegin(); it != WINDOWS.rend(); ++it) {
                     const auto CANDIDATE = *it;
-                    if (!CANDIDATE || CANDIDATE == ignore || !CANDIDATE->mapped() || !CANDIDATE->acceptsInput() || CANDIDATE->isHidden())
-                        continue;
-                    if (CANDIDATE->isFloating())
+                    if (!interactiveCandidate(CANDIDATE, ignore) || CANDIDATE->isFloating())
                         continue;
                     if (!HIT_WORKSPACE || CANDIDATE->m_workspace != HIT_WORKSPACE)
                         continue;
                     if (HIT_MONITOR && CANDIDATE->m_monitor.lock() != HIT_MONITOR)
-                        continue;
-                    if (CANDIDATE->shouldntFocus() || CANDIDATE->m_ruleApplicator->noFocus().valueOrDefault())
-                        continue;
-                    if (!CANDIDATE->backend().isX11() && CANDIDATE->backend().traits().hasModalChild)
                         continue;
                     if (!CANDIDATE->layoutBox().containsPoint(pos))
                         continue;
