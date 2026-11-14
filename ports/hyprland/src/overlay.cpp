@@ -218,7 +218,7 @@ namespace ultrabolic {
         // in both, so its extremes are at the corners.
         CBox highlightBand(PHLMONITOR mon, int kc, int span) {
             const double sMin      = minScale(mon->m_size.x);
-            const double sMax      = maxScale(mon->m_size.x);
+            const double sMax      = 1.0;
             const double minK      = kc - span;
             const double maxK      = kc + span;
             const double centre    = mon->m_size.y / 2.0;

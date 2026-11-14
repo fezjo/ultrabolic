@@ -178,10 +178,7 @@ namespace ultrabolic {
         }
 
         CBox drawnBox(PHLWINDOW window) {
-            const CBox FIELD = windowFieldBox(window);
-            const double SCALE = windowScale(window);
-            return CBox{FIELD.x + (1.0 - SCALE) * FIELD.w / 2.0, FIELD.y + (1.0 - SCALE) * FIELD.h / 2.0, FIELD.w * SCALE,
-                        FIELD.h * SCALE};
+            return scaledFieldBox(windowFieldBox(window), windowScale(window));
         }
 
         bool atStashEdge(PHLWINDOW window, PHLMONITOR monitor, bool& atLeft, bool& atRight) {
@@ -204,37 +201,6 @@ namespace ultrabolic {
             // still be on the monitor.
             const bool ON_MONITOR = LOCAL_RIGHT > 0.0 && LOCAL_LEFT < monitor->m_size.x;
             return (atLeft || atRight) && ON_MONITOR;
-        }
-
-        // The smallest scale this particular window can reach while its drawn
-        // outer edge is pinned to the usable stash edge. For a wide window the
-        // centre stays well inside the stash, so this equilibrium is above the
-        // global edge_scale. The switch must wait for this value, not just for
-        // "touching the side".
-        double minimumScaleAtEdge(PHLWINDOW window, PHLMONITOR monitor, bool atRight) {
-            if (!window || !monitor)
-                return 1.0;
-
-            const CBox FIELD = windowFieldBox(window);
-            if (FIELD.w <= 0.5)
-                return 1.0;
-
-            const SUsableEdges EDGES = horizontalUsable(monitor);
-            const double EDGE = atRight ? EDGES.right : EDGES.left;
-            double       scale = math::minScale(g_cfg.shape, monitor->m_size.x);
-
-            for (int iteration = 0; iteration < 24; ++iteration) {
-                const double CENTRE = atRight ? EDGE - FIELD.w * scale / 2.0 : EDGE + FIELD.w * scale / 2.0;
-                const double NEXT = math::effectiveScaleAt(g_cfg.shape, CENTRE, monitor->m_size.x, FIELD.w, EDGES.left, EDGES.right,
-                                                          EDGES.clampLeft, EDGES.clampRight);
-                if (std::abs(NEXT - scale) < 1e-4) {
-                    scale = NEXT;
-                    break;
-                }
-                scale = NEXT;
-            }
-
-            return scale;
         }
 
         double detachDistance(PHLMONITOR monitor, bool atRight) {
@@ -423,7 +389,9 @@ namespace ultrabolic {
             }
 
             const bool AT_RIGHT = atRight;
-            const double MIN_SCALE = minimumScaleAtEdge(window, monitor, AT_RIGHT);
+            // The fit cap pins the drawn outer edge to the usable edge, so the
+            // smallest reachable scale at the stash edge is the global minimum.
+            const double MIN_SCALE = math::minScale(g_cfg.shape, monitor->m_size.x);
             const double PUSH = AT_RIGHT ? pushX : -pushX;
             const double REQUIRED_PUSH = std::max(1.0, monitor->m_size.x * g_cfg.widgetPushFraction);
 
@@ -537,6 +505,7 @@ namespace ultrabolic {
                     g_layoutManager->dragController()->dragEnd();
             }
 
+            const bool AT_RIGHT = pending.atRight;
             g_pending.reset();
 
             if (g_pHyprRenderer) {
@@ -544,8 +513,7 @@ namespace ultrabolic {
                 g_pHyprRenderer->damageWindow(widget);
             }
 
-            dbg(std::format("widget: up original={} widget={:x} atRight={}", ORIGINAL->metadata().appID(), reinterpret_cast<uintptr_t>(widget.get()),
-                            pending.atRight));
+            dbg(std::format("widget: up original={} widget={:x} atRight={}", ORIGINAL->metadata().appID(), reinterpret_cast<uintptr_t>(widget.get()), AT_RIGHT));
         }
 
         bool widgetLeavingStash(PHLWINDOW widget, PHLMONITOR monitor, double margin) {
@@ -881,11 +849,18 @@ namespace ultrabolic {
                             targetH = std::max(targetH, static_cast<int>(std::ceil(MIN->y)));
                         }
                     }
-                    const Vector2D SIZE = WIDGET->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-                    // The client's minimum is a content size; the frame can be a
-                    // few pixels larger. A small tolerance prevents a resize
-                    // loop while still normalising the initial oversized map.
-                    const bool SIZE_MISMATCH = std::abs(SIZE.x - targetW) > 16.0 || std::abs(SIZE.y - targetH) > 16.0;
+                    if (const auto MAX = WIDGET->maxSize()) {
+                        if (MAX->x > 0)
+                            targetW = std::min(targetW, static_cast<int>(std::floor(MAX->x)));
+                        if (MAX->y > 0)
+                            targetH = std::min(targetH, static_cast<int>(std::floor(MAX->y)));
+                    }
+                    // Compare against the box pinWidget writes for an ungrouped
+                    // card. Comparing the content size with a wide tolerance
+                    // ignored small rule changes and left cards grown after a
+                    // small hover.
+                    const CBox LAYOUT = WIDGET->layoutBox();
+                    const bool SIZE_MISMATCH = std::abs(LAYOUT.w - targetW) > 2.0 || std::abs(LAYOUT.h - targetH) > 2.0;
 
                     // A client-side resize can keep the centre instead of the
                     // outer edge. Re-pin whenever the real frame no longer sits
@@ -894,7 +869,6 @@ namespace ultrabolic {
                     if (const auto MONITOR = WIDGET->m_monitor.lock()) {
                         const SUsableEdges EDGES = horizontalUsable(MONITOR);
                         const double EDGE = MONITOR->m_position.x + (slot.atRight ? EDGES.right : EDGES.left);
-                        const CBox LAYOUT = WIDGET->layoutBox();
                         const double OUTER = slot.atRight ? LAYOUT.x + LAYOUT.w : LAYOUT.x;
                         offEdge = std::abs(OUTER - EDGE) > 2.0;
                     }
@@ -912,7 +886,11 @@ namespace ultrabolic {
                 continue;
             }
 
-            if (ORIGINAL_ALIVE)
+            // The original can stop being floating/fullscreen-safe while the
+            // card is shown. It is still hidden, so clear the flag even when it
+            // is not currently mapped; otherwise a later remap stays hidden
+            // with no slot left to restore it.
+            if (ORIGINAL)
                 ORIGINAL->setHidden(false);
             closeWidgetFor(slot);
             std::erase_if(g_slots, [&slot](const SSlot& entry) { return &entry == &slot; });

@@ -38,4 +38,10 @@ namespace ultrabolic {
         return box;
     }
 
+    // Centre-anchored scaling of a field box. This is the single definition of
+    // the drawn box used by rendering, hit testing, drag and widgets.
+    inline CBox scaledFieldBox(const CBox& field, double scale) {
+        return CBox{field.x + (1.0 - scale) * field.w / 2.0, field.y + (1.0 - scale) * field.h / 2.0, field.w * scale, field.h * scale};
+    }
+
 }

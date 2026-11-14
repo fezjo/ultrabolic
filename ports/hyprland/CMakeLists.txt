@@ -19,6 +19,8 @@ if(NOT HYPRLAND_FOUND)
     endif()
 endif()
 
+add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+
 add_library(ultrabolic SHARED
     src/main.cpp
     src/config.cpp
@@ -31,10 +33,12 @@ add_library(ultrabolic SHARED
     src/widgets.cpp
 )
 
-target_include_directories(ultrabolic PRIVATE
-    ${HYPRLAND_SRC}
-    ${HYPRLAND_SRC}/..
-)
+if(NOT HYPRLAND_FOUND)
+    target_include_directories(ultrabolic PRIVATE
+        ${HYPRLAND_SRC}
+        ${HYPRLAND_SRC}/..
+    )
+endif()
 
 target_link_libraries(ultrabolic PRIVATE PkgConfig::DEPS)
 if(HYPRLAND_FOUND)
@@ -52,5 +56,3 @@ if(BUILD_TESTING)
     target_include_directories(ultrabolic-math-tests PRIVATE src)
     add_test(NAME ultrabolic-math COMMAND ultrabolic-math-tests)
 endif()
-
-add_compile_options(-Wall -Wextra -Wno-unused-parameter)

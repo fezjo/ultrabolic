@@ -708,6 +708,26 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
             stderr=subprocess.DEVNULL,
         )
 
+    def release_super(self):
+        env = self.env()
+        env["WAYLAND_DISPLAY"] = str(self.wayland)
+        subprocess.run(["wtype", "-m", "logo"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+
+    def stop_super(self, proc):
+        """Stop the held-modifier process and release Super explicitly.
+
+        Relying on wtype's exit cleanup is fragile when the process is killed.
+        An explicit release makes the modifier state deterministic instead of
+        letting it depend on how the previous test ended.
+        """
+        if proc:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                proc.kill()
+        self.release_super()
+
     def poke_clients(self, settle=True):
         for proc in self.processes:
             if proc.poll() is None:
@@ -845,7 +865,7 @@ def find_window_box(image: Image.Image, background=TEST_BG, threshold=45, exclud
     if best[1] is None:
         return None
 
-    width, y_probe, x0 = best
+    width, y_probe, _ = best
     # Which rows contain a run of at least 80% of the maximum? That is the
     # window; grid lines never get close.
     rows = []

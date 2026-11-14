@@ -60,13 +60,6 @@ namespace ultrabolic::math {
         return std::min(1.0, std::clamp(shape.edge, 0.02, 1.0));
     }
 
-    inline double maxScale(const SShape& shape, double width) {
-        const SBands B = bands(shape, width);
-        if (B.left <= 0 && B.right <= 0)
-            return 1.0;
-        return std::max(1.0, std::clamp(shape.edge, 0.02, 1.0));
-    }
-
     // Field scale with the outer-edge fit cap. The drawn field box has width
     // `fieldWidth` and is centred on `centreX`. If it would cross a clamped
     // usable edge, shrink until that outer edge is pinned to the bound. The cap

@@ -143,10 +143,12 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                         ultrabolic::reloadAll();
                         out = std::format("ultrabolic: {}", ultrabolic::describeConfig());
                     } else if (ACTION == "config") {
-                        ultrabolic::refreshConfig();
+                        if (ultrabolic::configFileChanged())
+                            ultrabolic::reloadAll();
                         out = std::format("ultrabolic: {}", ultrabolic::describeConfig());
                     } else {
-                        ultrabolic::refreshConfig();
+                        if (ultrabolic::configFileChanged())
+                            ultrabolic::reloadAll();
                         out = ultrabolic::statusText(request.command);
                     }
                 }
@@ -194,6 +196,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     });
 
     ultrabolic::g_windowDestroyListener = Event::bus()->m_events.window.destroy.listen([](PHLWINDOWREF window) {
+        ultrabolic::forgetWindowScaleOverride(window.get());
         if (!ultrabolic::g_unloading)
             ultrabolic::widgetsWindowDestroyed(window.get());
     });

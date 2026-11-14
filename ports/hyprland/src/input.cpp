@@ -168,8 +168,7 @@ namespace ultrabolic {
                 return true;
 
             const CBox     box    = windowFieldBox(window);
-            const Vector2D centre = box.middle();
-            return CBox{centre.x - box.w * scale / 2.0, centre.y - box.h * scale / 2.0, box.w * scale, box.h * scale}.containsPoint(pos);
+            return scaledFieldBox(box, scale).containsPoint(pos);
         }
 
         // Tiled popups are replayed above the floating pass, so the window
@@ -364,7 +363,7 @@ namespace ultrabolic {
                 const auto CANDIDATE = *it;
                 if (!CANDIDATE || CANDIDATE == ignore || !CANDIDATE->mapped() || !CANDIDATE->acceptsInput() || CANDIDATE->isHidden())
                     continue;
-                if (CANDIDATE->m_ruleApplicator->noFocus().valueOrDefault())
+                if ((CANDIDATE->shouldntFocus() || CANDIDATE->m_ruleApplicator->noFocus().valueOrDefault()) && !CANDIDATE->backend().traits().overrideRedirect)
                     continue;
                 // Same modal blocking as CViewHitTester::windowAt(): a parent
                 // shadowed by a modal child is not interactive and must not be
@@ -566,12 +565,8 @@ namespace ultrabolic {
             const CBox     box   = windowFieldBox(window);
             const Vector2D mouse = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
             const double   scale = windowScale(window);
-            if (scale <= 0.001) {
-                g_dragGrab = {};
-                return;
-            }
 
-            const Vector2D drawnTopLeft = box.pos() + box.size() * (1.0 - scale) / 2.0;
+            const Vector2D drawnTopLeft = scaledFieldBox(box, scale).pos();
             g_dragGrab = {.window  = window,
                           .hotspot = (mouse - drawnTopLeft) * (1.0 / scale),
                           .scale   = scale,
@@ -579,14 +574,7 @@ namespace ultrabolic {
         }
 
         CBox drawnFieldBox(PHLWINDOW window) {
-            const CBox   field = windowFieldBox(window);
-            const double scale = windowScale(window);
-            CBox         out   = field;
-            out.x += (1.0 - scale) * field.w / 2.0;
-            out.y += (1.0 - scale) * field.h / 2.0;
-            out.w = field.w * scale;
-            out.h = field.h * scale;
-            return out;
+            return scaledFieldBox(windowFieldBox(window), windowScale(window));
         }
 
         constexpr double DRAWN_GRAB_AREA = 12.0;
@@ -766,9 +754,9 @@ namespace ultrabolic {
                         }
 
                         const Vector2D centre = drawn.middle();
-                        const double   scale  = scaleAt(centre.x - MONITOR->m_position.x, MONITOR->m_size.x);
-                        const double   realW  = drawn.w / scale;
-                        const double   realH  = drawn.h / scale;
+                        const double scale = currentScale;
+                        const double realW = drawn.w / scale;
+                        const double realH = drawn.h / scale;
                         const Vector2D realPos = {centre.x - realW / 2.0, centre.y - realH / 2.0};
 
                         TARGET->setPositionGlobal(CBox{realPos.x, realPos.y, realW, realH});
@@ -799,6 +787,9 @@ namespace ultrabolic {
             Vector2D desired = pos;
             Vector2D fieldOffset{};
             Vector2D extent{};
+            // Widgets render at 1:1, so a field solve here would move the card
+            // by (1 - s) times the off-centre grab distance.
+            const bool WIDGET = widgetsIsWidget(WINDOW);
             if (const auto MONITOR = WINDOW->m_monitor.lock()) {
                 const CBox box = windowFieldBox(WINDOW);
                 // Add this to a field-box top-left to get the window position.
@@ -813,12 +804,11 @@ namespace ultrabolic {
                 // point at a different branch/root and make the first pixel
                 // jump; subsequent motions then look fine.
                 const double previous = g_dragGrab.scale;
-                const double scale    = solveFieldScale(mousePos.x, a, MONITOR, previous, extent.x);
-                g_dragGrab.scale      = scale;
-
-
-                setWindowScaleOverride(WINDOW, scale);
-
+                const double scale    = WIDGET ? 1.0 : solveFieldScale(mousePos.x, a, MONITOR, previous, extent.x);
+                if (!WIDGET) {
+                    g_dragGrab.scale = scale;
+                    setWindowScaleOverride(WINDOW, scale);
+                }
                 const Vector2D topLeft = mousePos - g_dragGrab.hotspot * scale - extent * (1.0 - scale) / 2.0;
                 desired                = topLeft + fieldOffset;
             }
@@ -829,7 +819,7 @@ namespace ultrabolic {
             // written. Clamping at a screen edge moves the centre, which changes
             // the field scale; leaving the pre-clamp override would make the
             // window grow at release.
-            if (extent.x > 0) {
+            if (!WIDGET && extent.x > 0) {
                 const auto MONITOR = WINDOW->m_monitor.lock();
                 if (!MONITOR)
                     return;
@@ -840,6 +830,7 @@ namespace ultrabolic {
                     math::effectiveScaleAt(g_cfg.shape, centre.x - MONITOR->m_position.x, MONITOR->m_size.x, extent.x, EDGES.left, EDGES.right, EDGES.clampLeft, EDGES.clampRight);
                 if (std::abs(finalScale - windowScale(WINDOW)) > 1e-4)
                     setWindowScaleOverride(WINDOW, finalScale);
+                g_dragGrab.scale = windowScale(WINDOW);
             }
 
             // Positive when the unclamped drag asks to go further right than
@@ -878,7 +869,7 @@ namespace ultrabolic {
 
             const CBox   FIELD   = windowFieldBox(w);
             const double S       = windowScale(w);
-            const CBox   DRAWN   = {FIELD.x + (1.0 - S) * FIELD.w / 2.0, FIELD.y + (1.0 - S) * FIELD.h / 2.0, FIELD.w * S, FIELD.h * S};
+            const CBox   DRAWN   = scaledFieldBox(FIELD, S);
             const CBox   UNIFIED = w->getWindowBoxUnified(PROPS);
             const CBox   GEOM    = w->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 

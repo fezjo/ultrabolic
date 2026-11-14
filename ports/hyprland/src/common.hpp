@@ -71,11 +71,9 @@ namespace ultrabolic {
         Error,
     };
 
-    double  exponent(double u);
     SBands  bandsPx(double width);
     double  scaleAt(double x, double width);
     double  minScale(double width);
-    double  maxScale(double width);
 
     // Usable horizontal edges for a monitor (monitor-local logical pixels).
     // Composes static/user reservations and layer-shell exclusive zones, minus
@@ -93,6 +91,7 @@ namespace ultrabolic {
     double windowScale(PHLWINDOW window);
     void   setWindowScaleOverride(PHLWINDOW window, double scale);
     void   clearWindowScaleOverride(PHLWINDOW window);
+    void   forgetWindowScaleOverride(Desktop::View::CWindow* window);
     void   clearWindowScaleOverrides();
 
     void dbg(const std::string& line);

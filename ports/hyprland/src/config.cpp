@@ -216,11 +216,6 @@ namespace ultrabolic {
         next.widgetPushFraction   = std::clamp(next.widgetPushFraction, 0.0, 1.0);
         next.widgetDwellMs        = std::clamp(next.widgetDwellMs, 0, 5000);
 
-        // The colour alpha fields are descriptive; the renderer uses the
-        // separate alpha knobs.
-        next.gridColor.a      = next.gridAlpha;
-        next.highlightColor.a = next.highlightAlpha;
-
         g_cfg = next;
     }
 

@@ -146,12 +146,7 @@ namespace ultrabolic {
             CBox field = windowFieldBox(W);
             field.translate(currentBox.pos() - W->getFullWindowBoundingBox().pos());
 
-            CBox out = field;
-            out.x += (1.0 - S) * field.w / 2.0;
-            out.y += (1.0 - S) * field.h / 2.0;
-            out.w = field.w * S;
-            out.h = field.h * S;
-            return out;
+            return scaledFieldBox(field, S);
         }
 
         // The source canvas must contain only the field box, not the popup

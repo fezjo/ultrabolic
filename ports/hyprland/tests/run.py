@@ -51,6 +51,10 @@ from harness import (
 ARTIFACTS = Path("/tmp/ubt/artifacts")
 
 
+class SkipTest(Exception):
+    pass
+
+
 def run(command, cwd=None):
     print("+", " ".join(str(c) for c in command))
     subprocess.run(command, cwd=cwd, check=True)
@@ -352,7 +356,7 @@ class LiveTests:
             # Dwell negative: reach the edge and release immediately. The
             # window was pushed, but the dwell did not elapse, so it must stay a
             # window.
-            client, scale, box = self._drawn_box(address)
+            _client, _scale, box = self._drawn_box(address)
             grab_x = box[0] + box[2] / 2.0
             grab_y = box[1] + box[3] / 2.0
             super_proc = self.session.hold_super(9000)
@@ -363,11 +367,7 @@ class LiveTests:
                 f"move {logical_w - 4:.0f} {grab_y:.0f}",
                 "release 272",
             )
-            super_proc.terminate()
-            try:
-                super_proc.wait(timeout=2)
-            except Exception:
-                super_proc.kill()
+            self.session.stop_super(super_proc)
             self.settle(0.5)
             assert widget_gone(), "edge release without the dwell switched to a widget"
 
@@ -382,15 +382,19 @@ class LiveTests:
             self._restore_client(address)
             self.session.close_client(other)
 
+    def ensure_setup(self):
+        if self.shape is None:
+            self.shape = parse_shape(self.config_line())
+            self.monitor_width = self.session.logical_size()[0]
+
     def test_config(self):
+        self.ensure_setup()
         line = self.config_line()
         assert "bands=0.000/0.667/0.333" in line, line
         assert "edge=0.111" in line, line
         assert "grid=2" in line, line
         assert "tiled=full" in line, line
         assert "config=defaults" in line, line
-        self.shape = parse_shape(line)
-        self.monitor_width = self.session.logical_size()[0]
 
     def test_scale_and_no_reflow(self):
         self.ensure_client()
@@ -505,7 +509,8 @@ class LiveTests:
                 i += 1
 
         # Only the focus band has exactly CELL spacing.
-        focus_end = logical_w * 2.0 / 3.0 * pixel_scale
+        left_band, center_band, _ = bands(self.shape, logical_w)
+        focus_end = (left_band + center_band) * pixel_scale
         focus = [p for p in peaks if 10 * pixel_scale < p < focus_end - 10 * pixel_scale]
         assert len(focus) >= 3, f"not enough vertical grid lines in the focus band: {peaks}"
         spacings = [b - a for a, b in zip(focus, focus[1:])]
@@ -518,22 +523,77 @@ class LiveTests:
     def test_off_restores(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 200, 200, 400, 300)
+        self.session.place(address, 850, 200, 400, 300)
         self.settle()
-        region = "0,520 400x150"
+        client = self.window(address)
+        scale = self.field(address)
+        assert scale < 0.9, f"test setup: client is not scaled (field={scale})"
+        logical_w, _ = self.session.logical_size()
 
-        def grid_count():
-            self.session.pump(rounds=6)
-            image, _ = self.screenshot("off-grid")
+        def grid_count(image):
             return count_colour(image, (255, 26, 255), tolerance=2) + count_colour(image, (255, 3, 255), tolerance=2)
 
-        assert grid_count() > 100, "grid missing before off"
+        image, _ = self.screenshot("off-grid")
+        pixel_scale = image.width / logical_w
+        assert grid_count(image) > 100, "grid missing before off"
+        expect_box_close(
+            find_window_box(image),
+            self.expected_content_box(client, scale, pixel_scale),
+            5.0,
+            "scaled box before off",
+        )
+
         self.session.ultrabolic("off")
         self.settle(0.4)
-        assert grid_count() < 10, "grid remains after off"
+
+        def off_state(img):
+            box = find_window_box(img)
+            return box if box is not None and grid_count(img) < 10 and all(
+                abs(a - b) <= 5.0
+                for a, b in zip(
+                    box,
+                    (
+                        client["at"][0] * pixel_scale,
+                        client["at"][1] * pixel_scale,
+                        client["size"][0] * pixel_scale,
+                        client["size"][1] * pixel_scale,
+                    ),
+                )
+            ) else None
+
+        off_image = self.capture_until("off", off_state)
+        assert grid_count(off_image) < 10, "grid remains after off"
+        expect_box_close(
+            find_window_box(off_image),
+            (
+                client["at"][0] * pixel_scale,
+                client["at"][1] * pixel_scale,
+                client["size"][0] * pixel_scale,
+                client["size"][1] * pixel_scale,
+            ),
+            5.0,
+            "unscaled box after off",
+        )
+
         self.session.ultrabolic("on")
         self.settle(0.4)
-        assert grid_count() > 100, "grid missing after on"
+
+        def on_state(img):
+            box = find_window_box(img)
+            scale_now = self.field(address)
+            want = self.expected_content_box(self.window(address), scale_now, pixel_scale)
+            return box if box is not None and grid_count(img) > 100 and all(
+                abs(a - b) <= 5.0 for a, b in zip(box, want)
+            ) else None
+
+        on_image = self.capture_until("on-restored", on_state)
+        assert grid_count(on_image) > 100, "grid missing after on"
+        expect_box_close(
+            find_window_box(on_image),
+            self.expected_content_box(self.window(address), self.field(address), pixel_scale),
+            5.0,
+            "scaled box after on",
+        )
 
     def test_config_watch(self):
         self.ensure_client()
@@ -613,7 +673,6 @@ class LiveTests:
         before_field = self.field(address)
         before_client = self.window(address)
 
-        scale = self.field(address)
         x0, y0, w, h = before_box
         px = int(round(x0 + w * 0.25))
         py = int(round(y0 + h * 0.5))
@@ -741,8 +800,7 @@ class LiveTests:
         address = self.client["address"]
         logical_w, logical_h = self.session.logical_size()
         if logical_w < 1000:
-            print("  skipping: needs room for a tiled window and a floating overlap")
-            return
+            raise SkipTest("needs room for a tiled window and a floating overlap")
 
         # A tiled owner must fill the output for the pointer to land on it.
         self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
@@ -812,8 +870,7 @@ class LiveTests:
         address = self.client["address"]
         logical_w, logical_h = self.session.logical_size()
         if logical_w < 1000:
-            print("  skipping: needs room for a tiled window and a scaled floating window")
-            return
+            raise SkipTest("needs room for a tiled window and a scaled floating window")
 
         # The tiled owner fills the output.
         self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
@@ -828,8 +885,7 @@ class LiveTests:
 
         left_band, center_band, right_band = bands(self.shape, logical_w)
         if right_band < 120:
-            print("  skipping: no right stash band")
-            return
+            raise SkipTest("no right stash band")
 
         # Just inside the right stash: scaled, but large enough that the menu
         # overlap exists at any output size.
@@ -1222,11 +1278,7 @@ class LiveTests:
         super_proc = self.session.hold_super(2000)
         time.sleep(0.3)
         self.session.pointer(f"move {px} {py}", "press 272", "release 272")
-        super_proc.terminate()
-        try:
-            super_proc.wait(timeout=2)
-        except Exception:
-            super_proc.kill()
+        self.session.stop_super(super_proc)
         self.settle(0.5)
 
         after = self.window(address)
@@ -1279,11 +1331,7 @@ class LiveTests:
                 expect_box_close(mid_box, mid_expected, 6.0, "fast drag size while held")
 
                 self.session.pointer("release 272")
-                super_proc.terminate()
-                try:
-                    super_proc.wait(timeout=2)
-                except Exception:
-                    super_proc.kill()
+                self.session.stop_super(super_proc)
                 self.settle(0.9)
 
                 after_image, _ = self.screenshot("fastdrag-after-release")
@@ -1292,11 +1340,7 @@ class LiveTests:
                 break
 
             self.session.pointer("release 272")
-            super_proc.terminate()
-            try:
-                super_proc.wait(timeout=2)
-            except Exception:
-                super_proc.kill()
+            self.session.stop_super(super_proc)
             self.settle(0.9)
             # The keybind may not have registered before the press; put the
             # window back and retry the whole gesture once.
@@ -1310,6 +1354,115 @@ class LiveTests:
         image, _ = self.screenshot("fastdrag-after")
         found = find_box(image)
         expect_box_close(found, expected, 6.0, "fast drag settled box")
+
+    def test_drag_row_highlight(self):
+        """A move drag highlights lattice rows across the width; a resize does not."""
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, logical_h = self.session.logical_size()
+        _left_band, _center_band, right_band = bands(self.shape, logical_w)
+        if right_band < 250:
+            raise SkipTest("no right stash band wide enough for the row highlight")
+        win_w, win_h = 400, 300
+        win_x = min(760, max(0, logical_w - win_w))
+        win_y = min(200, max(0, logical_h - win_h))
+
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        highlight_hex = "#ff0080"
+        highlight_alpha = 1.0
+        config_path.write_text(
+            "[grid]\n"
+            f'highlight_color = "{highlight_hex}"\n'
+            f"highlight_alpha = {highlight_alpha}\n"
+            "highlight_thickness = 4.0\n"
+        )
+        expected = tuple(
+            round(int(highlight_hex[index:index + 2], 16) * highlight_alpha + background * (1.0 - highlight_alpha))
+            for index, background in zip((1, 3, 5), TEST_BG)
+        )
+
+        def highlight_pixels(image):
+            return count_colour(image, expected, tolerance=2)
+
+        def count_outside(image, box, pixel_scale, margin=4):
+            left = int(max(0, round(box[0] * pixel_scale) - margin))
+            right = int(min(image.width, round((box[0] + box[2]) * pixel_scale) + margin))
+            return (
+                highlight_pixels(image.crop((0, 0, left, image.height))),
+                highlight_pixels(image.crop((right, 0, image.width, image.height))),
+            )
+
+        try:
+            self._wait_for_config("grid=2")
+            self.settle(0.3)
+            self.session.place(address, win_x, win_y, win_w, win_h)
+            self.settle()
+            client = self.window(address)
+            assert self.field(address) < 0.9, f"test setup: client is not scaled (field={self.field(address)})"
+
+            before, _ = self.screenshot("highlight-before")
+            assert highlight_pixels(before) < 10, f"highlight is shown before a drag ({highlight_pixels(before)} px)"
+            pixel_scale = before.width / logical_w
+
+            _client, _scale, box = self._drawn_box(address)
+            grab_x = box[0] + box[2] / 2.0
+            grab_y = box[1] + box[3] / 2.0
+
+            super_proc = self.session.hold_super(9000)
+            time.sleep(0.35)
+            commands = [f"move {grab_x:.0f} {grab_y:.0f}", "press 272"]
+            for i in range(1, 9):
+                commands.append(f"move {grab_x - 40.0 * i / 8:.0f} {grab_y:.0f}")
+            try:
+                self.session.pointer(*commands)
+                self.settle(0.4)
+                assert self.window(address)["at"] != client["at"], "test setup: move drag did not start"
+
+                held = self.capture_until("highlight-held", lambda image: highlight_pixels(image) > 500)
+                _client, held_scale, held_box = self._drawn_box(address)
+                pixel_scale = held.width / logical_w
+                left_count, right_count = count_outside(held, held_box, pixel_scale)
+                print(
+                    f"  highlight: total={highlight_pixels(held)} left={left_count} right={right_count} "
+                    f"scale={held_scale:.3f}"
+                )
+                assert highlight_pixels(held) > 500, "move drag drew no row highlight"
+                assert left_count > 100, f"highlight missing left of the dragged window ({left_count} px)"
+                assert right_count > 100, f"highlight missing right of the dragged window ({right_count} px)"
+            finally:
+                self.session.pointer("release 272")
+                self.session.stop_super(super_proc)
+                self.settle(0.7)
+
+            released, _ = self.screenshot("highlight-released")
+            assert highlight_pixels(released) < 10, f"highlight remains after release ({highlight_pixels(released)} px)"
+
+            self.session.place(address, win_x, win_y, win_w, win_h)
+            self.settle()
+            _client, _scale, box = self._drawn_box(address)
+            sx = box[0] + box[2] - 2
+            sy = box[1] + box[3] - 2
+            commands = [f"move {sx:.0f} {sy:.0f}", "press 272"]
+            for i in range(1, 9):
+                commands.append(f"move {sx + 40.0 * i / 8:.0f} {sy + 30.0 * i / 8:.0f}")
+            try:
+                self.session.pointer(*commands)
+                self.settle(0.4)
+                assert self.window(address)["size"] != client["size"], "test setup: resize drag did not start"
+                resized, _ = self.screenshot("highlight-resize")
+                assert highlight_pixels(resized) < 10, f"resize drag drew a row highlight ({highlight_pixels(resized)} px)"
+            finally:
+                self.session.pointer("release 272")
+                self.settle(0.4)
+        finally:
+            try:
+                self.session.pointer("release 272")
+            except Exception:
+                pass
+            config_path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            self._restore_client(address)
+            self.settle(0.3)
 
     def test_tiled_drag_keeps_geometry(self):
         """A tiled window dragged with Super must follow the pointer exactly.
@@ -1325,6 +1478,12 @@ class LiveTests:
         config_path = self.session.runtime.parent / "ultrabolic.toml"
         dx, dy = 120, 60
         try:
+            # The shared client is used by later tests. Park it outside the
+            # tiled window's centre: a floating window under the press point
+            # would take the drag and the tiled window would never float.
+            if self.client:
+                self.session.place(self.client["address"], 900, 40, 400, 300)
+                self.settle(0.3)
             wait_until(lambda: not self.window(address)["floating"], timeout=5, what="tiled test window")
 
             self.session.ultrabolic("off")
@@ -1339,6 +1498,7 @@ class LiveTests:
 
             config_path.write_text('[layout]\ntiled_scope = "focus"\n')
             self._wait_for_config("tiled=focus")
+            self.settle(0.6)
             focus_before, focus_held, focus_after = self._drag_tiled(address, dx, dy)
 
             cases = (
@@ -1393,9 +1553,8 @@ class LiveTests:
         return None
 
     def _wait_for_config(self, expected, timeout=4.0):
-        # A config write can change tiled_scope, which changes the monitor
-        # reservation. The `config` query only refreshes the values; `reload`
-        # also re-applies the reservation.
+        # `reload` applies the file and re-applies a reservation change;
+        # watching for the reported value alone does not prove the layout ran.
         self.session.ultrabolic("reload")
         deadline = time.monotonic() + timeout
         while expected not in self.config_line():
@@ -1433,11 +1592,7 @@ class LiveTests:
             return self.window(address), self.field(address)
         finally:
             self.session.pointer("release 272")
-            super_proc.terminate()
-            try:
-                super_proc.wait(timeout=2)
-            except Exception:
-                super_proc.kill()
+            self.session.stop_super(super_proc)
             self.settle(0.7)
 
     def test_tiled_scope_keeps_layers_at_the_edge(self):
@@ -1452,14 +1607,15 @@ class LiveTests:
             "\n[layout]\n"
             'tiled_scope = "focus"\n'
         )
-        self._wait_for_config("tiled=focus")
-
-        monitor = self.session.monitor()
-        width = monitor["width"]
-        band = width * 0.25
         namespace = "ubt-edge-bar"
-        layer = self.session.start_layer(namespace, edge="left", exclusive=32, width=40)
+        layer = None
         try:
+            self._wait_for_config("tiled=focus")
+
+            monitor = self.session.monitor()
+            width = monitor["width"]
+            band = width * 0.25
+            layer = self.session.start_layer(namespace, edge="left", exclusive=32, width=40)
             found = wait_until(lambda: self._find_layer(namespace), timeout=6, what="edge layer surface")
             assert found["x"] == monitor["x"], f"bar pushed off the edge: {found}"
             assert found["y"] == monitor["y"], f"bar not full-height: {found}"
@@ -1467,13 +1623,22 @@ class LiveTests:
 
             reserved = self.session.monitor()["reserved"]
             assert abs(reserved[0] - (band + 32)) <= 4, f"reserved={reserved}, band={band}, bar=32"
-        finally:
+
             self.session._terminate(layer)
+            layer = None
             wait_until(lambda: self._find_layer(namespace) is None, timeout=4, what="edge layer surface removal")
 
-        reserved = self.session.monitor()["reserved"]
-        assert abs(reserved[0] - band) <= 4, f"reservation not restored: {reserved}, band={band}"
-        config_path.unlink(missing_ok=True)
+            reserved = self.session.monitor()["reserved"]
+            assert abs(reserved[0] - band) <= 4, f"reservation not restored: {reserved}, band={band}"
+        finally:
+            if layer is not None:
+                self.session._terminate(layer)
+                try:
+                    wait_until(lambda: self._find_layer(namespace) is None, timeout=4, what="edge layer surface removal")
+                except Exception:
+                    pass
+            config_path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
 
     def test_clamp_stops_at_reserved_edge(self):
         """A sidebar with an exclusive zone moves the horizontal drag bound."""
@@ -1572,29 +1737,34 @@ class LiveTests:
         """Drag a tiled window through the normal Super+drag gesture."""
         client = self.window(address)
         assert client["floating"] is False, f"window must start tiled: {client}"
+        self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+        self.settle(0.2)
         before = (list(client["at"]), list(client["size"]))
         cx = client["at"][0] + client["size"][0] / 2.0
         cy = client["at"][1] + client["size"][1] / 2.0
 
-        super_proc = self.session.hold_super(8000)
-        time.sleep(0.35)
-        steps = 10
-        commands = [f"move {cx:.0f} {cy:.0f}", "press 272"]
-        for i in range(1, steps + 1):
-            commands.append(f"move {cx + dx * i / steps:.0f} {cy + dy * i / steps:.0f}")
-        try:
-            self.session.pointer(*commands)
-            self.settle(0.4)
-            held_client = self.window(address)
-            held = (list(held_client["at"]), list(held_client["size"]), held_client["floating"])
-        finally:
-            self.session.pointer("release 272")
-            super_proc.terminate()
+        # The Super keybind is injected through wtype. Under a loaded suite the
+        # modifier occasionally is not held when the press arrives, so the
+        # window never floats. A failed attempt moves nothing; retry the whole
+        # gesture instead of failing the geometry assertions.
+        for _attempt in range(3):
+            super_proc = self.session.hold_super(8000)
+            time.sleep(0.35)
+            steps = 10
+            commands = [f"move {cx:.0f} {cy:.0f}", "press 272"]
+            for i in range(1, steps + 1):
+                commands.append(f"move {cx + dx * i / steps:.0f} {cy + dy * i / steps:.0f}")
             try:
-                super_proc.wait(timeout=2)
-            except Exception:
-                super_proc.kill()
-            self.settle(0.6)
+                self.session.pointer(*commands)
+                self.settle(0.4)
+                held_client = self.window(address)
+                held = (list(held_client["at"]), list(held_client["size"]), held_client["floating"])
+            finally:
+                self.session.pointer("release 272")
+                self.session.stop_super(super_proc)
+                self.settle(0.6)
+            if held[2]:
+                break
 
         after = self.window(address)
         return before, held, (list(after["at"]), list(after["size"]), after["floating"])
@@ -1759,11 +1929,7 @@ class LiveTests:
                     over = -live_drawn[1]
             finally:
                 self.session.pointer("release 272")
-                super_proc.terminate()
-                try:
-                    super_proc.wait(timeout=2)
-                except Exception:
-                    super_proc.kill()
+                self.session.stop_super(super_proc)
                 self.settle(0.45)
 
             if over > 5.0:
@@ -1914,7 +2080,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-build", action="store_true", help="skip building client and plugin")
     parser.add_argument("--keep", action="store_true", help="keep the nested compositor/runtime for debugging")
-    parser.add_argument("--filter", default="", help="only run tests whose name contains this string")
+    parser.add_argument("--filter", default="", help="only run tests whose name contains one of these comma-separated strings")
     parser.add_argument("--transform", type=int, default=0, help="nested monitor transform (wl_output_transform)")
     parser.add_argument("--scale", default="1", help="nested monitor scale (e.g. 1 or 1.5)")
     args = parser.parse_args()
@@ -1943,6 +2109,7 @@ def main():
 
     session = HyprlandSession(keep=args.keep, transform=args.transform, scale=args.scale)
     failures = []
+    skips = []
     try:
         session.start()
         session.plugin_load(plugin_runtime)
@@ -1953,8 +2120,9 @@ def main():
         time.sleep(3.4)
 
         tests = LiveTests(session, plugin_runtime)
-        # Config parsing is required by every test; it is also a test.
-        tests.test_config()
+        # Config parsing is required by every test; the config case itself
+        # checks the default values once.
+        tests.ensure_setup()
         cases = [
             ("config", tests.test_config),
             ("scale", tests.test_scale_and_no_reflow),
@@ -1976,6 +2144,7 @@ def main():
             ("resize", tests.test_drawn_corner_resize),
             ("super-click", tests.test_super_click_no_jump),
             ("fast-drag", tests.test_fast_drag_settles),
+            ("drag-highlight", tests.test_drag_row_highlight),
             ("tiled-drag", tests.test_tiled_drag_keeps_geometry),
             ("widget-switch", tests.test_widget_switch),
             ("drag-clip", tests.test_drag_vertical_clip_keeps_uniform_scale),
@@ -1986,11 +2155,15 @@ def main():
             ("unload", tests.test_unload),
         ]
 
+        filters = [part.strip() for part in (args.filter or "").split(",") if part.strip()]
         for name, fn in cases:
-            if args.filter and args.filter not in name:
+            if filters and not any(part in name for part in filters):
                 continue
             try:
                 fn()
+            except SkipTest as exc:
+                skips.append((name, exc))
+                print(f"SKIP {name}: {exc}")
             except Exception as exc:  # noqa: BLE001 - report every failure
                 failures.append((name, exc))
                 print(f"FAIL {name}: {exc}")
@@ -2006,7 +2179,10 @@ def main():
     if failures:
         print(f"\n{len(failures)} test(s) failed")
         return 1
-    print("\nall live tests passed")
+    if skips:
+        print(f"\nall live tests passed ({len(skips)} skipped)")
+    else:
+        print("\nall live tests passed")
     return 0
 
 

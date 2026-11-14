@@ -12,6 +12,9 @@ mix a status report into a specification.
   damage, popup anchors, turning the field off.
 - [hyprland-input-spike.md](design/hyprland-input-spike.md) — why a plugin can
   drive input at all in Hyprland.
+- [porting-architecture.md](design/porting-architecture.md) — the architecture
+  every port should share, capability matrix, scenarios, gotchas and a
+  step-by-step checklist for a new compositor.
 
 ## Development (how to work)
 

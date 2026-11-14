@@ -314,3 +314,69 @@ below are open.
       removes its own output. Stale `UBT-*` outputs were removed from the live
       session. If a report says "goes to another workspace", check
       `hyprctl monitors` for a phantom output before touching drag code.
+
+## Architecture review pass
+
+- [x] **One drawn-box definition.** `scaledFieldBox()` in `window_box.hpp` is
+      used by render, hit test, pointer test, drag hotspot, widget pinning and
+      the `hittest` report. The five copies were identical; one helper keeps
+      them from drifting apart later.
+- [x] **Widget restore covers every exit.** The supervisor un-hides a mapped
+      original even when it stopped being floating or became fullscreen while
+      the card was shown. Previously that branch closed the card and erased the
+      slot while leaving the original hidden.
+- [x] **`finishLaunch` no longer reads a destroyed pending.** It copies
+      `atRight` before `g_pending.reset()`.
+- [x] **Widget drags stay at 1:1.** The move path skips the field solve and the
+      clamp reconciliation for cards. A centre grab hid the old bug; an
+      off-centre grab moved the card by `(1 - s) * offset`.
+- [x] **Resize uses the effective scale.** The drawn-to-real conversion uses
+      `windowScale()` like rendering, hit testing and the clamp, instead of the
+      uncapped field scale.
+- [x] **Drag solver seed follows the clamp.** After the post-clamp override is
+      set, `g_dragGrab.scale` is refreshed so the next motion does not start
+      from the pre-clamp root.
+- [x] **`minimumScaleAtEdge` deleted.** The fit cap pins the drawn outer edge
+      at the current scale, so the first iteration always returns `minScale`;
+      the 24-step loop was dead.
+- [x] **Status no longer consumes a pending reload.** `ultrabolic config` and
+      the status command print active values without calling `refreshConfig()`,
+      which used to record the new mtime and suppress `reloadAll()`.
+- [x] **Scale overrides die with the window.** The window-destroy listener
+      erases the override, so a recycled `CWindow*` cannot inherit a drag
+      scale.
+- [x] **Dead-area walk uses `shouldntFocus()`** like the popup-owner and tiled
+      walks, but keeps X11 override-redirect windows hittable as upstream's
+      floating hit test does.
+- [x] **Status applies a pending config edit.** `ultrabolic config` and the
+      status command call `configFileChanged()` and run `reloadAll()` when the
+      file changed, so they report active values without swallowing the watch.
+- [x] **Widget target respects the client maximum size.** The supervisor clamps
+      the requested size to `maxSize()` before comparing, so a client cap does
+      not cause a 10 Hz re-pin loop now that the tolerance is 2 px.
+- [x] **Duplicate config defaulting and dead fields removed.**
+      `fileconfig.cpp` no longer rewrites widget rule sizes; widget consumers
+      apply the single default; colour alpha is not written from the separate
+      alpha knobs; `[switch]` is no longer accepted silently;
+      `maxScale`/`exponent` wrappers are gone.
+- [x] **Compiler flags apply to the plugin.** `-Wall -Wextra` moved before the
+      targets; the header fallback no longer adds `-I/..`.
+- [ ] **One drag session.** Move `g_dragGrab`, `g_dragResize`,
+      `g_dragActive`/`g_dragWindow`/`g_dragIsWidget` into one state with one
+      teardown. Widget-swap re-entry stays a two-phase handoff.
+- [ ] **Field policy instead of `windowScale()` calling widgets.** Add
+      `fieldScaled(window)` and keep the widget 1:1 rule out of the generic
+      sampler; this breaks the `field -> widgets -> field` cycle.
+- [ ] **Table-driven config.** One descriptor list for native registration,
+      native read, TOML parse, validation and defaults. Add the missing native
+      `widget_enabled` key.
+- [ ] **One hit-test predicate.** The floating walk, tiled walk, popup owner
+      and `hittest` still repeat the candidate guards.
+- [ ] **Hook-install table.** Twelve copies of find/cast/install; required
+      failures should fail init instead of logging and announcing "loaded".
+- [ ] **Band-sized highlight texture.** The highlight is monitor-sized; at 4K
+      that is ~33 MB and a full upload per row change.
+- [ ] **Live coverage.** Fractional-scale tests still mix logical and device
+      pixels, and `bench.py` measures the grid in its "no grid" rows (`None`
+      becomes an unknown mode and the default grid remains).
+

@@ -19,10 +19,6 @@ namespace {
         check(std::abs(got - want) <= epsilon, what, got, want);
     }
 
-    void checkEq(double got, double want, const char* what) {
-        check(got == want, what, got, want);
-    }
-
     using namespace ultrabolic::math;
 
     constexpr double MONITOR = 1920.0;
@@ -33,6 +29,11 @@ namespace {
         checkNear(exponent(0.0), 0.0, 1e-12, "p(0)");
         checkNear(exponent(0.5), 0.5, 1e-12, "p(0.5)");
         checkNear(exponent(1.0), 1.0, 1e-12, "p(1)");
+
+        // A linear curve passes the anchors, so pin the horizon ease itself.
+        constexpr double H = 1e-6;
+        checkNear((exponent(H) - exponent(0.0)) / H, 0.0, 1e-4, "p'(0)");
+        checkNear((exponent(1.0) - exponent(1.0 - H)) / H, 1.0, 1e-4, "p'(1)");
 
         checkNear(scaleAt(shape, 0, MONITOR), 1.0, 1e-12, "s(0)");
         checkNear(scaleAt(shape, MONITOR * 2.0 / 3.0, MONITOR), 1.0, 1e-12, "s(horizon)");
@@ -126,10 +127,15 @@ namespace {
             check(s < 1.0, "wide right scaled", s, 1.0);
         }
 
-        // The drag solver uses the same capped scale.
-        const double anchor = 300.0, a = 0.0;
-        const double s = solveDragScale(leftQuarter, anchor, a, MONITOR, 0.5, 1008.0, 34.0, MONITOR, true, false);
-        checkNear(s, effectiveScaleAt(leftQuarter, anchor + a * s, MONITOR, 1008.0, 34.0, MONITOR, true, false), 1e-4, "capped drag equilibrium");
+        // The drag solver uses the same capped scale. Grab off-centre so the
+        // cap binds at an interior root; a centre grab makes the equation
+        // single-root and would pass even if the cap were ignored.
+        const double anchor = 200.0;
+        const double a      = 100.0;
+        const double s      = solveDragScale(leftQuarter, anchor, a, MONITOR, 0.5, 1008.0, 34.0, MONITOR, true, false);
+        const double centre = anchor + a * s;
+        checkNear(effectiveScaleAt(leftQuarter, centre, MONITOR, 1008.0, 34.0, MONITOR, true, false), s, 1e-4, "capped drag equilibrium");
+        check(scaleAt(leftQuarter, centre, MONITOR) > s + 1e-3, "capped drag uses the fit cap", scaleAt(leftQuarter, centre, MONITOR), s);
     }
 
 }

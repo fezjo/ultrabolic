@@ -216,12 +216,6 @@ namespace ultrabolic {
             config.widgetDetachFraction = std::clamp(config.widgetDetachFraction, 0.0, 1.0);
             config.widgetPushFraction   = std::clamp(config.widgetPushFraction, 0.0, 1.0);
             config.widgetDwellMs        = std::clamp(config.widgetDwellMs, 0, 5000);
-            for (SWidgetRule& rule : config.widgetRules) {
-                if (rule.width < 1)
-                    rule.width = 320;
-                if (rule.height < 1)
-                    rule.height = 200;
-            }
         }
 
     }
@@ -298,7 +292,7 @@ namespace ultrabolic {
         try {
             const toml::table TABLE = toml::parse_file(PATH);
 
-            warnUnknown(TABLE, {"field", "grid", "layout", "widgets", "switch"}, "ultrabolic");
+            warnUnknown(TABLE, {"field", "grid", "layout", "widgets"}, "ultrabolic");
 
             SConfig next;
 

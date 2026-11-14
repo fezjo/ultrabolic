@@ -17,10 +17,6 @@ namespace ultrabolic {
     std::string g_configFile;
     bool        g_nativeOverrides = false;
 
-    double exponent(double u) {
-        return math::exponent(u);
-    }
-
     SBands bandsPx(double width) {
         return math::bands(g_cfg.shape, width);
     }
@@ -31,10 +27,6 @@ namespace ultrabolic {
 
     double minScale(double width) {
         return math::minScale(g_cfg.shape, width);
-    }
-
-    double maxScale(double width) {
-        return math::maxScale(g_cfg.shape, width);
     }
 
     SUsableEdges horizontalUsable(PHLMONITOR monitor) {
@@ -123,6 +115,11 @@ namespace ultrabolic {
         if (g_pHyprRenderer)
             g_pHyprRenderer->damageWindow(window);
         dbg(std::format("drag end: win={:x} override={:.3f} real={:.3f}", reinterpret_cast<uintptr_t>(window.get()), OLD, windowScale(window)));
+    }
+
+    void forgetWindowScaleOverride(Desktop::View::CWindow* window) {
+        if (window)
+            g_scaleOverrides.erase(window);
     }
 
     void clearWindowScaleOverrides() {
