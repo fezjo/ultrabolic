@@ -376,8 +376,10 @@ below are open.
       every matching symbol, and separates required from optional. A failed
       required hook now raises a notification instead of only logging while
       announcing "loaded".
-- [ ] **Band-sized highlight texture.** The highlight is monitor-sized; at 4K
-      that is ~33 MB and a full upload per row change.
+- [x] **Band-sized highlight texture.** The highlight surface and upload cover
+      only `highlightBand()` instead of the whole monitor (about 33 MB at 4K).
+      Grid and highlight share one pass-element emitter, and the grid cache key
+      no longer includes `gridMode` (the grid texture does not depend on it).
 - [ ] **Live coverage.** Fractional-scale tests still mix logical and device
       pixels, and `bench.py` measures the grid in its "no grid" rows (`None`
       becomes an unknown mode and the default grid remains).

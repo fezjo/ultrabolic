@@ -24,15 +24,13 @@ namespace ultrabolic {
             int              py   = 0;
         };
 
-        SCanvas beginCanvas(PHLMONITOR mon) {
+        SCanvas beginCanvas(double width, double height, int px, int py) {
             SCanvas out;
-            const double width  = mon->m_size.x;
-            const double height = mon->m_size.y;
-            if (width <= 0 || height <= 0)
+            if (width <= 0 || height <= 0 || px <= 0 || py <= 0)
                 return out;
 
-            out.px = std::max(1, static_cast<int>(std::round(mon->m_transformedSize.x)));
-            out.py = std::max(1, static_cast<int>(std::round(mon->m_transformedSize.y)));
+            out.px = px;
+            out.py = py;
 
             out.surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, out.px, out.py);
             if (cairo_surface_status(out.surf) != CAIRO_STATUS_SUCCESS) {
@@ -54,6 +52,21 @@ namespace ultrabolic {
 
             cairo_scale(out.cr, static_cast<double>(out.px) / width, static_cast<double>(out.py) / height);
             return out;
+        }
+
+        SCanvas beginCanvas(PHLMONITOR mon) {
+            return beginCanvas(mon->m_size.x, mon->m_size.y, std::max(1, static_cast<int>(std::round(mon->m_transformedSize.x))),
+                               std::max(1, static_cast<int>(std::round(mon->m_transformedSize.y))));
+        }
+
+        void emitTexture(Render::CRenderContext& ctx, const SP<Render::ITexture>& texture, const CBox& box) {
+            CTexPassElement::SRenderData data;
+            data.tex      = texture;
+            data.box      = box;
+            data.clipBox  = box;
+            data.a        = 1.F;
+            data.overallA = 1.F;
+            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(data));
         }
 
         SP<Render::ITexture> finishCanvas(SCanvas& canvas) {
@@ -139,7 +152,6 @@ namespace ultrabolic {
         struct SOverlayKey {
             Vector2D   device, logical;
             SShape     shape;
-            int        gridMode;
             CHyprColor colour;
             double     alpha, thickness;
 
@@ -202,12 +214,16 @@ namespace ultrabolic {
 
         std::unordered_map<Monitor::CMonitor*, SHighlight> g_highlights;
 
-        SP<Render::ITexture> buildHighlightTexture(PHLMONITOR mon, int kc, int span) {
-            SCanvas canvas = beginCanvas(mon);
+        SP<Render::ITexture> buildHighlightTexture(PHLMONITOR mon, const CBox& band, int kc, int span) {
+            const double sx = mon->m_transformedSize.x / mon->m_size.x;
+            const double sy = mon->m_transformedSize.y / mon->m_size.y;
+            SCanvas      canvas =
+                beginCanvas(band.w, band.h, std::max(1, static_cast<int>(std::round(band.w * sx))), std::max(1, static_cast<int>(std::round(band.h * sy))));
             if (!canvas.cr)
                 return nullptr;
 
-            const double deviceScale = static_cast<double>(canvas.px) / mon->m_size.x;
+            const double deviceScale = static_cast<double>(canvas.px) / band.w;
+            cairo_translate(canvas.cr, -band.x, -band.y);
             for (int k = kc - span; k <= kc + span; k++)
                 strokeRow(canvas.cr, mon, k, g_cfg.highlightColor, g_cfg.highlightAlpha, g_cfg.highlightThickness / deviceScale);
 
@@ -285,19 +301,17 @@ namespace ultrabolic {
             SHighlightKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, kc, span, g_cfg.highlightColor, g_cfg.highlightAlpha,
                               g_cfg.highlightThickness};
             if (!highlight.texture || highlight.key != key) {
-                highlight.texture = buildHighlightTexture(mon, kc, span);
+                highlight.texture = buildHighlightTexture(mon, NEW_BAND, kc, span);
                 highlight.key     = key;
             }
             if (!highlight.texture)
                 return;
 
-            CTexPassElement::SRenderData data;
-            data.tex      = highlight.texture;
-            data.box      = CBox{0, 0, mon->m_transformedSize.x, mon->m_transformedSize.y};
-            data.clipBox  = data.box;
-            data.a        = 1.F;
-            data.overallA = 1.F;
-            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(data));
+            const double sx = mon->m_transformedSize.x / mon->m_size.x;
+            const double sy = mon->m_transformedSize.y / mon->m_size.y;
+            const CBox   deviceBand{std::round(NEW_BAND.x * sx), std::round(NEW_BAND.y * sy), std::max(1.0, std::round(NEW_BAND.w * sx)),
+                                    std::max(1.0, std::round(NEW_BAND.h * sy))};
+            emitTexture(ctx, highlight.texture, deviceBand);
         }
 
     }
@@ -307,21 +321,14 @@ namespace ultrabolic {
             return;
 
         SOverlay& overlay = g_overlays[mon.get()];
-        SOverlayKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, g_cfg.gridMode, g_cfg.gridColor, g_cfg.gridAlpha, g_cfg.gridThickness};
+        SOverlayKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, g_cfg.gridColor, g_cfg.gridAlpha, g_cfg.gridThickness};
         if (!overlay.texture || overlay.key != key) {
             overlay.texture = buildFieldTexture(mon);
             overlay.key     = key;
         }
 
-        if (overlay.texture) {
-            CTexPassElement::SRenderData data;
-            data.tex      = overlay.texture;
-            data.box      = CBox{0, 0, mon->m_transformedSize.x, mon->m_transformedSize.y};
-            data.clipBox  = data.box;
-            data.a        = 1.F;
-            data.overallA = 1.F;
-            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(data));
-        }
+        if (overlay.texture)
+            emitTexture(ctx, overlay.texture, CBox{0, 0, mon->m_transformedSize.x, mon->m_transformedSize.y});
 
         drawRowHighlights(ctx, mon);
     }
