@@ -445,12 +445,21 @@ class LiveTests:
 
     def test_grid_capture(self):
         self.ensure_client()
+        logical_w, logical_h = self.session.logical_size()
+        win_w = 400 if logical_w >= 600 else 200
+        win_h = 300 if logical_h >= 500 else 150
+        win_x = 200 if logical_w >= 600 else 40
+        win_y = 200 if logical_h >= 500 else 40
         address = self.client["address"]
-        self.session.place(address, 200, 200, 400, 300)
+        self.session.place(address, win_x, win_y, win_w, win_h)
         self.settle()
 
         full, _ = self.screenshot("grid-full")
-        region, _ = self.screenshot("grid-region", region="0,520 400x150")
+        pixel_scale = full.width / logical_w
+        stripe_y = win_y + win_h + 20
+        stripe_h = max(1, logical_h - stripe_y - 10)
+        stripe_w = min(400, logical_w)
+        region, _ = self.screenshot("grid-region", region=f"0,{stripe_y} {stripe_w}x{stripe_h}")
 
         # The grid is an independent background layer: `on/off` controls
         # scaling, not the grid. Verify the lines are present in a window-free
@@ -460,15 +469,15 @@ class LiveTests:
         assert grid_pixels > 100, f"grid missing from capture ({grid_pixels} grid pixels)"
 
         # Full and region captures must agree exactly.
-        crop = full.crop((0, 520, 400, 670))
+        crop = full.crop((0, round(stripe_y * pixel_scale), round(stripe_w * pixel_scale), round((stripe_y + stripe_h) * pixel_scale)))
         mismatch = diff_count(region, crop, threshold=4)
         assert mismatch == 0, f"region capture differs from full capture at {mismatch} pixels"
 
         # The test client itself must be present and unscaled in the focus band.
         box = find_window_box(full)
         assert box is not None
-        client = self.window(address)
-        expect_box_close(box, (client["at"][0], client["at"][1], 400, 300), 4.0, "grid capture client box")
+        expect_box_close(box, (win_x * pixel_scale, win_y * pixel_scale, win_w * pixel_scale, win_h * pixel_scale), 4.0,
+                         "grid capture client box")
 
     def test_grid_orientation(self):
         import numpy as np

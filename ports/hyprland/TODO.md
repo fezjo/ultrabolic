@@ -368,7 +368,9 @@ below are open.
 - [ ] **Unreproduced crash in `CFieldTransformer::transformedExtents`.** One
       filtered run produced a SIGSEGV there; the same filter passed on rerun,
       as did the full suite. Capture a core and backtrace if it recurs.
-- [ ] **Live coverage.** Fractional-scale tests still mix logical and device
-      pixels, and `bench.py` measures the grid in its "no grid" rows (`None`
-      becomes an unknown mode and the default grid remains).
+- [ ] **Live coverage.** `grid` now converts logical region coordinates and
+      handles smaller outputs. Other tests still pass device pixels where
+      logical coordinates are required, and `bench.py` measures the grid in its
+      "no grid" rows (`None` becomes an unknown mode and the default grid
+      remains).
 
