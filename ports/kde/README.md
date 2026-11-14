@@ -106,7 +106,9 @@ The session is launched by `scripts/run-session`: it gets a private
 `XDG_RUNTIME_DIR` (behind the `/tmp/ultrabolic-tty/runtime` symlink) and a
 private D-Bus bus, so it does not share `wayland-*` sockets or D-Bus names with
 Hyprland, Umbriel or another Plasma session. `kde:state`, `kde:reload`,
-`kde:on` and `kde:off` follow that session's bus. Manage it with:
+`kde:on` and `kde:off` follow that session's bus. Because `kde:tty` is an
+interactive session, its launcher disables the fixture lifetime that
+`run-session` applies to an explicit `--state`. Manage it with:
 
 ```bash
 mise run session status --state /tmp/ultrabolic-tty kde

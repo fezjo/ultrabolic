@@ -70,6 +70,13 @@ launch=("$ROOT/scripts/run-session" kde --state "$STATE")
 [ "$ISOLATED" = 1 ] && launch+=(--config-home "$XDG_CONFIG_HOME")
 [ "$FAKE_INPUT" = 1 ] && launch+=(--env KWIN_WAYLAND_NO_PERMISSION_CHECKS=1)
 
+# An explicit --state makes the session a fixture that run-session expires.
+# This one is an interactive VT session started by a person, so it keeps the
+# lifetime off unless the caller asks for one.
+: "${ULTRABOLIC_SESSION_MAX_LIFETIME:=0}"
+: "${ULTRABOLIC_SESSION_IDLE_TIMEOUT:=0}"
+export ULTRABOLIC_SESSION_MAX_LIFETIME ULTRABOLIC_SESSION_IDLE_TIMEOUT
+
 if [ "$NO_LAUNCH" = 1 ]; then
     cat <<EOF
 Plasma session configured.

@@ -9,6 +9,7 @@
 #   scripts/run-session list
 #   scripts/run-session status [compositor]
 #   scripts/run-session stop <compositor>
+#   scripts/run-session reap
 #   scripts/run-session env <compositor>
 #   scripts/run-session exec <compositor> [--] command...
 #
@@ -29,6 +30,17 @@
 #   $STATE/display     Xwayland DISPLAY number, if the compositor started one
 #   $STATE/session.log
 #   $STATE/runtime     symlink to the private XDG_RUNTIME_DIR
+#   $STATE/started     start time, for the fixture lifetime
+#   $STATE/last-used   last client launch
+#   $STATE/fixture     marks a session started with an explicit --state
+#
+# A session started with an explicit --state is a test fixture, not the
+# compositor's default desktop session. A fixture stops itself after
+# ULTRABOLIC_SESSION_MAX_LIFETIME seconds (default 7200) or after
+# ULTRABOLIC_SESSION_IDLE_TIMEOUT seconds (default 1800) without a client on
+# its Wayland socket and without a `run-session` command against its state.
+# Set either to 0 to disable that limit. `run-session reap` stops fixtures that
+# are already past the lifetime limit.
 #
 # The runtime directory itself is short, because Hyprland builds its IPC socket
 # path from XDG_RUNTIME_DIR and a 40-byte instance signature:
@@ -69,6 +81,8 @@ REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 PROG=$(basename -- "$0")
 REAL_RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 ROOT=${ULTRABOLIC_SESSION_ROOT:-$REAL_RUNTIME/ultrabolic-sessions}
+SESSION_IDLE_TIMEOUT=${ULTRABOLIC_SESSION_IDLE_TIMEOUT:-1800}
+SESSION_MAX_LIFETIME=${ULTRABOLIC_SESSION_MAX_LIFETIME:-7200}
 
 die() {
   printf '%s: %s\n' "$PROG" "$*" >&2
@@ -137,11 +151,19 @@ session_running() {
   [ -n "$pid" ] && [ -r "/proc/$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
+env_has() {
+  local pid=$1 want=$2 kv
+  [ -r "/proc/$pid/environ" ] || return 1
+  while IFS= read -r -d '' kv; do
+    [ "$kv" = "$want" ] && return 0
+  done 2>/dev/null <"/proc/$pid/environ"
+  return 1
+}
+
 runtime_pids() {
   local p
   for p in /proc/[0-9]*; do
-    [ -r "$p/environ" ] || continue
-    if tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -Fqx "XDG_RUNTIME_DIR=$RUNTIME"; then
+    if env_has "${p#/proc/}" "XDG_RUNTIME_DIR=$RUNTIME"; then
       printf '%s\n' "${p#/proc/}"
     fi
   done
@@ -160,8 +182,7 @@ detect_socket() {
 detect_display() {
   local p args
   for p in $(pgrep -x Xwayland 2>/dev/null || true); do
-    [ -r "/proc/$p/environ" ] || continue
-    if tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -Fqx "XDG_RUNTIME_DIR=$RUNTIME"; then
+    if env_has "$p" "XDG_RUNTIME_DIR=$RUNTIME"; then
       args=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)
       printf '%s\n' "$args" | grep -oE '(^| ):[0-9]+( |$)' | head -n 1 | tr -d ' '
       return 0
@@ -202,7 +223,11 @@ write_meta() {
   sock=$(detect_socket || true)
   display=$(detect_display || true)
   [ -n "$sock" ] && printf '%s\n' "$sock" >"$STATE/socket"
-  [ -n "$display" ] && printf '%s\n' "$display" >"$STATE/display"
+  if [ -n "$display" ]; then
+    printf '%s\n' "$display" >"$STATE/display"
+  else
+    rm -f "$STATE/display"
+  fi
 }
 
 # Environment shared by the compositor and every client started into it.
@@ -242,6 +267,7 @@ client_env() {
   local comp=$1
   resolve_state "$comp"
   session_running || die "no running $comp session at $STATE"
+  : >>"$STATE/last-used" 2>/dev/null || true
 
   base_session_env "$STATE" "$RUNTIME" "$comp"
   export WAYLAND_DISPLAY
@@ -387,8 +413,12 @@ start_session() {
   local comp=$1 nested=$2 detach=$3 dry=$4
   shift 4
   local extra=("$@")
+  local fixture=0
+  if [ -n "$STATE_OVERRIDE" ]; then fixture=1; fi
 
   resolve_state "$comp"
+
+  if [ "$dry" = 0 ]; then reap_sessions; fi
 
   if session_running; then
     die "$comp is already running (pid $(session_pid), state $STATE); stop it first"
@@ -455,6 +485,8 @@ start_session() {
   for kv in "${SESSION_ENV[@]}"; do
     export "$kv"
   done
+  export ULTRABOLIC_SESSION_MAX_LIFETIME="$SESSION_MAX_LIFETIME"
+  export ULTRABOLIC_SESSION_IDLE_TIMEOUT="$SESSION_IDLE_TIMEOUT"
 
   build_command "$comp"
   if [ "$comp" = niri ]; then
@@ -466,8 +498,85 @@ start_session() {
   CMD+=("${extra[@]}")
 
   local wrapper
-  wrapper='printf "%s\n" "${DBUS_SESSION_BUS_ADDRESS:-}" > "$1/bus"; echo $$ > "$1/pid"; shift; exec "$@"'
-  LAUNCH=(dbus-run-session --config-file="$STATE/session.conf" -- bash -c "$wrapper" _ "$STATE" "${CMD[@]}")
+  if [ "$fixture" = 1 ] &&
+    { [ "$SESSION_MAX_LIFETIME" -gt 0 ] || [ "$SESSION_IDLE_TIMEOUT" -gt 0 ]; }; then
+    # A fixture has no user who keeps it alive. The supervisor stops it at the
+    # lifetime limit or when no client and no run-session command has used it
+    # for the idle timeout.
+    wrapper='state=$1; shift
+      printf "%s\n" "${DBUS_SESSION_BUS_ADDRESS:-}" > "$state/bus"
+      "$@" &
+      child=$!
+      echo "$child" > "$state/pid"
+      (
+        while kill -0 "$child" 2>/dev/null; do
+          sleep 30
+          now=$(date +%s)
+          why=
+          started=$(cat "$state/started" 2>/dev/null || echo 0)
+          if [ "$ULTRABOLIC_SESSION_MAX_LIFETIME" -gt 0 ] && [ "$started" -gt 0 ] &&
+            [ $((now - started)) -ge "$ULTRABOLIC_SESSION_MAX_LIFETIME" ]; then
+            why="max lifetime"
+          fi
+          if [ -z "$why" ] && [ "$ULTRABOLIC_SESSION_IDLE_TIMEOUT" -gt 0 ] &&
+            command -v ss >/dev/null 2>&1; then
+            used=$(stat -c %Y "$state/last-used" 2>/dev/null || echo 0)
+            if [ "$used" -gt 0 ] && [ $((now - used)) -ge "$ULTRABOLIC_SESSION_IDLE_TIMEOUT" ]; then
+              busy=
+              for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+                [ -S "$sock" ] || continue
+                if ss -x -H 2>/dev/null | grep -qF " $sock "; then busy=1; break; fi
+              done
+              [ -z "$busy" ] && why="idle"
+            fi
+          fi
+          if [ -n "$why" ]; then
+            echo "run-session: $why reached, stopping $state" >&2
+            kill -TERM "$child" 2>/dev/null
+            sleep 5
+            kill -KILL "$child" 2>/dev/null
+            break
+          fi
+        done
+      ) &
+      wait "$child"
+      # The private bus and its activated services do not belong to the
+      # compositor. Stop whatever still runs for this launch, but not a
+      # restart that reuses the same runtime path.
+      sweep() {
+        local sig=$1 d pid kv hit seen_runtime seen_instance
+        for d in /proc/[0-9]*; do
+          pid=${d#/proc/}
+          [ "$pid" = "$$" ] && continue
+          [ -r "$d/environ" ] || continue
+          hit= seen_runtime= seen_instance=
+          while IFS= read -r -d "" kv; do
+            case "$kv" in
+            "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR") seen_runtime=1 ;;
+            "ULTRABOLIC_SESSION_INSTANCE=$ULTRABOLIC_SESSION_INSTANCE") seen_instance=1 ;;
+            esac
+            if [ -n "$seen_runtime" ] && [ -n "$seen_instance" ]; then
+              hit=1
+              break
+            fi
+          done 2>/dev/null <"$d/environ"
+          if [ -n "$hit" ]; then kill "-$sig" "$pid" 2>/dev/null; fi
+        done
+      }
+      sweep TERM
+      sleep 1
+      sweep KILL
+      if [ "$(cat "$state/instance" 2>/dev/null)" = "$ULTRABOLIC_SESSION_INSTANCE" ]; then
+        rm -f "$state/pid" "$state/bus" "$state/socket" "$state/display"
+        rm -f "$state/started" "$state/last-used" "$state/fixture" "$state/instance"
+      fi'
+  else
+    wrapper='printf "%s\n" "${DBUS_SESSION_BUS_ADDRESS:-}" > "$1/bus"; echo $$ > "$1/pid"; shift; exec "$@"'
+  fi
+  local instance
+  instance="$$-$(date +%s%N)"
+  LAUNCH=(env "ULTRABOLIC_SESSION_INSTANCE=$instance" \
+    dbus-run-session --config-file="$STATE/session.conf" -- bash -c "$wrapper" _ "$STATE" "${CMD[@]}")
 
   if [ "$dry" = 1 ]; then
     echo "comp=$comp state=$STATE"
@@ -487,6 +596,14 @@ start_session() {
   mkdir -m 700 "$RUNTIME"
   ln -sfn "$RUNTIME" "$STATE/runtime"
   rm -f "$STATE/pid" "$STATE/bus" "$STATE/socket" "$STATE/display"
+  : >"$STATE/last-used"
+  date +%s >"$STATE/started"
+  printf '%s\n' "$instance" >"$STATE/instance"
+  if [ "$fixture" = 1 ]; then
+    : >"$STATE/fixture"
+  else
+    rm -f "$STATE/fixture"
+  fi
   if [ -n "${XDG_CONFIG_HOME:-}" ]; then
     printf '%s\n' "$XDG_CONFIG_HOME" >"$STATE/config-home"
   else
@@ -546,22 +663,24 @@ start_session() {
 
 # ── stop / status / list ─────────────────────────────────────────────────────
 
-stop_session() {
-  local comp=$1 pids p
-  resolve_state "$comp"
+stop_state() {
+  local label=$1 pids p
+  if [ -L "$STATE/runtime" ]; then
+    RUNTIME=$(readlink "$STATE/runtime" 2>/dev/null || printf '%s' "$RUNTIME")
+  fi
   pids=$(runtime_pids 2>/dev/null || true)
   if [ -s "$STATE/pid" ]; then
     pids=$(printf '%s\n%s\n' "$(cat "$STATE/pid")" "$pids" | awk 'NF && $1 != '"$$"'' | sort -u)
   fi
   if [ -z "$pids" ]; then
     rm -f "$STATE/pid" "$STATE/bus" "$STATE/socket" "$STATE/display"
-    rm -f "$STATE/runtime"
+    rm -f "$STATE/runtime" "$STATE/started" "$STATE/last-used" "$STATE/fixture" "$STATE/instance"
     rm -rf "$RUNTIME"
-    echo "$comp: not running"
+    echo "$label: not running"
     return 0
   fi
 
-  echo "$comp: stopping $(printf '%s ' $pids)"
+  echo "$label: stopping $(printf '%s ' $pids)"
   for p in $pids; do kill -TERM "$p" 2>/dev/null || true; done
   for _ in $(seq 1 50); do
     local alive=
@@ -573,9 +692,60 @@ stop_session() {
   done
   for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done
   rm -f "$STATE/pid" "$STATE/bus" "$STATE/socket" "$STATE/display"
-  rm -f "$STATE/runtime"
+  rm -f "$STATE/runtime" "$STATE/started" "$STATE/last-used" "$STATE/fixture" "$STATE/instance"
   rm -rf "$RUNTIME"
-  echo "$comp: stopped"
+  echo "$label: stopped"
+}
+
+stop_session() {
+  local comp=$1
+  resolve_state "$comp"
+  stop_state "$comp"
+}
+
+# State directories of every ultrabolic session that has a live dbus-run-session,
+# including sessions started with --state outside $ROOT.
+session_state_dirs() {
+  local p args state
+  for p in /proc/[0-9]*; do
+    [ -r "$p/cmdline" ] || continue
+    args=$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null) || continue
+    case "$args" in
+    *dbus-run-session*--config-file=*/session.conf*) ;;
+    *) continue ;;
+    esac
+    state=$(printf '%s\n' "$args" | sed -n 's/.*--config-file=\([^ ]*\)\/session.conf.*/\1/p')
+    [ -n "$state" ] && printf '%s\n' "$state"
+  done | sort -u
+}
+
+# Fixtures are test sessions, not a desktop. Their supervisor stops them at
+# the lifetime limit; this catches a fixture whose supervisor did not run.
+reap_sessions() {
+  local state now started age n=0
+  local saved_state=$STATE saved_runtime=$RUNTIME
+  now=$(date +%s)
+  while read -r state; do
+    [ -n "$state" ] && [ -d "$state" ] || continue
+    [ "$state" = "$STATE" ] && continue
+    [ -f "$state/fixture" ] || continue
+    started=$(stat -c %Y "$state/started" 2>/dev/null || stat -c %Y "$state" 2>/dev/null || echo 0)
+    age=$((now - started))
+    [ "$SESSION_MAX_LIFETIME" -gt 0 ] && [ "$started" -gt 0 ] || continue
+    [ "$age" -ge "$SESSION_MAX_LIFETIME" ] || continue
+    echo "reap: stopping fixture $state (age ${age}s)"
+    STATE=$state
+    if [ -L "$state/runtime" ]; then
+      RUNTIME=$(readlink "$state/runtime" 2>/dev/null || printf '%s' "$RUNTIME")
+    else
+      RUNTIME=$(runtime_for_state "$state")
+    fi
+    stop_state "$(basename -- "$state")"
+    n=$((n + 1))
+  done < <(session_state_dirs)
+  STATE=$saved_state
+  RUNTIME=$saved_runtime
+  if [ "$n" -gt 0 ]; then echo "reaped $n session(s)"; fi
 }
 
 status_session() {
@@ -611,7 +781,7 @@ list_sessions() {
 
 MODE=run
 case "${1:-}" in
-start | stop | status | list | env | exec) MODE=$1 && shift ;;
+start | stop | status | list | env | exec | reap) MODE=$1 && shift ;;
 -h | --help | help) usage && exit 0 ;;
 esac
 
@@ -619,10 +789,16 @@ STATE_OVERRIDE=
 SESSION_ENV=()
 config_home=
 isolate_config=0
+STATE=
+RUNTIME=
 
 case "$MODE" in
 list)
   list_sessions
+  exit 0
+  ;;
+reap)
+  reap_sessions
   exit 0
   ;;
 esac

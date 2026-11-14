@@ -84,6 +84,7 @@ scripts/run-session kwin --nested --detach
 scripts/run-session list
 scripts/run-session status kwin
 scripts/run-session stop kwin
+scripts/run-session reap
 
 # run a client in a session, or inspect its environment
 scripts/run-session exec kwin -- foot
@@ -122,6 +123,15 @@ every later start use the throwaway config.
 `kde` cannot nest; use `kwin --nested` for a nested KDE compositor. `niri`
 nests through its winit backend when `WAYLAND_DISPLAY` is set. A full niri
 session is started with `niri --session`; a nested one is started without it.
+
+A session started with an explicit `--state` is a fixture: it stops itself after
+`ULTRABOLIC_SESSION_MAX_LIFETIME` seconds (default 7200) or after
+`ULTRABOLIC_SESSION_IDLE_TIMEOUT` seconds (default 1800) without a client on its
+Wayland socket and without a `run-session` command against its state. Set either
+to 0 to disable that limit. `run-session reap` stops fixtures that are already
+past the lifetime limit. A session in the compositor's default state (with or
+without `--detach`) is that compositor's own session and is never expired
+automatically.
 
 ## Publishing the environment (Hyprland)
 
