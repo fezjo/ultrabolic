@@ -186,9 +186,8 @@ namespace ultrabolic {
 
         // Precedence: native Hyprland values (when explicitly set) > WM-local
         // ultrabolic.toml > shared ultrabolic/config.toml > built-in defaults.
-        SConfig    next;
-        const auto FILE = loadFileConfig(next);
-        if (FILE == EFileConfig::Error)
+        SConfig next;
+        if (!loadFileConfig(next))
             next = g_cfg;
 
         g_nativeOverrides = false;

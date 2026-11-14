@@ -279,12 +279,12 @@ namespace ultrabolic {
     // A WM-local file replaces the shared one; there is no merge. The file is
     // optional and never created automatically. A malformed file leaves the
     // caller's values untouched.
-    EFileConfig loadFileConfig(SConfig& config) {
+    bool loadFileConfig(SConfig& config) {
         const std::string PATH = resolveConfigPath();
         rememberConfigFile(PATH);
         if (PATH.empty()) {
             g_configFile.clear();
-            return EFileConfig::None;
+            return true;
         }
 
         g_configFile = PATH;
@@ -307,14 +307,14 @@ namespace ultrabolic {
 
             clamp(next);
             config = next;
-            return EFileConfig::Loaded;
+            return true;
         } catch (const toml::parse_error& error) {
             dbg(std::format("config: parse error in {}: {}", PATH, error.description()));
         } catch (const std::exception& error) {
             dbg(std::format("config: failed to read {}: {}", PATH, error.what()));
         }
 
-        return EFileConfig::Error;
+        return false;
     }
 
 }

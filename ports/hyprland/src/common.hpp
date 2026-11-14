@@ -65,12 +65,6 @@ namespace ultrabolic {
     extern std::string g_configFile;
     extern bool         g_nativeOverrides;
 
-    enum class EFileConfig {
-        None,
-        Loaded,
-        Error,
-    };
-
     SBands  bandsPx(double width);
     double  scaleAt(double x, double width);
     double  minScale(double width);
@@ -102,7 +96,7 @@ namespace ultrabolic {
     void        registerConfig(HANDLE handle);
     void        refreshConfig();
     void        resetConfig();
-    EFileConfig loadFileConfig(SConfig& config);
+    bool loadFileConfig(SConfig& config);
     // True at most every 500 ms when the active config file changed on disk.
     bool configFileChanged();
 
