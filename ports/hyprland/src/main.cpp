@@ -219,6 +219,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     ultrabolic::applyTiledReservations();
 
+    if (!RENDER_HOOK || !INPUT_HOOK || !LAYOUT_HOOK)
+        HyprlandAPI::addNotification(PHANDLE, "[ultrabolic] hook install incomplete, see /tmp/ultrabolic-debug.log", CHyprColor(0.95, 0.35, 0.3, 1.0), 8000);
+
     ultrabolic::dbg(std::format("init: build {} {} render={} input={} layout={} {}", __DATE__, __TIME__, RENDER_HOOK ? "yes" : "no", INPUT_HOOK ? "yes" : "no",
                                 LAYOUT_HOOK ? "yes" : "no", ultrabolic::describeConfig()));
 

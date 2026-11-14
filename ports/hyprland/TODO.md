@@ -372,8 +372,10 @@ below are open.
       `widget_enabled` key.
 - [ ] **One hit-test predicate.** The floating walk, tiled walk, popup owner
       and `hittest` still repeat the candidate guards.
-- [ ] **Hook-install table.** Twelve copies of find/cast/install; required
-      failures should fail init instead of logging and announcing "loaded".
+- [x] **Hook-install table.** One template installs all twelve hooks, retries
+      every matching symbol, and separates required from optional. A failed
+      required hook now raises a notification instead of only logging while
+      announcing "loaded".
 - [ ] **Band-sized highlight texture.** The highlight is monitor-sized; at 4K
       that is ~33 MB and a full upload per row change.
 - [ ] **Live coverage.** Fractional-scale tests still mix logical and device

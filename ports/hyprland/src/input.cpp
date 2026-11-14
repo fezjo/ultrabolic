@@ -899,154 +899,46 @@ namespace ultrabolic {
         return out;
     }
 
+    template <typename Fn>
+    bool installHook(HANDLE handle, const char* name, const char* signature, void* replacement, Fn& original) {
+        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, name)) {
+            if (!match.demangled.contains(signature))
+                continue;
+            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, replacement);
+            if (hook && hook->hook()) {
+                original = reinterpret_cast<Fn>(hook->m_original);
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool installInputHooks(HANDLE handle) {
         bool installed = true;
 
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "setPointerFocus")) {
-            if (!match.demangled.contains("CSeatManager::setPointerFocus"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookSetPointerFocus));
-            if (hook && hook->hook()) {
-                g_origSetPointerFocus = reinterpret_cast<FnSetPointerFocus>(hook->m_original);
-                break;
-            }
-        }
-        installed = installed && g_origSetPointerFocus;
+        const auto require = [&](bool ok) { installed = installed && ok; };
+        const auto optional = [](bool ok, const char* what) {
+            if (!ok)
+                dbg(std::format("input: {} hook missing", what));
+        };
 
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "sendMotion")) {
-            if (!match.demangled.contains("CWLPointerResource::sendMotion"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookPointerSendMotion));
-            if (hook && hook->hook()) {
-                g_origPointerSendMotion = reinterpret_cast<FnPointerSendMotion>(hook->m_original);
-                break;
-            }
-        }
-        installed = installed && g_origPointerSendMotion;
+        require(installHook(handle, "setPointerFocus", "CSeatManager::setPointerFocus", reinterpret_cast<void*>(&hookSetPointerFocus), g_origSetPointerFocus));
+        require(installHook(handle, "sendMotion", "CWLPointerResource::sendMotion", reinterpret_cast<void*>(&hookPointerSendMotion), g_origPointerSendMotion));
+        require(installHook(handle, "windowAt", "CViewHitTester::windowAt(", reinterpret_cast<void*>(&hookWindowAt), g_origWindowAt));
+        require(installHook(handle, "mouseMove", "CDragStateController::mouseMove", reinterpret_cast<void*>(&hookDragMouseMove), g_origDragMouseMove));
+        require(installHook(handle, "dragBegin", "CDragStateController::dragBegin", reinterpret_cast<void*>(&hookDragBegin), g_origDragBegin));
 
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "windowAt")) {
-            if (!match.demangled.contains("CViewHitTester::windowAt("))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookWindowAt));
-            if (hook && hook->hook()) {
-                g_origWindowAt = reinterpret_cast<FnWindowAt>(hook->m_original);
-                break;
-            }
-        }
-        installed = installed && g_origWindowAt;
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "mouseMove")) {
-            if (!match.demangled.contains("CDragStateController::mouseMove"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookDragMouseMove));
-            if (hook && hook->hook()) {
-                g_origDragMouseMove = reinterpret_cast<FnDragMouseMove>(hook->m_original);
-                break;
-            }
-        }
-        installed = installed && g_origDragMouseMove;
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "dragBegin")) {
-            if (!match.demangled.contains("CDragStateController::dragBegin"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookDragBegin));
-            if (hook && hook->hook()) {
-                g_origDragBegin = reinterpret_cast<FnDragBegin>(hook->m_original);
-                break;
-            }
-        }
-        installed = installed && g_origDragBegin;
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "sendDown")) {
-            if (!match.demangled.contains("CWLTouchResource::sendDown"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookTouchDown));
-            if (hook && hook->hook())
-                g_origTouchDown = reinterpret_cast<FnTouchDown>(hook->m_original);
-            break;
-        }
-        if (!g_origTouchDown)
-            dbg("input: touch down hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "sendMotion")) {
-            if (!match.demangled.contains("CWLTouchResource::sendMotion"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookTouchMotion));
-            if (hook && hook->hook())
-                g_origTouchMotion = reinterpret_cast<FnTouchMotion>(hook->m_original);
-            break;
-        }
-        if (!g_origTouchMotion)
-            dbg("input: touch motion hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "sendEnter")) {
-            if (!match.demangled.contains("CWLDataDeviceResource::sendEnter"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookDataEnter));
-            if (hook && hook->hook())
-                g_origDataEnter = reinterpret_cast<FnDataEnter>(hook->m_original);
-            break;
-        }
-        if (!g_origDataEnter)
-            dbg("input: data enter hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "sendMotion")) {
-            if (!match.demangled.contains("CWLDataDeviceResource::sendMotion"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookDataMotion));
-            if (hook && hook->hook())
-                g_origDataMotion = reinterpret_cast<FnDataMotion>(hook->m_original);
-            break;
-        }
-        if (!g_origDataMotion)
-            dbg("input: data motion hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "sendLeave")) {
-            if (!match.demangled.contains("CWLDataDeviceResource::sendLeave"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookDataLeave));
-            if (hook && hook->hook())
-                g_origDataLeave = reinterpret_cast<FnDataLeave>(hook->m_original);
-            break;
-        }
-        if (!g_origDataLeave)
-            dbg("input: data leave hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "processMouseDownNormal")) {
-            if (!match.demangled.contains("CInputManager::processMouseDownNormal"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookMouseDownNormal));
-            if (hook && hook->hook()) {
-                g_origMouseDownNormal = reinterpret_cast<FnMouseDownNormal>(hook->m_original);
-                break;
-            }
-        }
-        if (!g_origMouseDownNormal)
-            dbg("input: processMouseDownNormal hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "applyPositioning")) {
-            if (!match.demangled.contains("CXDGPopupResource::applyPositioning"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookPopupApplyPositioning));
-            if (hook && hook->hook()) {
-                g_origPopupApplyPositioning = reinterpret_cast<FnPopupApplyPositioning>(hook->m_original);
-                break;
-            }
-        }
-        if (!g_origPopupApplyPositioning)
-            dbg("input: CXDGPopupResource::applyPositioning hook missing");
-
-        for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "coordsRelativeToParent")) {
-            if (!match.demangled.contains("CPopup::coordsRelativeToParent"))
-                continue;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookCoordsRelativeToParent));
-            if (hook && hook->hook()) {
-                g_origCoordsRelativeToParent = reinterpret_cast<FnCoordsRelativeToParent>(hook->m_original);
-                break;
-            }
-        }
-        if (!g_origCoordsRelativeToParent)
-            dbg("input: popup coords hook missing");
+        optional(installHook(handle, "sendDown", "CWLTouchResource::sendDown", reinterpret_cast<void*>(&hookTouchDown), g_origTouchDown), "touch down");
+        optional(installHook(handle, "sendMotion", "CWLTouchResource::sendMotion", reinterpret_cast<void*>(&hookTouchMotion), g_origTouchMotion), "touch motion");
+        optional(installHook(handle, "sendEnter", "CWLDataDeviceResource::sendEnter", reinterpret_cast<void*>(&hookDataEnter), g_origDataEnter), "data enter");
+        optional(installHook(handle, "sendMotion", "CWLDataDeviceResource::sendMotion", reinterpret_cast<void*>(&hookDataMotion), g_origDataMotion), "data motion");
+        optional(installHook(handle, "sendLeave", "CWLDataDeviceResource::sendLeave", reinterpret_cast<void*>(&hookDataLeave), g_origDataLeave), "data leave");
+        optional(installHook(handle, "processMouseDownNormal", "CInputManager::processMouseDownNormal", reinterpret_cast<void*>(&hookMouseDownNormal), g_origMouseDownNormal),
+                 "processMouseDownNormal");
+        optional(installHook(handle, "applyPositioning", "CXDGPopupResource::applyPositioning", reinterpret_cast<void*>(&hookPopupApplyPositioning), g_origPopupApplyPositioning),
+                 "CXDGPopupResource::applyPositioning");
+        optional(installHook(handle, "coordsRelativeToParent", "CPopup::coordsRelativeToParent", reinterpret_cast<void*>(&hookCoordsRelativeToParent), g_origCoordsRelativeToParent),
+                 "popup coords");
 
         dbg(std::format("input: hooks pointer={} touchDown={} touchMotion={} dataEnter={} dataMotion={} dataLeave={} popup={} pos={} mouseDown={}",
                         g_origSetPointerFocus ? "yes" : "no", g_origTouchDown ? "yes" : "no", g_origTouchMotion ? "yes" : "no",
