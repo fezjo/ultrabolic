@@ -51,12 +51,10 @@ def read_cpu_ticks(pid: int) -> int:
     return int(fields[13]) + int(fields[14])
 
 
-def write_config(session: HyprlandSession, grid_mode: str):
+def write_config(session: HyprlandSession, grid_mode: str | None):
     path = session.runtime.parent / "ultrabolic.toml"
-    if grid_mode == "default":
-        path.unlink(missing_ok=True)
-    else:
-        path.write_text(f'[grid]\nmode = "{grid_mode}"\n')
+    mode = grid_mode or "none"
+    path.write_text(f'[grid]\nmode = "{mode}"\n')
     session.ultrabolic("reload")
 
 
