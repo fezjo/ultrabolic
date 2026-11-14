@@ -161,13 +161,11 @@ below are open.
 
 ## Widget follow-ups
 
-- [ ] **`terminal-gtk` pins a 480x300 minimum at startup.** It calls
-      `set_size_request(480, 300)` in `configure_window` and never relaxes it,
-      so a rule with `width = 120, height = 80` cannot be honoured: the
-      compositor keeps the client at its minimum and hover expands from
-      480x300. `terminal-pango` relaxes its first-map request after 250 ms.
-      Fix the GTK frontend to relax the request, or use the Pango frontend in
-      the rule.
+- [x] **`terminal-gtk` honours a rule slot below its default size.**
+      `configure_window` asks for a 480x300 default and a 96x110 minimum;
+      `request_size` clamps a rule slot to that minimum and updates both sizes
+      for hover growth, and the settle paths reset the request to the minimum
+      on collapse. A slot smaller than 96x110 is clamped.
 - [x] **Hover raise loop.** Raising from `setPointerFocus` made two overlapping
       widgets alternately steal pointer focus and raise each other. The raise
       now happens on actual pointer motion and only when the hovered widget
@@ -184,10 +182,19 @@ below are open.
 ## Review leftovers
 
 - [ ] Band-sized highlight texture instead of full-monitor per row change.
-- [ ] Per-monitor vline cache instead of a global.
-- [ ] Field-sample helper (single centre/scale predicate across render/input).
-- [ ] Gated debug logging (keep enabled now).
-- [ ] Touch/DnD and snapshot requirements reflected in `docs/design/requirements.md`.
+- [x] Per-monitor vline cache: measured at 30-60 µs per rebuild at 1920-3840
+      px, and the cache is only consulted when the grid texture key changes. A
+      per-monitor cache has no observable benefit; the single cache stays.
+- [x] Field-sample helper: `windowFieldBox()` and `windowScale()` are the
+      shared centre/scale path for render, hit test, pointer mapping, the drag
+      hotspot, the clamp and the transformer. Direct `effectiveScaleAt()` calls
+      remain in the drag-release clamp and the widget-edge equilibrium solver,
+      which solve for a scale; the drag highlight, edge resize and diagnostics
+      sample `scaleAt()` directly.
+- [x] Gated debug logging: `ULTRABOLIC_DEBUG=0` disables it; unset or any other
+      value keeps it enabled.
+- [x] Touch/DnD and snapshot requirements reflected in
+      `docs/design/requirements.md` (§6.1 and §10.1).
 
 ## Performance (measure before optimizing)
 
@@ -246,10 +253,14 @@ below are open.
       remained. Fixed with `fieldOffset = windowPos - fieldBox.pos()` and the
       matching inverse for clamp reconciliation. Case study:
       `docs/development/debugging-interaction-bugs.md`.
+- [x] **Popup/menu logs after the latest reload.** The debug log contains
+      `popup:` lines from real windows (Pinta menus), so the live menu is an
+      xdg_popup and the translation path runs; no popup code change was
+      needed.
 - [ ] **Popup placement in real apps.** Synthetic, nested, CSD and reserved-area
-      tests pass; the `tiled_scope = focus` confinement is fixed. Live right-
-      click menus still need a re-check after this change, especially real
-      constraint flips/slides and non-pointer anchors. The anchor comes from
+      tests pass; the `tiled_scope = focus` confinement is fixed. The live log
+      shows translated menus, but constraint flips/slides and non-pointer
+      anchors still need a visual re-check. The anchor comes from
       `CPopup::coordsRelativeToParent` (the popup's final real position); the
       old mouse-anchor capture in `applyPositioning` was removed.
 - [x] **Tiled drag.** A tiled window dragged with Super is floated by
@@ -273,9 +284,6 @@ below are open.
 - [x] **Accidental border resize while dragging.** Reported resolved on the
       latest build after gating on `general:resize_on_border` and focusing the
       window when enabled. `resize` stays as the regression test.
-- [ ] **Popup/menu logs after the latest reload:** no `popup:` line was logged
-      after the newest init, so the live menu may not be an xdg_popup. Confirm
-      with the owning app before changing popup code again.
 - [x] **Menus from tiled windows are drawn behind floating windows.**
       `renderWorkspaceWindows` draws tiled popups before the floating pass, so
       any floating window hides them. The render hook now defers the

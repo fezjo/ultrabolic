@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <unordered_map>
 
 namespace ultrabolic {
@@ -57,6 +59,13 @@ namespace ultrabolic {
     }
 
     void dbg(const std::string& line) {
+        static const bool ENABLED = [] {
+            const char* value = std::getenv("ULTRABOLIC_DEBUG");
+            return !value || std::strcmp(value, "0") != 0;
+        }();
+        if (!ENABLED)
+            return;
+
         if (FILE* f = fopen("/tmp/ultrabolic-debug.log", "a")) {
             std::fprintf(f, "%s\n", line.c_str());
             std::fclose(f);

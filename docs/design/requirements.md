@@ -294,6 +294,8 @@ that visible point, or the cursor slides off the window as it scales.
       - `wl_pointer.enter` / focus-set,
       - **every `wl_pointer.motion`**,
       - drag-and-drop motion if it carries surface coordinates.
+      - touch down and touch motion, resolved from the surface that received
+        the touch; touch-up carries no coordinates and needs no mapping.
       Hooking only focus acquisition leaves the client with raw coordinates;
       the symptom is that drawing inside the window only reaches a small
       central area of the surface.

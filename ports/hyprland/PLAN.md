@@ -67,7 +67,8 @@ running the previous build. If something "doesn't take effect", check
 `/proc/$(pgrep -x Hyprland)/maps | grep ultrabolic` for `(deleted)`.
 
 Debug log: `/tmp/ultrabolic-debug.log` (append-only). It records init, hook
-installation, texture builds, and every command.
+installation, texture builds, and every command. Set `ULTRABOLIC_DEBUG=0` before
+starting the compositor to disable it.
 
 ## Current state
 
@@ -96,6 +97,8 @@ Working:
   surface (device resolution, real strokes), uploaded with
   `IHyprRenderer::createTexture(cairo_surface_t*)`, and emitted as a single
   `CTexPassElement` per frame. Cached until the monitor size/scale changes.
+  The vertical-line levels share one cache; a rebuild costs 30-60 µs and only
+  runs when the texture key changes.
 - **drag highlighting.** The drag signal is
   `g_layoutManager->dragController()`; when `mode() == MBIND_MOVE`, the target
   window gives `kc`/`span` from the prototype. The highlighted rows are built
