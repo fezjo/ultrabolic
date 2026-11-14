@@ -106,7 +106,6 @@ below are open.
 ## Documented / decided
 
 - [x] Magnification (`edge_scale > 1`) is out of scope; range is 0.02..1.
-- [x] One-frame damage flash: documented, not scheduled.
 - [x] Debug logging stays while debugging.
 - [x] Config precedence: native values explicitly set > WM-local TOML >
       shared TOML > defaults. Native values overlay per key. No config file is
@@ -117,7 +116,7 @@ below are open.
       suppressed for `standalone`, `ignorePosition` and `renderingSnapshot`
       renders. Covered by `grid`, `window-capture` and `unload` live tests.
 
-## Widgets / other ports (after core)
+## Widgets (after core)
 
 - [x] **Switch-to-widget mechanic (Hyprland).** `src/widgets.cpp` implements
       ordered case-insensitive app-id/title/process regex rules, launches the
@@ -144,20 +143,8 @@ below are open.
       Live `widget-switch` covers the switch, a tiled neighbour keeping its
       geometry, the pinned placement, 1:1 rendering, hover growth/shrink with
       the outer edge pinned, in-stash snap-back, the mid-drag swap continuing
-      to the target, release-without-dwell and rule-removal restore. KDE
-      implements the older constant-threshold flow and has not been retuned
-      yet.
-- [x] Umbriel visual field: grid, floating scaling, pointer remap/hit test,
-      highlight/clamp, config seeding (`ports/umbriel/`).
-- [ ] KDE/KWin port: implemented in `ports/kde/`; nested render, grid with a
-      real Plasma desktop and Quickshell layer background, config reload,
-      titlebar/Alt/native CSD drag, pointer mapping, dead-area rejection, right
-      clamp, decoration buttons and tight clipping verified on KWin 6.8.2.
-      Not yet ported: popup translation, touch/DnD, drawn-edge resize,
-      `tiled_scope = focus`, widgets, and rotation. Live-session performance
-      and left/two-sided clamp still need a pass.
-- [ ] Real Spotify test; real terminal drag-to-stash test with a wrapped job
-      (the terminal widget itself runs in the Umbriel live suite).
+      to the target, release-without-dwell and rule-removal restore.
+- [ ] Real Spotify test; real terminal drag-to-stash test with a wrapped job.
 
 ## Widget follow-ups
 
@@ -181,7 +168,6 @@ below are open.
 
 ## Review leftovers
 
-- [ ] Band-sized highlight texture instead of full-monitor per row change.
 - [x] Per-monitor vline cache: measured at 30-60 µs per rebuild at 1920-3840
       px, and the cache is only consulted when the grid texture key changes. A
       per-monitor cache has no observable benefit; the single cache stays.
@@ -213,11 +199,6 @@ below are open.
       twice per animation tick, so a looping `borderangle` animation re-renders
       every scaled window each frame; damage only the drawn ring if that shows
       up in a profile.
-- [x] **KDE headless benchmark.** `mise run kde:bench`: 1920×1080, 60 fps
-      animating client, 8 s × 2. KWin CPU 5.9% loaded-off, 6.1% grid-only,
-      6.5% scaled, 6.4% scaled+grid, 6.2% scaled+grid without mips; 60 fps
-      throughout. The benchmark asserts that scaling is active before
-      measuring.
 
 ## Hyprland open bugs (reported live, latest build)
 
