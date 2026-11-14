@@ -666,7 +666,6 @@ namespace ultrabolic {
             const auto WINDOW        = target ? target->window() : nullptr;
             const bool WAS_FLOATING  = WINDOW && WINDOW->isFloating();
 
-            clearDragHotspot();
             g_origDragBegin(self, target, mode, forcedEdge, exclusiveDeviceGrab);
 
             widgetsDragBegin(g_enabled && mode == MBIND_MOVE && WINDOW && WAS_FLOATING ? WINDOW : nullptr);

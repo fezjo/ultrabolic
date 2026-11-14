@@ -373,7 +373,9 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
     def start(self):
         self.runtime.parent.mkdir(parents=True, exist_ok=True)
         self._clear_config_files()
-        self._lock_fd = os.open(self.runtime.parent / "run.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        # One suite at a time across every runtime: concurrent suites create
+        # host outputs and inject input into the same compositor.
+        self._lock_fd = os.open("/tmp/ultrabolic-live-suite.lock", os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

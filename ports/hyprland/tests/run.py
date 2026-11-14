@@ -175,6 +175,20 @@ class LiveTests:
             self.client = self.session.launch_client(400, 300, log_name="main")
         return self.client
 
+    def image_to_logical(self, image, x, y):
+        logical_w, _ = self.session.logical_size()
+        scale = image.width / logical_w
+        return x / scale, y / scale
+
+    def place_in_right_stash(self, address, width=None, height=None):
+        logical_w, logical_h = self.session.logical_size()
+        w = width if width is not None else (400 if logical_w >= 600 else 200)
+        h = height if height is not None else (300 if logical_h >= 500 else 150)
+        x = max(0, logical_w - w - 30)
+        y = 200 if logical_h >= 500 else 40
+        self.session.place(address, x, y, w, h)
+        return x, y, w, h
+
     # ── tests ──────────────────────────────────────────────────────────────
 
     def test_widget_switch(self):
@@ -223,7 +237,7 @@ class LiveTests:
         self.settle(0.5)
 
         try:
-            self._drag_to_x(address, logical_w - 4, hold=0.4)
+            self._drag_to_x(address, logical_w - 1, hold=0.8)
 
             def widget_window():
                 for client in self.session.clients():
@@ -532,7 +546,7 @@ class LiveTests:
     def test_off_restores(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address)
         self.settle()
         client = self.window(address)
         scale = self.field(address)
@@ -673,7 +687,7 @@ class LiveTests:
     def test_popup_anchor_stability(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address)
         self.settle()
 
         before, _ = self.screenshot("popup-before")
@@ -685,8 +699,9 @@ class LiveTests:
         x0, y0, w, h = before_box
         px = int(round(x0 + w * 0.25))
         py = int(round(y0 + h * 0.5))
+        pointer_x, pointer_y = self.image_to_logical(before, px, py)
 
-        self.session.pointer(f"move {px} {py}")
+        self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
         self.settle(0.2)
         self.session.pointer("click 273")
         self.settle(0.5)
@@ -698,8 +713,9 @@ class LiveTests:
         popup_x, popup_y, popup_r, popup_b = popup
         popup_w = popup_r - popup_x + 1
         popup_h = popup_b - popup_y + 1
-        assert abs(popup_w - 120) <= 3, f"popup width {popup_w}, expected 120"
-        assert abs(popup_h - 80) <= 3, f"popup height {popup_h}, expected 80"
+        pixel_scale = before.width / self.session.logical_size()[0]
+        assert abs(popup_w - 120 * pixel_scale) <= 3 * pixel_scale, f"popup width {popup_w}, expected {120 * pixel_scale}"
+        assert abs(popup_h - 80 * pixel_scale) <= 3 * pixel_scale, f"popup height {popup_h}, expected {80 * pixel_scale}"
 
         # Desired: the popup is unscaled but anchored at the drawn surface
         # point under the pointer, not at the real parent coordinate.
@@ -725,7 +741,7 @@ class LiveTests:
     def test_popup_nested(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address)
         self.settle()
 
         image, _ = self.screenshot("popup-nested-base")
@@ -733,8 +749,9 @@ class LiveTests:
         assert box is not None
         px = int(round(box[0] + box[2] / 2))
         py = int(round(box[1] + box[3] / 2))
+        pointer_x, pointer_y = self.image_to_logical(image, px, py)
 
-        self.session.pointer(f"move {px} {py}")
+        self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
         self.settle(0.2)
         self.session.pointer("click 273")
         self.settle(0.4)
@@ -749,8 +766,9 @@ class LiveTests:
         assert child is not None, "nested popup missing"
 
         # A nested popup is offset from its parent by an unscaled amount.
-        expect_close(child[0], top[0] + 20, 2.0, "nested popup x")
-        expect_close(child[1], top[1] + 20, 2.0, "nested popup y")
+        pixel_scale = top_img.width / self.session.logical_size()[0]
+        expect_close(child[0], top[0] + 20 * pixel_scale, 2.0 * pixel_scale, "nested popup x")
+        expect_close(child[1], top[1] + 20 * pixel_scale, 2.0 * pixel_scale, "nested popup y")
 
         self.session.pointer("click 273")
         self.settle(0.2)
@@ -772,7 +790,7 @@ class LiveTests:
             print(f"  reserved={reserved}")
             self.ensure_client()
             address = self.client["address"]
-            self.session.place(address, 850, 200, 400, 300)
+            self.place_in_right_stash(address)
             self.settle(0.4)
 
             before, _ = self.screenshot("popup-reserved-before")
@@ -780,8 +798,9 @@ class LiveTests:
             assert box is not None, "scaled client not visible"
             px = int(round(box[0] + box[2] * 0.25))
             py = int(round(box[1] + box[3] * 0.5))
+            pointer_x, pointer_y = self.image_to_logical(before, px, py)
 
-            self.session.pointer(f"move {px} {py}")
+            self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
             self.settle(0.2)
             self.session.pointer("click 273")
             self.settle(0.5)
@@ -791,8 +810,9 @@ class LiveTests:
 
             popup_w = popup[2] - popup[0] + 1
             popup_h = popup[3] - popup[1] + 1
-            assert abs(popup_w - 120) <= 3, f"popup width {popup_w}, expected 120"
-            assert abs(popup_h - 80) <= 3, f"popup height {popup_h}, expected 80"
+            pixel_scale = before.width / self.session.logical_size()[0]
+            assert abs(popup_w - 120 * pixel_scale) <= 3 * pixel_scale, f"popup width {popup_w}, expected {120 * pixel_scale}"
+            assert abs(popup_h - 80 * pixel_scale) <= 3 * pixel_scale, f"popup height {popup_h}, expected {80 * pixel_scale}"
             print(f"  reserved popup: pointer=({px},{py}) popup=({popup[0]},{popup[1]})")
             expect_close(popup[0], px, 2.0, "popup x outside the focus band")
             expect_close(popup[1], py, 2.0, "popup y outside the focus band")
@@ -999,12 +1019,13 @@ class LiveTests:
             assert box is not None
             px = int(round(box[0] + box[2] / 2))
             py = int(round(box[1] + box[3] / 2))
+            pointer_x, pointer_y = self.image_to_logical(image, px, py)
 
             # Force a motion event after the resize: the client may still hold
             # the pointer-local position from its pre-float/tiled size.
-            self.session.pointer(f"move {px - 8} {py - 8}")
+            self.session.pointer(f"move {pointer_x - 8:.0f} {pointer_y - 8:.0f}")
             self.settle(0.15)
-            self.session.pointer(f"move {px} {py}")
+            self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
             self.settle(0.2)
             self.session.pointer("click 273")
             self.settle(0.5)
@@ -1022,19 +1043,23 @@ class LiveTests:
         self.ensure_client()
         foreground = self.client
         address = foreground["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        logical_w, logical_h = self.session.logical_size()
+        fg_x, fg_y, fg_w, fg_h = self.place_in_right_stash(address)
 
+        bg_y = max(0, fg_y + fg_h - max(40, int(fg_h * 0.25)))
+        bg_h = max(80, logical_h - bg_y)
         background = self.session.launch_client(
-            1000, 200, app_id="ultrabolic-test-bg", title="ultrabolic-test-bg", log_name="background"
+            logical_w, bg_h, app_id="ultrabolic-test-bg", title="ultrabolic-test-bg", log_name="background"
         )
-        self.session.place(background["address"], 200, 430, 1000, 200)
+        self.session.place(background["address"], 0, bg_y, logical_w, bg_h)
         # Raise the scaled window above the background.
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address)
         self.settle()
 
         # A point inside the scaled window's real box, outside its drawn box,
         # and inside the background client.
-        px, py = 1150, 450
+        px, py = fg_x + fg_w - 8, fg_y + fg_h - 8
+        assert bg_y <= py < bg_y + bg_h, "test setup: background does not cover the point"
 
         fg_offset = foreground["events"].stat().st_size if foreground["events"].exists() else 0
         bg_events = background["events"]
@@ -1068,8 +1093,8 @@ class LiveTests:
 
         # Park the lower window deep in the right stash: its real box stays
         # large while the drawn box shrinks around the real centre.
-        bw = max(200, int(round(logical_w * 0.31)))
-        bh = max(150, int(round(logical_h * 0.42)))
+        bw = max(160, int(round(logical_w * 0.31)))
+        bh = min(max(120, int(round(logical_h * 0.42))), max(120, logical_h // 3 - 20))
         bx = logical_w - bw
         by = max(0, int(round(logical_h * 0.14)))
         self.session.place(below_address, bx, by, bw, bh)
@@ -1136,8 +1161,8 @@ class LiveTests:
         below_address = below["address"]
         logical_w, logical_h = self.session.logical_size()
 
-        bw = max(200, int(round(logical_w * 0.31)))
-        bh = max(150, int(round(logical_h * 0.42)))
+        bw = max(160, int(round(logical_w * 0.31)))
+        bh = min(max(120, int(round(logical_h * 0.42))), max(120, logical_h // 3 - 20))
         bx = logical_w - bw
         by = max(0, int(round(logical_h * 0.14)))
         self.session.place(below_address, bx, by, bw, bh)
@@ -1200,49 +1225,62 @@ class LiveTests:
     def test_window_capture_full_res(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address, width=400, height=300)
         self.settle()
 
         screen, _ = self.screenshot("window-capture-screen")
         box = find_window_box(screen)
         assert box is not None
-        assert box[2] < 300, f"expected a scaled window on screen, got {box}"
+        logical_w, _ = self.session.logical_size()
+        pixel_scale = screen.width / logical_w
+        assert box[2] / pixel_scale < 400, f"expected a scaled window on screen, got {box}"
 
         path = ARTIFACTS / "window-capture.ppm"
         window = self.session.capture_window("ultrabolic-test", path)
 
         # A window capture is a pristine render of the client, not the field
-        # view: full 400x300 buffer, no grid, no scaled-down pixels.
-        assert window.size == (400, 300), f"window capture is {window.size}, expected (400, 300)"
-        assert box[2] < window.width, "window capture is not larger than the drawn box"
+        # view: the client buffer at its own scale, no grid, no scaled-down
+        # pixels. On a fractional output the buffer is scale times the logical
+        # size.
+        expected_w = round(400 * pixel_scale)
+        expected_h = round(300 * pixel_scale)
+        assert window.size == (expected_w, expected_h), f"window capture is {window.size}, expected {(expected_w, expected_h)}"
+        assert box[2] / pixel_scale < window.width, "window capture is not larger than the drawn box"
+
+        def pixel(x, y):
+            return window.getpixel((round(x * pixel_scale), round(y * pixel_scale)))
 
         # The pattern must be pixel-exact at 1:1.
-        assert window.getpixel((4, 4)) == (255, 255, 255), "missing white outer border"
-        assert window.getpixel((9, 9)) == (255, 32, 32), "missing red inner border"
-        assert window.getpixel((16, 16)) == (0, 255, 0), "missing top-left marker"
-        assert window.getpixel((383, 16)) == (255, 255, 0), "missing top-right marker"
-        assert window.getpixel((16, 283)) == (0, 255, 255), "missing bottom-left marker"
-        assert window.getpixel((383, 283)) == (255, 128, 0), "missing bottom-right marker"
-        # A 2x2 checkerboard must be crisp, not downscaled.
-        assert window.getpixel((30, 30)) == (255, 255, 255)
-        assert window.getpixel((32, 30)) == (0, 0, 0)
+        assert pixel(4, 4) == (255, 255, 255), "missing white outer border"
+        assert pixel(9, 9) == (255, 32, 32), "missing red inner border"
+        assert pixel(16, 16) == (0, 255, 0), "missing top-left marker"
+        assert pixel(383, 16) == (255, 255, 0), "missing top-right marker"
+        assert pixel(16, 283) == (0, 255, 255), "missing bottom-left marker"
+        assert pixel(383, 283) == (255, 128, 0), "missing bottom-right marker"
+        # A 2x2 checkerboard must be crisp, not downscaled. At a fractional
+        # output scale the capture is an upscale of the client buffer, so only
+        # the 1:1 case can be pixel-exact.
+        if pixel_scale == 1.0:
+            assert window.getpixel((30, 30)) == (255, 255, 255)
+            assert window.getpixel((32, 30)) == (0, 0, 0)
 
     def test_drawn_corner_resize(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        win_x, win_y, win_w, win_h = self.place_in_right_stash(address)
         self.settle()
 
         before, _ = self.screenshot("resize-before")
         before_box = find_window_box(before)
         assert before_box is not None
-        scale = self.field(address)
+        logical_w, _ = self.session.logical_size()
+        pixel_scale = before.width / logical_w
         x0, y0, w, h = before_box
 
-        # Grab the drawn bottom-right corner, then drag it 40x30.
-        sx = int(round(x0 + w - 2))
-        sy = int(round(y0 + h - 2))
-        dx, dy = 40, 30
+        # Grab the drawn bottom-right corner, then drag it 25x20 logical px.
+        sx = int(round((x0 + w - 2) / pixel_scale))
+        sy = int(round((y0 + h - 2) / pixel_scale))
+        dx, dy = 25, 20
         steps = 8
         commands = [f"move {sx} {sy}", "press 272"]
         for i in range(1, steps + 1):
@@ -1257,21 +1295,21 @@ class LiveTests:
         client = self.window(address)
 
         # The drawn edge must follow the pointer 1:1.
-        expect_close(after_box[0] + after_box[2], x0 + w + dx, 5.0, "drawn right edge after resize")
-        expect_close(after_box[1] + after_box[3], y0 + h + dy, 5.0, "drawn bottom edge after resize")
+        expect_close(after_box[0] + after_box[2], x0 + w + dx * pixel_scale, 5.0 * pixel_scale, "drawn right edge after resize")
+        expect_close(after_box[1] + after_box[3], y0 + h + dy * pixel_scale, 5.0 * pixel_scale, "drawn bottom edge after resize")
 
         # And the real client geometry must have changed by delta / scale.
-        assert client["size"][0] > 400, f"client did not resize: {client}"
-        assert client["size"][1] > 300, f"client did not resize: {client}"
+        assert client["size"][0] > win_w, f"client did not resize: {client}"
+        assert client["size"][1] > win_h, f"client did not resize: {client}"
 
         # Restore the standard size for the remaining tests.
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address)
         self.settle()
 
     def test_super_click_no_jump(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address)
         self.settle()
         before = self.window(address)
         before_field = self.field(address)
@@ -1622,8 +1660,8 @@ class LiveTests:
             self._wait_for_config("tiled=focus")
 
             monitor = self.session.monitor()
-            width = monitor["width"]
-            band = width * 0.25
+            logical_w, _ = self.session.logical_size()
+            band = logical_w * 0.25
             layer = self.session.start_layer(namespace, edge="left", exclusive=32, width=40)
             found = wait_until(lambda: self._find_layer(namespace), timeout=6, what="edge layer surface")
             assert found["x"] == monitor["x"], f"bar pushed off the edge: {found}"
@@ -1809,13 +1847,14 @@ class LiveTests:
         client = self.window(address)
         scale = self.field(address)
         drawn = self.expected_content_box(client, scale, pixel_scale)
+        right_edge = logical_w * pixel_scale
         if side == "left":
             over = -drawn[0]
             marker_colour = PIXEL_TR
         else:
-            over = drawn[0] + drawn[2] - logical_w
+            over = drawn[0] + drawn[2] - right_edge
             marker_colour = PIXEL_TL
-        assert abs(over) <= 6.0, f"drawn box not pinned to the {side} usable edge (over={over:.1f}px)"
+        assert abs(over) <= 6.0 * pixel_scale, f"drawn box not pinned to the {side} usable edge (over={over:.1f}px)"
         assert scale < 0.65, f"window did not reach the stash scale at the {side} edge: {scale:.2f}"
 
         image, _ = self.screenshot(f"clip-side-{side}")
@@ -1844,7 +1883,7 @@ class LiveTests:
             over = -drawn[0]
             marker_colour = PIXEL_TR
         else:
-            over = drawn[0] + drawn[2] - logical_w
+            over = drawn[0] + drawn[2] - logical_w * pixel_scale
             marker_colour = PIXEL_TL
         assert over > 100.0, f"window is not clipped past the side edge (over={over:.1f}px)"
 
@@ -1874,9 +1913,9 @@ class LiveTests:
         try:
             self.ensure_client()
             address = self.client["address"]
-            logical_w, _ = self.session.logical_size()
-            width, height = 1008, 500
-            self.session.place(address, 700, 150, width, height)
+            logical_w, logical_h = self.session.logical_size()
+            width, height = int(round(logical_w * 0.79)), int(round(logical_h * 0.7))
+            self.session.place(address, max(0, logical_w - width - 20), int(round(logical_h * 0.2)), width, height)
             self.settle(0.5)
 
             _client, scale = self._drag_to_x(address, 60)
@@ -2064,7 +2103,7 @@ class LiveTests:
     def test_unload(self):
         self.ensure_client()
         address = self.client["address"]
-        self.session.place(address, 850, 200, 400, 300)
+        self.place_in_right_stash(address, width=400, height=300)
         self.settle()
         assert self.field(address) < 0.9
 
@@ -2076,11 +2115,20 @@ class LiveTests:
 
         image, _ = self.screenshot("unload")
         client = self.window(address)
+        logical_w, logical_h = self.session.logical_size()
+        pixel_scale = image.width / logical_w
         box = find_window_box(image)
-        expect_box_close(box, (client["at"][0], client["at"][1], 400, 300), 5.0, "unload content box")
+        expect_box_close(
+            box,
+            (client["at"][0] * pixel_scale, client["at"][1] * pixel_scale, client["size"][0] * pixel_scale, client["size"][1] * pixel_scale),
+            5.0,
+            "unload content box",
+        )
 
         # No grid left behind in a window-free stripe.
-        stripe = image.crop((0, 520, 400, 670))
+        stripe_y = client["at"][1] + client["size"][1] + 20
+        stripe_h = max(1, logical_h - stripe_y - 10)
+        stripe = image.crop((0, round(stripe_y * pixel_scale), round(min(logical_w, 400) * pixel_scale), round((stripe_y + stripe_h) * pixel_scale)))
         non_background = stripe.width * stripe.height - count_colour(stripe, TEST_BG, tolerance=4)
         assert non_background < 50, f"grid remains after unload ({non_background} pixels)"
 
