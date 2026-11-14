@@ -156,6 +156,10 @@ run = "scripts/run-session"
 description = "Copy scripts/run-session to ~/.local/bin/run-session"
 run = "install -Dm755 scripts/run-session ~/.local/bin/run-session"
 
+[tasks."export:public"]
+description = "Copy the publishable tree into a public checkout (--dest DIR, add --commit)"
+run = "scripts/export-public"
+
 # ── live tests ─────────────────────────────────────────────────────────────
 
 [tasks."test:live:hyprland"]
