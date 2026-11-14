@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "profile.hpp"
 #include "window_box.hpp"
 
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -142,6 +143,18 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                     } else if (ACTION == "reload") {
                         ultrabolic::reloadAll();
                         out = std::format("ultrabolic: {}", ultrabolic::describeConfig());
+                    } else if (ACTION == "profile") {
+                        std::string_view rest = arguments;
+                        rest.remove_prefix(std::min(rest.size(), ACTION.size()));
+                        while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t'))
+                            rest.remove_prefix(1);
+                        if (!rest.empty() && ultrabolic::word(rest) != "reset") {
+                            out = "ultrabolic: usage: ultrabolic profile [reset]";
+                        } else {
+                            if (!rest.empty())
+                                ultrabolic::profileReset();
+                            out = ultrabolic::profileReport();
+                        }
                     } else if (ACTION == "config") {
                         if (ultrabolic::configFileChanged())
                             ultrabolic::reloadAll();
@@ -165,6 +178,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             return;
         if (ultrabolic::configFileChanged())
             ultrabolic::reloadAll();
+        ultrabolic::profileFrame();
         ultrabolic::drawField(event.context->get(), event.monitor);
     });
 

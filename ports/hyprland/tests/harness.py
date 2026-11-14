@@ -59,9 +59,9 @@ def wait_until(predicate, timeout=5.0, interval=0.05, what="condition"):
 
 class HyprlandSession:
     def __init__(self, runtime: Path | None = None, keep: bool = False, log_path: Path | None = None, transform: int = 0, scale: str = "1"):
-        self.runtime = runtime or Path("/tmp/ubt/runtime")
+        self.runtime = runtime or Path(os.environ.get("ULTRABOLIC_TEST_RUNTIME", "/tmp/ubt/runtime"))
         self.keep = keep
-        self.log_path = log_path or Path("/tmp/ubt/hyprland.log")
+        self.log_path = log_path or (self.runtime.parent / "hyprland.log")
         self.transform = transform
         self.scale = scale
         self.proc: subprocess.Popen | None = None
@@ -69,9 +69,13 @@ class HyprlandSession:
         self.wayland: Path | None = None
         self.processes: list[subprocess.Popen] = []
         self.vpointer: subprocess.Popen | None = None
+        self.nested_host_window: str | None = None
         self.host_output: str | None = None
         self.host_focus_before: str | None = None
-        self.host_workspace_before: int | None = None
+        self.host_workspace_before: str | None = None
+        self.host_workspace_before_name: str | None = None
+        self.host_monitor_before: str | None = None
+        self._host_clients_before: set[str] = set()
         self._lock_fd: int | None = None
         self._host_plugin_loaded: bool | None = None
 
@@ -130,7 +134,6 @@ class HyprlandSession:
 
     def _host_hyprland(self):
         """Return (env, wl_socket) for the host Hyprland instance, if any."""
-        host_runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
         try:
             proc = subprocess.run(
                 ["hyprctl", "instances", "-j"],
@@ -140,9 +143,9 @@ class HyprlandSession:
                 timeout=5,
             )
             instances = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else []
+            wanted = Path(self._host_wayland()).name
         except Exception:
             return None
-        wanted = Path(self._host_wayland()).name
         for instance in instances:
             if instance.get("wl_socket") == wanted:
                 env = self._host_env()
@@ -227,7 +230,10 @@ class HyprlandSession:
         subprocess.run(["hyprctl", "eval", rule], env=host_env, capture_output=True, text=True, timeout=10)
 
     def _host_dispatch(self, host_env, lua):
-        subprocess.run(["hyprctl", "dispatch", lua], env=host_env, capture_output=True, text=True, timeout=10)
+        try:
+            subprocess.run(["hyprctl", "dispatch", lua], env=host_env, capture_output=True, text=True, timeout=10)
+        except Exception:
+            return
 
     def _make_nested_floating(self):
         """Float and size the nested compositor window on the host.
@@ -297,7 +303,7 @@ class HyprlandSession:
         if not host:
             return
         env, _ = host
-        address = getattr(self, "nested_host_window", None)
+        address = self.nested_host_window
         if not address:
             # The nested window was not found (or has not mapped yet). If the
             # host runs the plugin, a full damage still forces a host frame.
@@ -307,15 +313,122 @@ class HyprlandSession:
         self._host_dispatch(env, f'hl.dsp.window.move({{x=-1,y=0,relative=true,window="address:{address}"}})')
 
     def _restore_host_focus(self):
-        """Give focus back to the user after the nested window maps."""
-        host = self._host_hyprland()
-        if not host:
+        """Give focus back only when the test holds it.
+
+        The suite records the user's focus at start, but must not drag them
+        back if they have moved to another workspace while it ran. Restore only
+        while the active monitor is the private test output or the nested
+        compositor window itself.
+        """
+        snapshot = self._current_host_focus()
+        if not snapshot or not self._test_owns_focus(snapshot):
             return
-        env, _ = host
-        if self.host_focus_before:
-            self._host_dispatch(env, f'hl.dsp.focus({{window="address:{self.host_focus_before}"}})')
-        elif self.host_workspace_before is not None:
-            self._host_dispatch(env, f'hl.dsp.focus({{workspace={self.host_workspace_before}}})')
+        self._apply_host_focus(self._start_focus())
+
+    def _start_focus(self):
+        return {
+            "monitor": self.host_monitor_before,
+            "workspace": self.host_workspace_before,
+            "workspace_name": self.host_workspace_before_name,
+            "window": self.host_focus_before,
+        }
+
+    def _host_query(self, env, command):
+        try:
+            proc = subprocess.run(["hyprctl", "-j", command], env=env, capture_output=True, text=True, timeout=5)
+        except Exception:
+            return None
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        try:
+            return json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            return None
+
+    def _host_focus_snapshot(self, env):
+        workspace = self._host_query(env, "activeworkspace")
+        window = self._host_query(env, "activewindow")
+        workspace = workspace if isinstance(workspace, dict) else {}
+        window = window if isinstance(window, dict) else {}
+        if not workspace and not window:
+            return None
+        return {
+            "monitor": workspace.get("monitor"),
+            "workspace": workspace.get("address") or workspace.get("name"),
+            "workspace_name": workspace.get("name"),
+            "window": window.get("address"),
+            "window_class": window.get("class"),
+            "window_title": window.get("title"),
+        }
+
+    def _current_host_focus(self):
+        try:
+            host = self._host_hyprland()
+            if not host:
+                return None
+            return self._host_focus_snapshot(host[0])
+        except Exception:
+            return None
+
+    def _test_owns_focus(self, snapshot):
+        if self.host_output is not None and snapshot.get("monitor") == self.host_output:
+            return True
+        if self.nested_host_window is not None and snapshot.get("window") == self.nested_host_window:
+            return True
+        if self.nested_host_window is None and snapshot.get("window") not in self._host_clients_before:
+            # The host window was not found by title/class. Fall back to the
+            # same match, but only for a client that appeared after the test
+            # started, so another nested session is not mistaken for ours.
+            try:
+                socket = Path(self._host_wayland()).name.lower()
+            except Exception:
+                socket = ""
+            title = (snapshot.get("window_title") or "").lower()
+            klass = (snapshot.get("window_class") or "").lower()
+            return (bool(socket) and socket in title) or "aquamarine" in klass or "hyprland" in klass
+        return False
+
+    def _apply_host_focus(self, snapshot):
+        """Focus the recorded window, or its monitor and workspace."""
+        if not snapshot:
+            return
+        try:
+            host = self._host_hyprland()
+            if not host:
+                return
+            env, _ = host
+            current = self._host_focus_snapshot(env)
+            if current:
+                if snapshot.get("window") and current.get("window") == snapshot.get("window"):
+                    return
+                if not snapshot.get("window"):
+                    target = snapshot.get("workspace") or snapshot.get("workspace_name")
+                    if current.get("monitor") == snapshot.get("monitor") and current.get("workspace") == target:
+                        return
+            if snapshot.get("window") and self._host_window_exists(env, snapshot["window"]):
+                # Focusing the window restores its monitor and workspace,
+                # including a special workspace that `activeworkspace` reports
+                # as the regular workspace underneath.
+                self._host_dispatch(env, f'hl.dsp.focus({{window="address:{snapshot["window"]}"}})')
+                return
+            if snapshot.get("monitor"):
+                self._host_dispatch(env, f'hl.dsp.focus({{monitor={self._lua_string(snapshot["monitor"])}}})')
+            workspace = snapshot.get("workspace") or snapshot.get("workspace_name")
+            if workspace:
+                self._host_dispatch(env, f'hl.dsp.focus({{workspace={self._lua_string(workspace)}}})')
+        except Exception:
+            return
+
+    @staticmethod
+    def _lua_string(value):
+        return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def _host_window_exists(self, env, address):
+        try:
+            clients = self._host_clients(env)
+        except Exception:
+            return False
+        return any(client.get("address") == address for client in clients)
 
     def _write_config(self) -> Path:
         config = self.runtime.parent / "hyprland.lua"
@@ -381,7 +494,7 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         except BlockingIOError:
             os.close(self._lock_fd)
             self._lock_fd = None
-            raise HarnessError("another live test session is already using /tmp/ubt")
+            raise HarnessError("another live test session is running")
         if self.runtime.exists():
             shutil.rmtree(self.runtime)
         self.runtime.mkdir(parents=True)
@@ -394,25 +507,20 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         self.host_output = None
         self.host_focus_before = None
         self.host_workspace_before = None
+        self.host_workspace_before_name = None
+        self.host_monitor_before = None
         if host:
             host_env = host[0]
             try:
                 self._host_clients_before = {c["address"] for c in self._host_clients(host_env)}
             except Exception:
                 pass
-            try:
-                current = subprocess.run(
-                    ["hyprctl", "-j", "activewindow"], env=host_env, capture_output=True, text=True, timeout=5
-                )
-                if current.returncode == 0 and current.stdout.strip():
-                    self.host_focus_before = json.loads(current.stdout).get("address")
-                workspace = subprocess.run(
-                    ["hyprctl", "-j", "activeworkspace"], env=host_env, capture_output=True, text=True, timeout=5
-                )
-                if workspace.returncode == 0 and workspace.stdout.strip():
-                    self.host_workspace_before = json.loads(workspace.stdout).get("id")
-            except Exception:
-                pass
+            snapshot = self._host_focus_snapshot(host_env)
+            if snapshot:
+                self.host_focus_before = snapshot["window"]
+                self.host_workspace_before = snapshot["workspace"] or snapshot["workspace_name"]
+                self.host_workspace_before_name = snapshot["workspace_name"]
+                self.host_monitor_before = snapshot["monitor"]
             self._remove_stale_host_outputs(host_env)
             output = f"UBT-{os.getpid()}"
             self._prepare_host_output(host_env, output)
@@ -483,6 +591,12 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         return None
 
     def stop(self):
+        # Remember where the user is now. Tearing down the nested window and its
+        # output can make Hyprland fall back to the focus from before the test,
+        # so restore this snapshot afterwards instead of the start state.
+        user_focus = self._current_host_focus()
+        test_owns = user_focus is not None and self._test_owns_focus(user_focus)
+        start_focus = self._start_focus()
         for client in list(self.processes):
             self._terminate(client)
         self.processes.clear()
@@ -497,23 +611,33 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
             try:
                 self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait(timeout=5)
+                try:
+                    self.proc.kill()
+                    self.proc.wait(timeout=5)
+                except Exception:
+                    pass
         self.proc = None
 
         if self.host_output:
             host = self._host_hyprland()
             if host:
                 host_env, _ = host
-                subprocess.run(
-                    ["hyprctl", "output", "remove", self.host_output],
-                    env=host_env,
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
+                try:
+                    subprocess.run(
+                        ["hyprctl", "output", "remove", self.host_output],
+                        env=host_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                except Exception:
+                    pass
             self.host_output = None
-            self._restore_host_focus()
+
+        # When the test owned focus, the user's current focus is the nested
+        # window or output; restore the state from before the test instead.
+        self._apply_host_focus(start_focus if test_owns or user_focus is None else user_focus)
+        self.nested_host_window = None
 
         self._clear_config_files()
         if not self.keep and self.runtime.exists():
@@ -679,8 +803,6 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         # so only send it when the desired state differs.
         if bool(current.get("floating")) != floating:
             self.dispatch('hl.dsp.window.float({action="toggle"})')
-        self.dispatch(f"hl.dsp.window.resize({{x={width},y={height}}})")
-        self.dispatch(f"hl.dsp.window.move({{x={x},y={y}}})")
 
         def placed():
             for c in self.clients_json():
@@ -689,7 +811,17 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
                         return c
             return None
 
-        return wait_until(placed, timeout=5, what=f"window {address} placed at {x},{y} {width}x{height}")
+        # A configure left over from the previous gesture can land after this
+        # resize and restore the old width. Retry the geometry once.
+        for attempt in range(2):
+            self.dispatch(f"hl.dsp.window.resize({{x={width},y={height}}})")
+            self.dispatch(f"hl.dsp.window.move({{x={x},y={y}}})")
+            try:
+                return wait_until(placed, timeout=2.5, what=f"window {address} placed at {x},{y} {width}x{height}")
+            except HarnessError:
+                if attempt:
+                    raise
+                time.sleep(0.2)
 
     def close_client(self, info):
         proc = info.get("process")

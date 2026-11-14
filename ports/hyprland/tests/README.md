@@ -75,8 +75,10 @@ hyprctl output remove UBT-<pid>
 - `off` removes the grid and retiles; `on` restores both
 - unload leaves the compositor alive and the window full-size with no grid
 
-Artifacts and the nested log are written to `/tmp/ubt/` (`artifacts/`,
-`hyprland.lua`, `hyprland.log`, client event logs).
+Artifacts and the nested log are written under the session runtime's parent
+(default `/tmp/ubt/`: `artifacts/`, `hyprland.lua`, `hyprland.log`, client event
+logs). Set `ULTRABOLIC_TEST_RUNTIME` to use a different runtime directory; the
+suites still serialize on one global host lock.
 
 ## Host requirements
 
@@ -95,9 +97,9 @@ mise run hypr:bench
 python3 ports/hyprland/tests/bench.py --duration 8
 ```
 
-The benchmark drives a continuously damaged test window and reports the nested
-compositor CPU time and commit rate. The first scenario is the plugin
-**unloaded**; the summary shows each loaded scenario's delta from it. A 15 s run
-put the baseline at ~32% (the nested compositor + client), the grid at +0.4pp,
-and scaled windows at -4pp (fewer pixels). Do not read the total as plugin cost.
-Results are recorded in `ports/hyprland/TODO.md`.
+The benchmark drives a continuously animating client (`es2gears_wayland`, or
+`foot` when that is unavailable) and reports the nested compositor's CPU time.
+The first scenario is the plugin **unloaded**; the summary shows each loaded
+scenario's delta from it. Rows cover the grid with and without scaling and
+looping `borderangle` animations. Set `ULTRABOLIC_TEST_RUNTIME` to choose the
+private runtime. Results are recorded in `ports/hyprland/TODO.md`.

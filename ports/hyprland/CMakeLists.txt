@@ -30,6 +30,7 @@ add_library(ultrabolic SHARED
     src/input.cpp
     src/layout.cpp
     src/overlay.cpp
+    src/profile.cpp
     src/render.cpp
     src/widgets.cpp
 )

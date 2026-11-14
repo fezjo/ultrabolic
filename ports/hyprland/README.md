@@ -87,6 +87,7 @@ hyprctl ultrabolic on               # enable scaling and drag highlighting
 hyprctl ultrabolic off              # back to full size
 hyprctl ultrabolic reload           # re-read the config and re-apply the layout
 hyprctl ultrabolic config           # active values and the config file in use
+hyprctl ultrabolic profile          # render-pass timings, ULTRABOLIC_PROFILE=1
 ```
 
 Only floating windows are affected: a tiled window's geometry belongs to the
@@ -99,7 +100,7 @@ centre band.
 mise run hypr:unit        # pure field/drag/clamp math, CTest
 mise run test:live:hyprland
 mise run test             # both
-mise run hypr:bench       # CPU/commit-rate benchmark, no optimization implied
+mise run hypr:bench       # compositor CPU benchmark, no optimization implied
 ```
 
 The live suite runs in a private nested Hyprland on a private headless output:

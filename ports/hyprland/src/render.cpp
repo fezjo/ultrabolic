@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "profile.hpp"
 #include "window_box.hpp"
 
 #include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
@@ -45,6 +46,8 @@ namespace ultrabolic {
             if (!context.monitor || !in.success || !in.framebuffer || !in.framebuffer->getTexture() || context.standalone || context.renderingSnapshot)
                 return in;
 
+            CProfileScope transformScope(EProfileBucket::Transform);
+
             const double deviceScale = context.monitor->m_scale;
             const double padding     = 1.0 / deviceScale;
 
@@ -88,7 +91,10 @@ namespace ultrabolic {
                 // turns the downscale into a box filter instead of sparse
                 // bilinear taps, which keeps glyph shapes legible at mid scales.
                 sourceTexture->bind();
-                glGenerateMipmap(GL_TEXTURE_2D);
+                {
+                    CProfileScope mipScope(EProfileBucket::Mip);
+                    glGenerateMipmap(GL_TEXTURE_2D);
+                }
                 sourceTexture->minFilter = GL_LINEAR_MIPMAP_LINEAR;
                 sourceTexture->magFilter = GL_LINEAR;
             }

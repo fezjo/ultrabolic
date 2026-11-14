@@ -28,7 +28,10 @@ below are open.
 - [x] **Live test harness.** Private nested Hyprland on a host headless output,
       solid background, reusable test-pattern client, virtual pointer and
       window-capture client. `mise run test:live:hyprland` / `mise run test`;
-      see `ports/hyprland/tests/README.md`.
+      see `ports/hyprland/tests/README.md`. Focus restore follows the user:
+      if they move to another workspace while the suite runs, teardown puts
+      them back where they are at stop instead of on the window that was
+      focused at start.
 
 ## Core issues
 
@@ -192,13 +195,50 @@ below are open.
       The ~30% is the nested test compositor + animated client, not the plugin.
       The plugin's marginal cost is under 1 point for the grid and negative for
       scaled windows (fewer pixels are drawn). Do not optimize the plugin on the
-      basis of the total number; profile only real-session regressions.
-- [ ] Measure the cost of mip-chain generation on first minification, the
-      per-frame grid/highlight pass, and the transformed-window offscreen pass
-      separately. Border damage currently redraws the whole transformed box
-      twice per animation tick, so a looping `borderangle` animation re-renders
-      every scaled window each frame; damage only the drawn ring if that shows
-      up in a profile.
+      basis of the total number; profile only real-session regressions. This
+      run used the test client as the workload; the bench now animates an
+      `es2gears_wayland` client and its numbers are below.
+- [x] **Measure mip generation, the grid pass and the transformed-window pass.**
+      `ULTRABOLIC_PROFILE=1` enables per-call timers and
+      `hyprctl ultrabolic profile [reset]` prints them (`mip`, `transform`,
+      `grid`, `gridbuild`, `highlightbuild`, plus a render count). Buckets
+      nest: `transform` includes `mip`, and `grid` includes both texture
+      builds. Nested 1280x720, one core = 100%, 60 fps, ~240 renders:
+      - mip: 0.11–0.19 ms total over 239–241 renders for 400x300 and 1200x800
+        sources, i.e. 0.45–0.8 µs per minified window per frame. The mip
+        bucket stayed that small while the first transform after a fresh
+        start paid ~1.4 ms once, so that one-off is not the mip chain.
+      - grid/highlight pass: `drawField` 1.0–1.6 ms total over 240 renders,
+        i.e. 4–7 µs per frame for the cache lookup and one `CTexPassElement`.
+        The cached texture build was 15–21 ms per rebuild at 1280x720 and
+        only runs when the grid key (colour, thickness, shape or monitor
+        size) changes.
+      - transformed window: `CFieldTransformer::transform` 1.8–2.8 ms over
+        240 renders, i.e. 8–12 µs per frame. With an animating
+        `es2gears_wayland` client at 60 fps, total compositor CPU was
+        0.79 ms/frame scaled against 0.71 ms at 1:1; the rest of the
+        difference is the offscreen source render before the transformer.
+      - borderangle: an ad-hoc profiler run with the static test-pattern
+        client at 60 fps gave 1.0–1.4 ms/frame total compositor CPU at 1:1
+        and 1.3–1.6 ms/frame scaled (0.1–0.5 ms/frame more than 1:1 across
+        runs). `hypr:bench` drives the animating client and reports 8.0% at
+        1:1, 10.0% scaled and 10.2% with the grid against a ~5% base. Border
+        damage is issued twice per tick but accumulates into one frame; it
+        redraws the whole transformed window. Ring-only damage was tried and
+        left the offscreen source pass untouched, so the CPU difference stayed
+        inside run-to-run noise. Full-box damage stays.
+- [x] **`grid-only` in the benchmark draws the grid.** The row used to run
+      `ultrabolic off`, which also hides the grid, so its +0.4pp above
+      measured "plugin loaded, nothing drawn". It now runs enabled with the
+      window at 1:1, and `hypr:bench` drives a continuously animating
+      `es2gears_wayland` client (the old SIGUSR1 pokes do not wake the
+      test client's `wl_display_dispatch`). A 6 s run: unloaded 5.0%,
+      focus 5.0%, grid-only 4.3% (within noise), scaled 5.5%,
+      scaled-grid 6.0% (the grid delta is ±0.5pp, below the run-to-run
+      spread). The bench delta is the full render pass; the profiler's
+      4–7 µs/frame `drawField` figure is plugin CPU only. `hypr:bench` also
+      has `borderangle`, `scaled-borderangle` and `scaled-borderangle-grid`
+      rows.
 
 ## Hyprland open bugs (reported live, latest build)
 

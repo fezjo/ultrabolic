@@ -48,9 +48,6 @@ from harness import (
     wait_until,
 )
 
-ARTIFACTS = Path("/tmp/ubt/artifacts")
-
-
 class SkipTest(Exception):
     pass
 
@@ -152,8 +149,9 @@ class LiveTests:
         )
 
     def screenshot(self, name, region=None):
-        ARTIFACTS.mkdir(parents=True, exist_ok=True)
-        path = ARTIFACTS / f"{name}.png"
+        artifacts = self.session.runtime.parent / "artifacts"
+        artifacts.mkdir(parents=True, exist_ok=True)
+        path = artifacts / f"{name}.png"
         image = self.session.capture(path, region=region)
         return image, path
 
@@ -1235,7 +1233,7 @@ class LiveTests:
         pixel_scale = screen.width / logical_w
         assert box[2] / pixel_scale < 400, f"expected a scaled window on screen, got {box}"
 
-        path = ARTIFACTS / "window-capture.ppm"
+        path = self.session.runtime.parent / "artifacts" / "window-capture.ppm"
         window = self.session.capture_window("ultrabolic-test", path)
 
         # A window capture is a pristine render of the client, not the field
@@ -1928,6 +1926,9 @@ class LiveTests:
             self._restore_client(address)
         finally:
             config_path.unlink(missing_ok=True)
+            # The watcher is throttled to 500 ms; the next test must not start
+            # from the wide-band config while the deletion is still pending.
+            self.session.ultrabolic("reload")
 
     def _check_vertical_clip_case(self, address, x, y, win_w, win_h, logical_h, direction, clip_fraction, pixel_scale):
         """Drag the window past one vertical edge and measure a corner marker."""
@@ -2150,10 +2151,6 @@ def main():
     if not CLIENT.exists():
         raise SystemExit(f"test client not built: {CLIENT}")
 
-    plugin_runtime = Path("/tmp/ubt/ultrabolic.so")
-    plugin_runtime.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(PLUGIN, plugin_runtime)
-
     # `timeout` sends SIGTERM, whose default action skips the `finally` block
     # below. Turn it into SystemExit so the nested compositor and the private
     # host output are removed instead of becoming a phantom workspace in the
@@ -2169,6 +2166,8 @@ def main():
     skips = []
     try:
         session.start()
+        plugin_runtime = session.runtime.parent / "ultrabolic.so"
+        shutil.copy2(PLUGIN, plugin_runtime)
         session.plugin_load(plugin_runtime)
         wait_until(lambda: "ultrabolic:" in session.ultrabolic("config"), timeout=5, what="ultrabolic command")
         session.ultrabolic("on")

@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "profile.hpp"
 #include "window_box.hpp"
 
 #include <hyprland/src/layout/LayoutManager.hpp>
@@ -166,6 +167,7 @@ namespace ultrabolic {
         std::unordered_map<Monitor::CMonitor*, SOverlay> g_overlays;
 
         SP<Render::ITexture> buildFieldTexture(PHLMONITOR mon) {
+            CProfileScope buildScope(EProfileBucket::GridBuild);
             const double width  = mon->m_size.x;
             const double height = mon->m_size.y;
 
@@ -215,6 +217,7 @@ namespace ultrabolic {
         std::unordered_map<Monitor::CMonitor*, SHighlight> g_highlights;
 
         SP<Render::ITexture> buildHighlightTexture(PHLMONITOR mon, const CBox& band, int kc, int span) {
+            CProfileScope highlightScope(EProfileBucket::HighlightBuild);
             const double sx = mon->m_transformedSize.x / mon->m_size.x;
             const double sy = mon->m_transformedSize.y / mon->m_size.y;
             SCanvas      canvas =
@@ -320,7 +323,8 @@ namespace ultrabolic {
         if (g_unloading || !g_enabled || g_cfg.gridMode == 0)
             return;
 
-        SOverlay& overlay = g_overlays[mon.get()];
+        CProfileScope passScope(EProfileBucket::GridPass);
+        SOverlay&     overlay = g_overlays[mon.get()];
         SOverlayKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, g_cfg.gridColor, g_cfg.gridAlpha, g_cfg.gridThickness};
         if (!overlay.texture || overlay.key != key) {
             overlay.texture = buildFieldTexture(mon);
