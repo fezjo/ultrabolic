@@ -24,6 +24,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 add_library(ultrabolic SHARED
     src/main.cpp
     src/config.cpp
+    src/drag.cpp
     src/field.cpp
     src/fileconfig.cpp
     src/input.cpp

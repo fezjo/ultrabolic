@@ -347,11 +347,14 @@ Symptom → cause → prevention. See §8 for the regression layer.
 
 ### 7.1 One drag session
 
-One object owns: window, hotspot, field box, field offset, previous scale,
-override, clamp result, threshold state. Hyprland keeps move and resize state
-separate (`g_dragGrab`, `g_dragResize`) because they are different gestures, but
-only one is valid at a time and drag begin clears the other. KWin adds a press
-snapshot that feeds the move state; only the move state writes geometry.
+One object owns: window, kind (move or resize), widget flag, hotspot, field
+box, field offset, previous scale, override, clamp result, threshold state.
+Hyprland stores this in `SDragSession` (`drag.hpp`); input writes the move and
+resize fields, widgets marks the card, and one `endDragSession()` runs the
+release path. Move and resize are different fields of the same record, not
+parallel records: only one can be valid, and starting either clears the other.
+KWin adds a press snapshot that feeds the move state; only the move state writes
+geometry.
 
 Duplicated: two writers alternate the override (flicker); native move pulls the
 window back to the real pointer; release takes scale from one path and position

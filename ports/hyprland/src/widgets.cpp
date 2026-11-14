@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "drag.hpp"
 #include "window_box.hpp"
 
 #include <hyprland/src/config/supplementary/executor/Executor.hpp>
@@ -60,9 +61,6 @@ namespace ultrabolic {
         std::optional<SPending>  g_pending;
         std::vector<WindowPtr>   g_suppressed;
         PHLWINDOWREF             g_restoreFocus;
-        PHLWINDOWREF             g_dragWindow;
-        bool                     g_dragActive   = false;
-        bool                     g_dragIsWidget = false;
         bool                     g_rulesValid   = false;
         bool                     g_lastEnabled  = false;
         std::vector<SWidgetRule> g_lastRules;
@@ -497,10 +495,8 @@ namespace ultrabolic {
             // press on the card is what starts the reverse swap. Handing the
             // active move over made the first post-map motion jitter the card
             // inward and immediately swap it back.
-            if (g_dragActive && g_dragWindow.lock() == ORIGINAL) {
-                g_dragActive   = false;
-                g_dragWindow   = {};
-                g_dragIsWidget = false;
+            if (dragSession().kind == EDragKind::Move && dragSession().window.lock() == ORIGINAL) {
+                dragSession().reset();
                 if (g_layoutManager && g_layoutManager->dragController())
                     g_layoutManager->dragController()->dragEnd();
             }
@@ -568,9 +564,7 @@ namespace ultrabolic {
                             reinterpret_cast<uintptr_t>(widget.get())));
 
             std::erase_if(g_slots, [&slot](const SSlot& entry) { return &entry == &slot; });
-            g_dragActive = false;
-            g_dragWindow = {};
-            g_dragIsWidget = false;
+            dragSession().reset();
 
             auto& controller = g_layoutManager->dragController();
             controller->dragEnd();
@@ -660,11 +654,14 @@ namespace ultrabolic {
     }
 
     void widgetsDragBegin(PHLWINDOW window) {
-        g_dragWindow   = window;
-        g_dragActive   = window != nullptr;
-        g_dragIsWidget = window && slotForWidget(window.get()) != nullptr;
+        auto& DRAG     = dragSession();
+        DRAG.kind      = window ? EDragKind::Move : EDragKind::None;
+        DRAG.window    = window;
+        DRAG.widget    = window && slotForWidget(window.get()) != nullptr;
+        DRAG.hotspot   = {};
+        DRAG.scale     = 1.0;
         g_dwell        = {};
-        if (window && !g_dragIsWidget) {
+        if (window && !DRAG.widget) {
             // A new drag is deliberate, so it clears the suppression left by a
             // restore. Checking the edge instead would strand windows wider than
             // the stash, whose drawn edge is always pinned there.
@@ -673,11 +670,12 @@ namespace ultrabolic {
     }
 
     void widgetsDragMotion(PHLWINDOW window, double pushX) {
-        if (!window || !g_dragActive || g_dragWindow.lock() != window)
+        auto& DRAG = dragSession();
+        if (!window || DRAG.kind != EDragKind::Move || DRAG.window.lock() != window)
             return;
 
         const auto MONITOR = window->m_monitor.lock();
-        if (g_dragIsWidget) {
+        if (DRAG.widget) {
             g_dwell = {};
             SSlot* slot = slotForWidget(window.get());
             if (slot && widgetLeavingStash(window, MONITOR, detachDistance(MONITOR, slot->atRight))) {
@@ -697,15 +695,13 @@ namespace ultrabolic {
     }
 
     void widgetsDragEnded() {
-        if (!g_dragActive)
+        auto& DRAG = dragSession();
+        if (DRAG.kind != EDragKind::Move)
             return;
 
-        const auto WINDOW = g_dragWindow.lock();
-        g_dragActive   = false;
-        g_dragWindow   = {};
-        g_dwell        = {};
-        const bool WAS_WIDGET = g_dragIsWidget;
-        g_dragIsWidget = false;
+        const auto WINDOW = DRAG.window.lock();
+        g_dwell           = {};
+        const bool WAS_WIDGET = DRAG.widget;
 
         if (!WINDOW || !WINDOW->mapped())
             return;
@@ -810,8 +806,8 @@ namespace ultrabolic {
         // Motion events stop while the pointer is held still. The dwell is
         // evaluated from the tick so "hold at the edge" can complete without
         // another move.
-        if (g_dragActive && !g_dragIsWidget && g_dwell.active) {
-            if (const auto WINDOW = g_dragWindow.lock())
+        if (dragSession().kind == EDragKind::Move && !dragSession().widget && g_dwell.active) {
+            if (const auto WINDOW = dragSession().window.lock())
                 evaluateWidgetDwell(WINDOW, WINDOW->m_monitor.lock(), g_dwell.push);
         }
 
@@ -845,7 +841,7 @@ namespace ultrabolic {
                 // inward instead of off-screen. The first 300 ms are reserved
                 // for the widget's own first-map size request, which is then
                 // normalised to the rule's base size.
-                const bool DRAGGING = g_dragActive && g_dragWindow.lock() == WIDGET;
+                const bool DRAGGING = dragSession().kind == EDragKind::Move && dragSession().window.lock() == WIDGET;
                 if (!DRAGGING) {
                     const auto AGE = std::chrono::steady_clock::now() - slot.createdAt;
                     int targetW = slot.baseWidth;

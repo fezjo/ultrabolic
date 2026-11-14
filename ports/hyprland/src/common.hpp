@@ -92,6 +92,7 @@ namespace ultrabolic {
 
     void dbg(const std::string& line);
     void damageAllMonitors();
+    void endDragSession();
 
     void        registerConfig(HANDLE handle);
     void        refreshConfig();

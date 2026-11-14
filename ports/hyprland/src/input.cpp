@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "drag.hpp"
 #include "window_box.hpp"
 
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
@@ -539,15 +540,6 @@ namespace ultrabolic {
         // coordinates. The real drag hotspot is in real-geometry coordinates;
         // using it would make the cursor slide off the grabbed pixel as the
         // window scales.
-        struct SDragGrab {
-            PHLWINDOWREF window;
-            Vector2D     hotspot;
-            double       scale = 1.0;
-            bool         valid = false;
-        };
-
-        SDragGrab g_dragGrab;
-
         double solveFieldScale(double anchorX, double a, PHLMONITOR monitor, double previous, double fieldWidth) {
             const SUsableEdges EDGES = horizontalUsable(monitor);
             return math::solveDragScale(g_cfg.shape, anchorX - monitor->m_position.x, a, monitor->m_size.x, previous, fieldWidth, EDGES.left, EDGES.right,
@@ -565,10 +557,12 @@ namespace ultrabolic {
             const double   scale = visualScale(window);
 
             const Vector2D drawnTopLeft = scaledFieldBox(box, scale).pos();
-            g_dragGrab = {.window  = window,
-                          .hotspot = (mouse - drawnTopLeft) * (1.0 / scale),
-                          .scale   = scale,
-                          .valid   = true};
+            auto&          drag         = dragSession();
+            drag.kind                   = EDragKind::Move;
+            drag.window                 = window;
+            drag.widget                 = widgetsIsWidget(window);
+            drag.hotspot                = (mouse - drawnTopLeft) * (1.0 / scale);
+            drag.scale                  = scale;
         }
 
         CBox drawnFieldBox(PHLWINDOW window) {
@@ -623,16 +617,6 @@ namespace ultrabolic {
             return static_cast<Layout::eRectCorner>(corner);
         }
 
-        struct SDragResize {
-            PHLWINDOWREF             window;
-            CBox                     startDrawn;
-            Vector2D                 startMouse;
-            Layout::eRectCorner      corner = Layout::CORNER_NONE;
-            bool                     valid  = false;
-        };
-
-        SDragResize g_dragResize;
-
         int configInt(const char* name, int fallback) {
             if (!Config::mgr())
                 return fallback;
@@ -682,27 +666,26 @@ namespace ultrabolic {
             const auto WINDOW        = target ? target->window() : nullptr;
             const bool WAS_FLOATING  = WINDOW && WINDOW->isFloating();
 
+            clearDragHotspot();
             g_origDragBegin(self, target, mode, forcedEdge, exclusiveDeviceGrab);
 
             widgetsDragBegin(g_enabled && mode == MBIND_MOVE && WINDOW && WAS_FLOATING ? WINDOW : nullptr);
-
-            g_dragResize = {};
+            auto& DRAG = dragSession();
 
             if (g_enabled && WAS_FLOATING && WINDOW && mode == MBIND_RESIZE && forcedEdge && *forcedEdge != Layout::CORNER_NONE) {
                 const double scale = visualScale(WINDOW);
                 if (scale < 0.999) {
-                    g_dragResize = {.window     = WINDOW,
-                                    .startDrawn = drawnFieldBox(WINDOW),
-                                    .startMouse = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{},
-                                    .corner     = *forcedEdge,
-                                    .valid      = true};
-                    g_dragGrab = {};
+                    DRAG.kind       = EDragKind::Resize;
+                    DRAG.window     = WINDOW;
+                    DRAG.startDrawn = drawnFieldBox(WINDOW);
+                    DRAG.startMouse = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
+                    DRAG.corner     = *forcedEdge;
                     return;
                 }
             }
 
             if (!g_enabled || mode != MBIND_MOVE || !WINDOW || !WAS_FLOATING) {
-                g_dragGrab = {};
+                DRAG.reset();
                 return;
             }
 
@@ -716,37 +699,39 @@ namespace ultrabolic {
 
             g_origDragMouseMove(self, mousePos);
 
-            if (g_enabled && g_dragResize.valid && self->mode() == MBIND_RESIZE) {
+            auto& DRAG = dragSession();
+
+            if (g_enabled && DRAG.kind == EDragKind::Resize && self->mode() == MBIND_RESIZE) {
                 const auto TARGET = self->target();
-                const auto WINDOW = g_dragResize.window.lock();
+                const auto WINDOW = DRAG.window.lock();
                 if (TARGET && WINDOW && TARGET->window() == WINDOW) {
                     const auto MONITOR = WINDOW->m_monitor.lock();
                     if (MONITOR) {
-                        const Vector2D delta = mousePos - g_dragResize.startMouse;
-                        CBox           drawn = g_dragResize.startDrawn;
+                        const Vector2D delta = mousePos - DRAG.startMouse;
+                        CBox           drawn = DRAG.startDrawn;
 
-                        if (Layout::edgeLeft(g_dragResize.corner)) {
+                        if (Layout::edgeLeft(DRAG.corner)) {
                             drawn.x += delta.x;
                             drawn.w -= delta.x;
-                        } else if (Layout::edgeRight(g_dragResize.corner))
+                        } else if (Layout::edgeRight(DRAG.corner))
                             drawn.w += delta.x;
 
-                        if (Layout::edgeTop(g_dragResize.corner)) {
+                        if (Layout::edgeTop(DRAG.corner)) {
                             drawn.y += delta.y;
                             drawn.h -= delta.y;
-                        } else if (Layout::edgeBottom(g_dragResize.corner))
+                        } else if (Layout::edgeBottom(DRAG.corner))
                             drawn.h += delta.y;
 
                         const double currentScale = visualScale(WINDOW);
                         const double minDrawnW    = 20.0 * currentScale;
                         const double minDrawnH    = 20.0 * currentScale;
                         if (drawn.w < minDrawnW) {
-                            if (Layout::edgeLeft(g_dragResize.corner))
+                            if (Layout::edgeLeft(DRAG.corner))
                                 drawn.x += drawn.w - minDrawnW;
                             drawn.w = minDrawnW;
                         }
                         if (drawn.h < minDrawnH) {
-                            if (Layout::edgeTop(g_dragResize.corner))
+                            if (Layout::edgeTop(DRAG.corner))
                                 drawn.y += drawn.h - minDrawnH;
                             drawn.h = minDrawnH;
                         }
@@ -771,7 +756,7 @@ namespace ultrabolic {
 
             const auto TARGET = self->target();
             const auto WINDOW = TARGET ? TARGET->window() : nullptr;
-            if (!WINDOW || WINDOW != BEFORE_WINDOW || !g_dragGrab.valid || g_dragGrab.window.lock() != WINDOW)
+            if (!WINDOW || WINDOW != BEFORE_WINDOW || DRAG.kind != EDragKind::Move || DRAG.window.lock() != WINDOW)
                 return;
 
             const Vector2D size = WINDOW->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
@@ -787,27 +772,27 @@ namespace ultrabolic {
             Vector2D extent{};
             // Widgets render at 1:1, so a field solve here would move the card
             // by (1 - s) times the off-centre grab distance.
-            const bool WIDGET = widgetsIsWidget(WINDOW);
+            const bool WIDGET = DRAG.widget;
             if (const auto MONITOR = WINDOW->m_monitor.lock()) {
                 const CBox box = windowFieldBox(WINDOW);
                 // Add this to a field-box top-left to get the window position.
                 // box.pos() is pos - extents, so this is pos - box.pos().
                 fieldOffset = pos - box.pos();
                 extent      = box.size();
-                const double a = extent.x / 2.0 - g_dragGrab.hotspot.x;
+                const double a = extent.x / 2.0 - DRAG.hotspot.x;
 
                 // Use the scale from the previous solution, not the scale at
                 // the position Hyprland's own drag code just wrote. On the
                 // first motion there is no override yet, so visualScale() can
                 // point at a different branch/root and make the first pixel
                 // jump; subsequent motions then look fine.
-                const double previous = g_dragGrab.scale;
+                const double previous = DRAG.scale;
                 const double scale    = WIDGET ? 1.0 : solveFieldScale(mousePos.x, a, MONITOR, previous, extent.x);
                 if (!WIDGET) {
-                    g_dragGrab.scale = scale;
+                    DRAG.scale = scale;
                     setWindowScaleOverride(WINDOW, scale);
                 }
-                const Vector2D topLeft = mousePos - g_dragGrab.hotspot * scale - extent * (1.0 - scale) / 2.0;
+                const Vector2D topLeft = mousePos - DRAG.hotspot * scale - extent * (1.0 - scale) / 2.0;
                 desired                = topLeft + fieldOffset;
             }
 
@@ -828,7 +813,7 @@ namespace ultrabolic {
                     math::effectiveScaleAt(g_cfg.shape, centre.x - MONITOR->m_position.x, MONITOR->m_size.x, extent.x, EDGES.left, EDGES.right, EDGES.clampLeft, EDGES.clampRight);
                 if (std::abs(finalScale - visualScale(WINDOW)) > 1e-4)
                     setWindowScaleOverride(WINDOW, finalScale);
-                g_dragGrab.scale = visualScale(WINDOW);
+                DRAG.scale = visualScale(WINDOW);
             }
 
             // Positive when the unclamped drag asks to go further right than
@@ -947,12 +932,18 @@ namespace ultrabolic {
     }
 
     void clearDragHotspot() {
-        g_dragResize = {};
-        if (g_dragGrab.valid) {
-            if (const auto WINDOW = g_dragGrab.window.lock())
+        auto& DRAG = dragSession();
+        if (DRAG.kind == EDragKind::Move) {
+            if (const auto WINDOW = DRAG.window.lock())
                 clearWindowScaleOverride(WINDOW);
         }
-        g_dragGrab = {};
+        DRAG.reset();
+    }
+
+    void endDragSession() {
+        widgetsDragEnded();
+        clearHighlights();
+        clearDragHotspot();
     }
 
 }

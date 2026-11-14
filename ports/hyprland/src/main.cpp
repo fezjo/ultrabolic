@@ -208,9 +208,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     if (g_layoutManager && g_layoutManager->dragController())
         ultrabolic::g_dragEndListener = g_layoutManager->dragController()->m_events.ended.listen([] {
-            ultrabolic::widgetsDragEnded();
-            ultrabolic::clearHighlights();
-            ultrabolic::clearDragHotspot();
+            ultrabolic::endDragSession();
         });
 
     const bool RENDER_HOOK = ultrabolic::installRenderHook(PHANDLE);

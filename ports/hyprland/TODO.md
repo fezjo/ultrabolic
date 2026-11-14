@@ -342,9 +342,10 @@ below are open.
       `maxScale`/`exponent` wrappers are gone.
 - [x] **Compiler flags apply to the plugin.** `-Wall -Wextra` moved before the
       targets; the header fallback no longer adds `-I/..`.
-- [ ] **One drag session.** Move `g_dragGrab`, `g_dragResize`,
-      `g_dragActive`/`g_dragWindow`/`g_dragIsWidget` into one state with one
-      teardown. Widget-swap re-entry stays a two-phase handoff.
+- [x] **One drag session.** `SDragSession` owns kind, window, widget flag,
+      hotspot, scale and resize start. Input writes move/resize state, widgets
+      marks a card, and `endDragSession()` performs the only release teardown.
+      Widget-swap re-entry still resets and starts a new session explicitly.
 - [x] **Field policy instead of `windowScale()` calling widgets.**
       `visualScale()` in the widget module applies the 1:1 card policy; the
       field sampler no longer reaches into widget state, so the
@@ -364,6 +365,9 @@ below are open.
       only `highlightBand()` instead of the whole monitor (about 33 MB at 4K).
       Grid and highlight share one pass-element emitter, and the grid cache key
       no longer includes `gridMode` (the grid texture does not depend on it).
+- [ ] **Unreproduced crash in `CFieldTransformer::transformedExtents`.** One
+      filtered run produced a SIGSEGV there; the same filter passed on rerun,
+      as did the full suite. Capture a core and backtrace if it recurs.
 - [ ] **Live coverage.** Fractional-scale tests still mix logical and device
       pixels, and `bench.py` measures the grid in its "no grid" rows (`None`
       becomes an unknown mode and the default grid remains).
