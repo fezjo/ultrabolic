@@ -2,8 +2,8 @@
 
 Current state: Rust relay with a 1 MiB ring log, relay-log discovery by
 terminal PID and compositor window title, libghostty-vt parsing, OSC 133
-output/status, regex progress, and API fallbacks for kitty, WezTerm, and tmux
-when no relay is present.
+output/status, opt-in bash/zsh markers for the relay path, regex progress, and
+API fallbacks for kitty, WezTerm, and tmux when no relay is present.
 
 ## Relay
 
@@ -35,7 +35,7 @@ when no relay is present.
 
 - [x] tmux `capture-pane -p -t <pane> -S -200`, plus pane PID, command, cwd,
       tty, and size.
-- [x] kitty `get-text --extent=all`, with socket discovery and window
+- [x] kitty `get-text --extent=screen`, with socket discovery and window
       selection.
 - [x] WezTerm `cli get-text`; plain text keeps line feeds normalized.
 - [ ] zellij `action dump-screen` and screen `hardcopy`, if they can be mapped
@@ -46,8 +46,12 @@ when no relay is present.
 ## Shell integration
 
 - [x] Consume OSC 133 A/B/C/D: keep only command output and read the exit code.
-- [ ] Emit OSC 133 when the shell does not, through relay input tracking or
-      shell hooks.
+- [x] A command-end marker closes a command only after an output-start marker,
+      so an empty prompt does not produce a false completed command.
+- [x] Emit OSC 133 for the relay path. Opt-in bash and zsh hooks live in
+      `shell-integration/`; fish 4.0+ emits the output/exit markers, and 4.3+
+      also emits the prompt-end marker. The scripts do not edit rc files and do
+      not detect or disable another integration.
 - [ ] Expose the captured last command and exit status on the shell card after
       it exits; the parser already returns them.
 - [ ] Show the last command's output on the shell card; it is only on the job
@@ -74,7 +78,8 @@ when no relay is present.
 - [x] Regression test that a relay log prevents an API fallback.
 - [ ] Matrix test: ghostty, kitty, foot, alacritty, WezTerm, Konsole, GNOME
       Terminal, xterm.
-- [ ] Shells: bash, zsh, fish (interactive and command mode).
+- [x] Shells: bash and zsh emit OSC 133; fish 4.0+ emits it natively.
+- [x] Relay capture reports the last command and exit status with bash.
 - [ ] Programs: cargo, python tqdm, wget, dd, pacman, ninja, uv, cmake, docker,
       scp.
 - [ ] Single-window, multi-window, tab, and server-mode terminals.

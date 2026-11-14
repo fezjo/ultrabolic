@@ -585,7 +585,7 @@ fn kitty_capture(kitty_pid: i32, title: Option<&str>) -> Option<ApiCapture> {
             "get-text".to_string(),
             "--match".to_string(),
             format!("id:{}", window.window_id),
-            "--extent=all".to_string(),
+            "--extent=screen".to_string(),
         ]);
         let Some(text) = run("kitty", &text_args, None) else {
             continue;

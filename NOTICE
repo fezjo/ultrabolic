@@ -20,8 +20,10 @@ Exception
 
 ports/umbriel/0001-ultrabolic-layout-mode.patch is licensed under the MIT
 License (see ports/umbriel/LICENSE) so that it can be contributed upstream to
-Umbriel, which is MIT-licensed. Every other file in this repository is covered
-by the GNU GPL version 3 or later.
+Umbriel, which is MIT-licensed. The shell integration scripts in
+terminal-capture/shell-integration/ are also MIT-licensed (see the LICENSE file
+in that directory) so they can be reused outside this project. Every other file
+in this repository is covered by the GNU GPL version 3 or later.
 
 Third-party components
 ----------------------

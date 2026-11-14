@@ -18,6 +18,8 @@ src/lib.rs             log discovery and libghostty-vt parsing
 src/api.rs             kitty, WezTerm, and tmux text sources
 src/shim.c             small C wrapper around libghostty-vt
 src/bin/ultrabolic-pty.rs  pty relay
+src/bin/terminal-capture.rs print the shell integration snippets
+shell-integration/     optional bash and zsh OSC 133 hooks
 build.rs               links libghostty-vt when it is installed
 ```
 
@@ -33,9 +35,10 @@ With no arguments the relay runs the login shell from `$SHELL`. With arguments
 it executes them directly; there is no shell parsing or quoting.
 
 The relay writes the outer pty number to
-`$XDG_RUNTIME_DIR/ultrabolic/pty/<pts>.log`, capped at 1 MiB. It sets the outer
-pty raw, forwards `SIGWINCH` and termination signals, and exits with the
-child's status.
+`$XDG_RUNTIME_DIR/ultrabolic/pty/<pts>.log`, capped at 1 MiB. An empty or
+non-absolute `XDG_RUNTIME_DIR` falls back to the system temp directory. It sets
+the outer pty raw, forwards `SIGWINCH` and termination signals, and exits with
+the child's status.
 
 When the compositor passes `ULTRABOLIC_WIDGET_TITLE`, the capture selects the
 relay log whose OSC 0/2 title matches. Without a match it uses the first relay.
@@ -55,12 +58,36 @@ xterm -e terminal-capture/target/release/ultrabolic-pty
 Ghostty, Konsole, GNOME Terminal, and WezTerm set the same command in their
 profile or config.
 
+## Shell integration
+
+The parser understands OSC 133. The relay path needs the shell to emit the
+prompt, input, output, and command-end markers so it can scope command output
+and report the exit status. Bash and zsh are opt-in:
+
+```sh
+# source only the file for your shell
+source /path/to/terminal-capture/shell-integration/osc133.bash
+source /path/to/terminal-capture/shell-integration/osc133.zsh
+```
+
+`terminal-capture --print-osc133 bash|zsh` prints the same file. Source it once
+from the shell's interactive startup file, after the prompt/theme setup. Do not
+source it in a shell that already emits OSC 133, such as one running kitty,
+Ghostty, WezTerm, or VTE shell integration (GNOME Terminal, Tilix, Xfce
+Terminal); the scripts do not try to detect or disable another integration.
+The scripts never edit rc files. Bash 4.4 or newer is required. Fish 4.0 and
+newer emit the output and exit markers themselves, so there is no fish script;
+fish 4.3 and newer also emit the prompt-end marker used for the command text.
+
+The shell integration scripts are MIT-licensed; the rest of the crate remains
+GPL-3.0-or-later.
+
 ## Existing sessions
 
 Terminals that already run without the relay are read through their own APIs:
 
 - kitty remote control: `kitty @ ls` and
-  `kitty @ get-text --extent=all`. The address comes from `--listen-on`, from
+  `kitty @ get-text --extent=screen`. The address comes from `--listen-on`, from
   the kitty process's listening socket, or from `KITTY_LISTEN_ON` in its child
   processes. Remote control must be enabled.
 - WezTerm: `wezterm cli list`, `list-clients`, and `get-text`. The widget does
@@ -98,11 +125,13 @@ the last command text, its exit code, whether it completed, the selected log,
 the foreground PID, and API-provided process, command line, cwd, and tty fields.
 
 When the shell emits OSC 133, the parser reads only the last command's output
-and ignores the prompt and command echo. Without markers it falls back to the
-last screen lines. API text uses the same parser: plain text gets line-feed
-normalization, ANSI text is fed unchanged, and OSC 133 status is reported only
-when the API text actually contains the markers. The `Terminal` type parses
-arbitrary VT bytes directly.
+and ignores the prompt and command echo. A command-end marker closes a command
+only when the shell also emitted the output-start marker, so an empty prompt can
+emit `D` without producing a false completed command. Without markers the
+parser falls back to the last screen lines. API text uses the same parser:
+plain text gets line-feed normalization, ANSI text is fed unchanged, and OSC 133
+status is reported only when the API text actually contains the markers. The
+`Terminal` type parses arbitrary VT bytes directly.
 
 The widget core depends on this crate for terminal output; it contains no pty,
 relay, or VT parsing code.
@@ -112,6 +141,10 @@ relay, or VT parsing code.
 ```sh
 cargo test --manifest-path terminal-capture/Cargo.toml
 ```
+
+The shell integration tests run interactive bash and zsh in a pty, check the
+markers, and check that a bash shell under the relay reports the command and
+exit status.
 
 libghostty-vt is optional at build time. When `/usr/include/ghostty/vt.h` and
 `/usr/lib/libghostty-vt.so` are present, the crate links them; otherwise it

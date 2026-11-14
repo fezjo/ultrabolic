@@ -397,27 +397,38 @@ fn last_command(bytes: &[u8]) -> Option<CommandOutput> {
             .iter()
             .position(|marker| marker.kind == MarkerKind::CommandEnd)
         {
-            return Some(command_output(
-                bytes,
-                &markers,
-                input_index,
-                Some(input_index + 1 + offset),
-            ));
-        }
-        if first_line_end(bytes, markers[input_index].end).is_some() {
+            let end_index = input_index + 1 + offset;
+            let has_output_start = markers[input_index + 1..end_index]
+                .iter()
+                .any(|marker| marker.kind == MarkerKind::OutputStart);
+            if has_output_start {
+                return Some(command_output(
+                    bytes,
+                    &markers,
+                    input_index,
+                    Some(end_index),
+                ));
+            }
+        } else if first_line_end(bytes, markers[input_index].end).is_some() {
             return Some(command_output(bytes, &markers, input_index, None));
         }
         // The prompt is back and the user is typing: keep the previous
         // completed command visible instead of the new input line.
         let before = &markers[..input_index];
-        if let Some(previous_end) = before
-            .iter()
-            .rposition(|marker| marker.kind == MarkerKind::CommandEnd)
+        for previous_end in (0..before.len())
+            .rev()
+            .filter(|index| before[*index].kind == MarkerKind::CommandEnd)
         {
-            if let Some(previous_input) = before[..previous_end]
+            let Some(previous_input) = before[..previous_end]
                 .iter()
                 .rposition(|marker| marker.kind == MarkerKind::InputStart)
-            {
+            else {
+                continue;
+            };
+            let has_output_start = markers[previous_input + 1..previous_end]
+                .iter()
+                .any(|marker| marker.kind == MarkerKind::OutputStart);
+            if has_output_start {
                 return Some(command_output(
                     bytes,
                     &markers,
@@ -631,12 +642,15 @@ fn choose_candidate(
     candidates.first().cloned()
 }
 
-fn relay_log_for_pts(pts: u32) -> Option<PathBuf> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty() && path.is_absolute())
         .unwrap_or_else(std::env::temp_dir)
-        .join("ultrabolic")
-        .join("pty");
+}
+
+fn relay_log_for_pts(pts: u32) -> Option<PathBuf> {
+    let dir = runtime_dir().join("ultrabolic").join("pty");
     let path = dir.join(format!("{pts}.log"));
     path.is_file().then_some(path)
 }
@@ -903,7 +917,7 @@ mod tests {
     fn osc133_keeps_only_command_output() {
         let capture = capture_bytes(
             "osc133-b",
-            b"\x1b]133;A\x07$ \x1b]133;B\x07printf hi\r\nhi\r\nthere\r\n\x1b]133;D;3\x07\x1b]133;A\x07$ ",
+            b"\x1b]133;A\x07$ \x1b]133;B\x07printf hi\r\n\x1b]133;C\x07hi\r\nthere\r\n\x1b]133;D;3\x07\x1b]133;A\x07$ ",
         );
         assert_eq!(capture.lines, ["hi", "there"]);
         assert_eq!(capture.exit_code, Some(3));
@@ -943,7 +957,7 @@ mod tests {
     fn progress_ignores_previous_command_output() {
         let capture = capture_bytes(
             "osc133-stale-progress",
-            b"\x1b]133;A\x07$ \x1b]133;B\x07printf '22%'\r\n22%\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07sleep 30\r\n",
+            b"\x1b]133;A\x07$ \x1b]133;B\x07printf '22%'\r\n\x1b]133;C\x0722%\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07sleep 30\r\n",
         );
         assert!(capture.progress_lines.is_empty());
         assert_eq!(capture.command.as_deref(), Some("sleep 30"));
@@ -952,10 +966,23 @@ mod tests {
 
     #[cfg(has_ghostty_vt)]
     #[test]
+    fn osc133_ignores_a_command_end_without_output_start() {
+        let capture = capture_bytes(
+            "osc133-empty-command",
+            b"\x1b]133;A\x07$ \x1b]133;B\x07echo old\r\n\x1b]133;C\x07old\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ",
+        );
+        assert_eq!(capture.command.as_deref(), Some("echo old"));
+        assert_eq!(capture.exit_code, Some(0));
+        assert!(capture.completed);
+        assert_eq!(capture.lines, ["old"]);
+    }
+
+    #[cfg(has_ghostty_vt)]
+    #[test]
     fn osc133_typing_keeps_the_previous_command() {
         let capture = capture_bytes(
             "osc133-typing",
-            b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;D;1\x07\x1b]133;A\x07$ \x1b]133;B\x07ec",
+            b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07\x1b]133;D;1\x07\x1b]133;A\x07$ \x1b]133;B\x07ec",
         );
         assert!(capture.lines.is_empty());
         assert_eq!(capture.exit_code, Some(1));

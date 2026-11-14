@@ -74,11 +74,11 @@ fn outer_pts() -> Option<u32> {
 }
 
 fn log_path(pts: u32) -> PathBuf {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("ultrabolic")
-        .join("pty");
+        .filter(|path| !path.as_os_str().is_empty() && path.is_absolute())
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("ultrabolic").join("pty");
     let _ = fs::create_dir_all(&dir);
     dir.join(format!("{pts}.log"))
 }

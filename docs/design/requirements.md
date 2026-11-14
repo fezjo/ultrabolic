@@ -727,9 +727,10 @@ Purpose: replace a parked terminal with an at-a-glance job status card.
       non-zero exit code (also cover signals if the platform reports them).
 - [ ] Show nothing misleading when the state is unknown (e.g. the terminal
       predates the wrapper): fall back to a neutral/idle state.
-- [ ] State source must be decoupled from the compositor: a small status file
-      or socket written by a shell/terminal wrapper, read by the widget. The
-      widget must not need to inspect the compositor.
+- [ ] State source must be decoupled from the compositor: the relay log (with
+      OSC 133 markers), a small status file, or a socket written by a
+      shell/terminal wrapper, read by the widget. The widget must not need to
+      inspect the compositor.
 - [ ] The wrapper is optional: terminals started without it simply do not
       expose job status.
 - [ ] Reopening/restoring the original terminal shows the real terminal again;
