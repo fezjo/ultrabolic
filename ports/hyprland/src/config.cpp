@@ -10,31 +10,13 @@
 #include <optional>
 #include <typeinfo>
 #include <unordered_map>
+#include <vector>
 
 namespace ultrabolic {
 
     namespace {
 
-        SP<Config::Values::CFloatValue> BAND_LEFT;
-        SP<Config::Values::CFloatValue> BAND_CENTER;
-        SP<Config::Values::CFloatValue> BAND_RIGHT;
-        SP<Config::Values::CFloatValue> EDGE_SCALE;
-
-        SP<Config::Values::CIntValue> GRID_MODE;
-        SP<Config::Values::CIntValue> TILED_SCOPE;
-
-        SP<Config::Values::CFloatValue> WIDGET_EDGE_THRESHOLD;
-        SP<Config::Values::CFloatValue> WIDGET_DETACH_FRACTION;
-        SP<Config::Values::CFloatValue> WIDGET_PUSH_FRACTION;
-        SP<Config::Values::CIntValue>   WIDGET_DWELL_MS;
-
-        SP<Config::Values::CColorValue> GRID_COLOR;
-        SP<Config::Values::CFloatValue> GRID_ALPHA;
-        SP<Config::Values::CFloatValue> GRID_THICKNESS;
-
-        SP<Config::Values::CColorValue> HIGHLIGHT_COLOR;
-        SP<Config::Values::CFloatValue> HIGHLIGHT_ALPHA;
-        SP<Config::Values::CFloatValue> HIGHLIGHT_THICKNESS;
+        std::vector<SP<Config::Values::IValue>> g_registered;
 
         // Values are read through the config manager rather than the IValue
         // object: with a Lua config the manager keeps its own value storage.
@@ -81,45 +63,125 @@ namespace ultrabolic {
             return value;
         }
 
+        double& fBandLeft(SConfig& config) {
+            return config.shape.left;
+        }
+        double& fBandCenter(SConfig& config) {
+            return config.shape.center;
+        }
+        double& fBandRight(SConfig& config) {
+            return config.shape.right;
+        }
+        double& fEdgeScale(SConfig& config) {
+            return config.shape.edge;
+        }
+        double& fGridAlpha(SConfig& config) {
+            return config.gridAlpha;
+        }
+        double& fGridThickness(SConfig& config) {
+            return config.gridThickness;
+        }
+        double& fHighlightAlpha(SConfig& config) {
+            return config.highlightAlpha;
+        }
+        double& fHighlightThickness(SConfig& config) {
+            return config.highlightThickness;
+        }
+        double& fWidgetEdge(SConfig& config) {
+            return config.widgetEdgeThreshold;
+        }
+        double& fWidgetDetach(SConfig& config) {
+            return config.widgetDetachFraction;
+        }
+        double& fWidgetPush(SConfig& config) {
+            return config.widgetPushFraction;
+        }
+
+        struct SFloatKey {
+            const char* name;
+            const char* description;
+            double& (*          field)(SConfig&);
+            float def;
+            float min;
+            float max;
+        };
+
+        const SFloatKey FLOAT_KEYS[] = {
+            {"plugin:ultrabolic:band_left", "width of the left stash band as a fraction of the monitor (0 disables it)", fBandLeft, 0.0F, 0.0F, 1.0F},
+            {"plugin:ultrabolic:band_center", "width of the focus band as a fraction of the monitor (0 disables it)", fBandCenter, 2.0F / 3.0F, 0.0F, 1.0F},
+            {"plugin:ultrabolic:band_right", "width of the right stash band as a fraction of the monitor (0 disables it)", fBandRight, 1.0F / 3.0F, 0.0F, 1.0F},
+            {"plugin:ultrabolic:edge_scale", "scale at the monitor edge", fEdgeScale, 1.0F / 9.0F, 0.02F, 1.0F},
+            {"plugin:ultrabolic:grid_alpha", "grid line opacity", fGridAlpha, 0.105F, 0.0F, 1.0F},
+            {"plugin:ultrabolic:grid_thickness", "grid line width in device pixels", fGridThickness, 2.25F, 0.1F, 20.0F},
+            {"plugin:ultrabolic:highlight_alpha", "drag highlight opacity", fHighlightAlpha, 0.55F, 0.0F, 1.0F},
+            {"plugin:ultrabolic:highlight_thickness", "drag highlight line width in device pixels", fHighlightThickness, 2.6F, 0.1F, 20.0F},
+            {"plugin:ultrabolic:widget_edge_threshold", "logical pixels from the usable edge that count as at the edge", fWidgetEdge, 24.0F, 0.0F, 512.0F},
+            {"plugin:ultrabolic:widget_detach_fraction", "fraction of the stash band a widget must be pulled to restore its window", fWidgetDetach, 0.05F, 0.0F,
+             1.0F},
+            {"plugin:ultrabolic:widget_push_fraction", "fraction of the monitor width a window must be pushed past the clamp to become a widget",
+             fWidgetPush, 0.01F, 0.0F, 1.0F},
+        };
+
+        struct SIntKey {
+            const char*                                      name;
+            const char*                                      description;
+            int SConfig::*                                   field;
+            int64_t                                          def;
+            std::optional<int64_t>                           min;
+            std::optional<int64_t>                           max;
+            std::optional<std::unordered_map<std::string, Config::INTEGER>> map;
+        };
+
+        const SIntKey INT_KEYS[] = {
+            {"plugin:ultrabolic:grid_mode", "0 = none, 1 = grid, 2 = grid + drag highlight", &SConfig::gridMode, 2, 0, 2,
+             std::unordered_map<std::string, Config::INTEGER>{{"none", 0}, {"grid", 1}, {"highlight", 2}}},
+            {"plugin:ultrabolic:tiled_scope", "tiled windows: 0 = use the whole monitor, 1 = stay inside the focus band", &SConfig::tiledScope, 0, 0, 1,
+             std::unordered_map<std::string, Config::INTEGER>{{"full", 0}, {"focus", 1}}},
+            {"plugin:ultrabolic:widget_dwell_ms", "milliseconds the edge + minimum scale + push state must hold", &SConfig::widgetDwellMs, 150, 0, 5000, std::nullopt},
+        };
+
+        struct SColorKey {
+            const char*   name;
+            const char*   description;
+            CHyprColor SConfig::* field;
+            int64_t       def;
+        };
+
+        const SColorKey COLOR_KEYS[] = {
+            {"plugin:ultrabolic:grid_color", "grid line colour (RGB, alpha comes from grid_alpha)", &SConfig::gridColor, 0xFFFFFFFFLL},
+            {"plugin:ultrabolic:highlight_color", "drag highlight colour (RGB, alpha comes from highlight_alpha)", &SConfig::highlightColor, 0xFFFFB454LL},
+        };
+
+        struct SBoolKey {
+            const char*    name;
+            const char*    description;
+            bool SConfig::* field;
+            bool           def;
+        };
+
+        const SBoolKey BOOL_KEYS[] = {
+            {"plugin:ultrabolic:widget_enabled", "replace matching dragged windows with widget cards", &SConfig::widgetEnabled, false},
+        };
+
     }
 
     void registerConfig(HANDLE handle) {
-        BAND_LEFT = addFloat(handle, "plugin:ultrabolic:band_left", "width of the left stash band as a fraction of the monitor (0 disables it)", 0.0F, 0.0F, 1.0F);
-        BAND_CENTER =
-            addFloat(handle, "plugin:ultrabolic:band_center", "width of the focus band as a fraction of the monitor (0 disables it)", 2.0F / 3.0F, 0.0F, 1.0F);
-        BAND_RIGHT = addFloat(handle, "plugin:ultrabolic:band_right", "width of the right stash band as a fraction of the monitor (0 disables it)", 1.0F / 3.0F, 0.0F, 1.0F);
-        EDGE_SCALE = addFloat(handle, "plugin:ultrabolic:edge_scale", "scale at the monitor edge", 1.0F / 9.0F, 0.02F, 1.0F);
+        g_registered.clear();
 
-        GRID_MODE = addInt(handle, "plugin:ultrabolic:grid_mode", "0 = none, 1 = grid, 2 = grid + drag highlight", 2, 0, 2,
-                           std::unordered_map<std::string, Config::INTEGER>{{"none", 0}, {"grid", 1}, {"highlight", 2}});
-
-        GRID_COLOR     = addColor(handle, "plugin:ultrabolic:grid_color", "grid line colour (RGB, alpha comes from grid_alpha)", 0xFFFFFFFFLL);
-        GRID_ALPHA     = addFloat(handle, "plugin:ultrabolic:grid_alpha", "grid line opacity", 0.105F, 0.0F, 1.0F);
-        GRID_THICKNESS = addFloat(handle, "plugin:ultrabolic:grid_thickness", "grid line width in device pixels", 2.25F, 0.1F, 20.0F);
-
-        HIGHLIGHT_COLOR = addColor(handle, "plugin:ultrabolic:highlight_color", "drag highlight colour (RGB, alpha comes from highlight_alpha)", 0xFFFFB454LL);
-        HIGHLIGHT_ALPHA = addFloat(handle, "plugin:ultrabolic:highlight_alpha", "drag highlight opacity", 0.55F, 0.0F, 1.0F);
-        HIGHLIGHT_THICKNESS =
-            addFloat(handle, "plugin:ultrabolic:highlight_thickness", "drag highlight line width in device pixels", 2.6F, 0.1F, 20.0F);
-
-        TILED_SCOPE = addInt(handle, "plugin:ultrabolic:tiled_scope", "tiled windows: 0 = use the whole monitor, 1 = stay inside the focus band", 0, 0, 1,
-                             std::unordered_map<std::string, Config::INTEGER>{{"full", 0}, {"focus", 1}});
-
-        WIDGET_EDGE_THRESHOLD =
-            addFloat(handle, "plugin:ultrabolic:widget_edge_threshold", "logical pixels from the usable edge that count as at the edge", 24.0F, 0.0F, 512.0F);
-        WIDGET_DETACH_FRACTION =
-            addFloat(handle, "plugin:ultrabolic:widget_detach_fraction", "fraction of the stash band a widget must be pulled to restore its window", 0.05F, 0.0F, 1.0F);
-        WIDGET_PUSH_FRACTION =
-            addFloat(handle, "plugin:ultrabolic:widget_push_fraction", "fraction of the monitor width a window must be pushed past the clamp to become a widget",
-                     0.01F, 0.0F, 1.0F);
-        WIDGET_DWELL_MS =
-            addInt(handle, "plugin:ultrabolic:widget_dwell_ms", "milliseconds the edge + minimum scale + push state must hold", 150, 0, 5000);
+        for (const auto& key : FLOAT_KEYS)
+            g_registered.push_back(addFloat(handle, key.name, key.description, key.def, key.min, key.max));
+        for (const auto& key : INT_KEYS)
+            g_registered.push_back(addInt(handle, key.name, key.description, key.def, key.min, key.max, key.map));
+        for (const auto& key : COLOR_KEYS)
+            g_registered.push_back(addColor(handle, key.name, key.description, key.def));
+        for (const auto& key : BOOL_KEYS)
+            g_registered.push_back(addInt(handle, key.name, key.description, key.def ? 1 : 0, 0, 1));
 
         refreshConfig();
     }
 
     void refreshConfig() {
-        if (!BAND_LEFT)
+        if (g_registered.empty())
             return;
 
         // Precedence: native Hyprland values (when explicitly set) > WM-local
@@ -132,73 +194,29 @@ namespace ultrabolic {
         g_nativeOverrides = false;
         const auto nativeSet = [&] { g_nativeOverrides = true; };
 
-        if (const auto V = readNative<float>("plugin:ultrabolic:band_left")) {
-            next.shape.left = std::max(0.0, static_cast<double>(*V));
-            nativeSet();
+        for (const auto& key : FLOAT_KEYS) {
+            if (const auto V = readNative<float>(key.name)) {
+                key.field(next) = static_cast<double>(*V);
+                nativeSet();
+            }
         }
-        if (const auto V = readNative<float>("plugin:ultrabolic:band_center")) {
-            next.shape.center = std::max(0.0, static_cast<double>(*V));
-            nativeSet();
+        for (const auto& key : INT_KEYS) {
+            if (const auto V = readNative<int64_t>(key.name)) {
+                next.*key.field = static_cast<int>(*V);
+                nativeSet();
+            }
         }
-        if (const auto V = readNative<float>("plugin:ultrabolic:band_right")) {
-            next.shape.right = std::max(0.0, static_cast<double>(*V));
-            nativeSet();
+        for (const auto& key : COLOR_KEYS) {
+            if (const auto V = readNative<int64_t>(key.name)) {
+                next.*key.field = CHyprColor(static_cast<uint64_t>(*V));
+                nativeSet();
+            }
         }
-        if (const auto V = readNative<float>("plugin:ultrabolic:edge_scale")) {
-            next.shape.edge = static_cast<double>(*V);
-            nativeSet();
-        }
-
-        if (const auto V = readNative<int64_t>("plugin:ultrabolic:grid_mode")) {
-            next.gridMode = static_cast<int>(*V);
-            nativeSet();
-        }
-
-        if (const auto V = readNative<int64_t>("plugin:ultrabolic:grid_color")) {
-            next.gridColor = CHyprColor(static_cast<uint64_t>(*V));
-            nativeSet();
-        }
-        if (const auto V = readNative<float>("plugin:ultrabolic:grid_alpha")) {
-            next.gridAlpha = static_cast<double>(*V);
-            nativeSet();
-        }
-        if (const auto V = readNative<float>("plugin:ultrabolic:grid_thickness")) {
-            next.gridThickness = static_cast<double>(*V);
-            nativeSet();
-        }
-
-        if (const auto V = readNative<int64_t>("plugin:ultrabolic:highlight_color")) {
-            next.highlightColor = CHyprColor(static_cast<uint64_t>(*V));
-            nativeSet();
-        }
-        if (const auto V = readNative<float>("plugin:ultrabolic:highlight_alpha")) {
-            next.highlightAlpha = static_cast<double>(*V);
-            nativeSet();
-        }
-        if (const auto V = readNative<float>("plugin:ultrabolic:highlight_thickness")) {
-            next.highlightThickness = static_cast<double>(*V);
-            nativeSet();
-        }
-        if (const auto V = readNative<int64_t>("plugin:ultrabolic:tiled_scope")) {
-            next.tiledScope = static_cast<int>(*V);
-            nativeSet();
-        }
-
-        if (const auto V = readNative<float>("plugin:ultrabolic:widget_edge_threshold")) {
-            next.widgetEdgeThreshold = static_cast<double>(*V);
-            nativeSet();
-        }
-        if (const auto V = readNative<float>("plugin:ultrabolic:widget_detach_fraction")) {
-            next.widgetDetachFraction = static_cast<double>(*V);
-            nativeSet();
-        }
-        if (const auto V = readNative<float>("plugin:ultrabolic:widget_push_fraction")) {
-            next.widgetPushFraction = static_cast<double>(*V);
-            nativeSet();
-        }
-        if (const auto V = readNative<int64_t>("plugin:ultrabolic:widget_dwell_ms")) {
-            next.widgetDwellMs = static_cast<int>(*V);
-            nativeSet();
+        for (const auto& key : BOOL_KEYS) {
+            if (const auto V = readNative<int64_t>(key.name)) {
+                next.*key.field = *V != 0;
+                nativeSet();
+            }
         }
 
         next.shape.left   = std::max(0.0, next.shape.left);
@@ -220,22 +238,7 @@ namespace ultrabolic {
     }
 
     void resetConfig() {
-        BAND_LEFT.reset();
-        BAND_CENTER.reset();
-        BAND_RIGHT.reset();
-        EDGE_SCALE.reset();
-        GRID_MODE.reset();
-        TILED_SCOPE.reset();
-        GRID_COLOR.reset();
-        GRID_ALPHA.reset();
-        GRID_THICKNESS.reset();
-        HIGHLIGHT_COLOR.reset();
-        HIGHLIGHT_ALPHA.reset();
-        HIGHLIGHT_THICKNESS.reset();
-        WIDGET_EDGE_THRESHOLD.reset();
-        WIDGET_DETACH_FRACTION.reset();
-        WIDGET_PUSH_FRACTION.reset();
-        WIDGET_DWELL_MS.reset();
+        g_registered.clear();
     }
 
 }

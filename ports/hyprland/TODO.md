@@ -368,9 +368,10 @@ below are open.
       `visualScale()` in the widget module applies the 1:1 card policy; the
       field sampler no longer reaches into widget state, so the
       `field -> widgets -> field` source cycle is gone.
-- [ ] **Table-driven config.** One descriptor list for native registration,
-      native read, TOML parse, validation and defaults. Add the missing native
-      `widget_enabled` key.
+- [x] **Table-driven config.** Native registration, explicit-value reads and
+      reset are one descriptor table per value type. The missing native
+      `widget_enabled` key is registered. TOML parsing stays separate because
+      its section/key names and colour syntax differ.
 - [x] **One hit-test predicate.** `interactiveCandidate()` owns the mapped,
       input, hidden, focus, override-redirect and modal guards used by the
       popup-owner, floating and tiled walks.
