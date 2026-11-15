@@ -147,7 +147,11 @@ below are open.
       geometry, the pinned placement, 1:1 rendering, hover growth/shrink with
       the outer edge pinned, in-stash snap-back, the mid-drag swap continuing
       to the target, release-without-dwell and rule-removal restore.
-- [ ] Real Spotify test; real terminal drag-to-stash test with a wrapped job.
+- [x] **Real terminal drag-to-stash.** `widget-real` runs the actual GTK card
+      under the nested compositor: it asserts the base size, edge pin, finite
+      geometry and a visible on-screen restore. The synthetic client keeps its
+      fixed size hints, so only the real card exercises GTK's unset maximum.
+- [ ] Real Spotify test with a playing track (needs a running MPRIS player).
 
 ## Widget follow-ups
 
