@@ -24,12 +24,10 @@ namespace ultrabolic {
             const auto RULE = monitor->m_activeMonitorRule.m_reservedArea;
 
             double left = 0, right = 0;
-            if (g_cfg.tiledScope == 1) {
-                const auto BANDS = bandsPx(monitor->m_size.x);
-                if (BANDS.center > 0.5) {
-                    left  = BANDS.left;
-                    right = BANDS.right;
-                }
+            const SBands BANDS = bandsPx(monitor->m_size.x);
+            if (reservesStashBands(BANDS)) {
+                left  = BANDS.left;
+                right = BANDS.right;
             }
 
             return {.top = RULE.top(), .right = RULE.right() + right, .bottom = RULE.bottom(), .left = RULE.left() + left};

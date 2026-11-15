@@ -30,6 +30,10 @@ namespace ultrabolic {
         return math::minScale(g_cfg.shape, width);
     }
 
+    bool reservesStashBands(const SBands& bands) {
+        return g_cfg.tiledScope == 1 && bands.center > 0.5;
+    }
+
     SUsableEdges horizontalUsable(PHLMONITOR monitor) {
         if (!monitor)
             return {};
@@ -41,7 +45,7 @@ namespace ultrabolic {
 
         double leftInset  = std::max(0.0, monitor->m_reservedArea.left());
         double rightInset = std::max(0.0, monitor->m_reservedArea.right());
-        if (g_cfg.tiledScope == 1 && B.center > 0.5) {
+        if (reservesStashBands(B)) {
             leftInset  = std::max(0.0, leftInset - B.left);
             rightInset = std::max(0.0, rightInset - B.right);
         }

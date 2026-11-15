@@ -70,6 +70,10 @@ namespace ultrabolic {
     double  scaleAt(double x, double width);
     double  minScale(double width);
 
+    // True when tiled_scope=focus actually reserves the stash bands. The focus
+    // band must have a non-zero width, otherwise nothing is confined.
+    bool reservesStashBands(const SBands& bands);
+
     // Usable horizontal edges for a monitor (monitor-local logical pixels).
     // Composes static/user reservations and layer-shell exclusive zones, minus
     // the plugin's own tiled_scope stash bands.

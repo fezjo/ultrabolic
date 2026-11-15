@@ -246,10 +246,10 @@ namespace ultrabolic {
         // reservations stay in effect.
         void hookPopupApplyPositioning(CXDGPopupResource* self, const CBox& box, const Vector2D& t1coord) {
             CBox constraint = box;
-            if (g_enabled && g_cfg.tiledScope == 1) {
+            if (g_enabled) {
                 if (const auto MONITOR = State::monitorState()->query().vec(t1coord).run()) {
                     const SBands B = bandsPx(MONITOR->m_size.x);
-                    if (B.center > 0.5) {
+                    if (reservesStashBands(B)) {
                         constraint.x -= B.left;
                         constraint.w += B.left + B.right;
                     }
