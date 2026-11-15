@@ -83,8 +83,15 @@ namespace ultrabolic {
 
         template <typename T>
         void assign(const toml::table& table, std::string_view key, T& target) {
-            if (const auto VALUE = table[key].value<T>())
+            const toml::node* node = table.get(key);
+            if (!node)
+                return;
+
+            if (const auto VALUE = node->value<T>()) {
                 target = *VALUE;
+                return;
+            }
+            dbg(std::format("config: {} has the wrong type", key));
         }
 
         void applyField(const toml::table& table, SConfig& config) {
@@ -199,25 +206,6 @@ namespace ultrabolic {
             readWidgetRules(table, config);
         }
 
-        void clamp(SConfig& config) {
-            config.shape.left   = std::max(0.0, config.shape.left);
-            config.shape.center = std::max(0.0, config.shape.center);
-            config.shape.right  = std::max(0.0, config.shape.right);
-            config.shape.edge   = std::clamp(config.shape.edge, 0.02, 1.0);
-
-            config.gridMode          = std::clamp(config.gridMode, 0, 2);
-            config.gridAlpha         = std::clamp(config.gridAlpha, 0.0, 1.0);
-            config.gridThickness     = std::clamp(config.gridThickness, 0.1, 20.0);
-            config.highlightAlpha    = std::clamp(config.highlightAlpha, 0.0, 1.0);
-            config.highlightThickness = std::clamp(config.highlightThickness, 0.1, 20.0);
-            config.tiledScope        = std::clamp(config.tiledScope, 0, 1);
-
-            config.widgetEdgeThreshold  = std::max(0.0, config.widgetEdgeThreshold);
-            config.widgetDetachFraction = std::clamp(config.widgetDetachFraction, 0.0, 1.0);
-            config.widgetPushFraction   = std::clamp(config.widgetPushFraction, 0.0, 1.0);
-            config.widgetDwellMs        = std::clamp(config.widgetDwellMs, 0, 5000);
-        }
-
     }
 
     namespace {
@@ -305,7 +293,7 @@ namespace ultrabolic {
             if (const auto* WIDGETS = TABLE["widgets"].as_table())
                 applyWidgets(*WIDGETS, next);
 
-            clamp(next);
+            normaliseConfig(next);
             config = next;
             return true;
         } catch (const toml::parse_error& error) {

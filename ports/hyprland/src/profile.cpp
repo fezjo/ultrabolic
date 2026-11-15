@@ -10,7 +10,7 @@ namespace ultrabolic {
 
     namespace {
 
-        constexpr std::size_t                        BUCKETS = 5;
+        constexpr std::size_t BUCKETS = static_cast<std::size_t>(EProfileBucket::Count);
         constexpr std::array<std::string_view, BUCKETS> NAMES = {"mip", "transform", "grid", "gridbuild", "highlightbuild"};
 
         struct SAccum {
@@ -57,8 +57,9 @@ namespace ultrabolic {
             return "ultrabolic: profile disabled (set ULTRABOLIC_PROFILE=1 before loading)";
         std::string out = std::format("ultrabolic: profile renders={}", g_frames);
         for (std::size_t i = 0; i < BUCKETS; i++) {
-            const auto& accum = g_accum[i];
-            out += std::format(" {}={:.3f}ms/{}calls", NAMES[i], static_cast<double>(accum.ns) / 1.0e6, accum.calls);
+            const auto&  accum      = g_accum[i];
+            const double perCallUs  = accum.calls ? static_cast<double>(accum.ns) / (1.0e3 * accum.calls) : 0.0;
+            out += std::format(" {}={:.3f}ms/{}calls/{:.1f}us", NAMES[i], static_cast<double>(accum.ns) / 1.0e6, accum.calls, perCallUs);
         }
         return out;
     }

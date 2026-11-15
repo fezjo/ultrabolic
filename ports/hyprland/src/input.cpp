@@ -26,12 +26,23 @@
 #include <format>
 #include <optional>
 #include <unordered_map>
-#include <vector>
-#include <utility>
 
 namespace ultrabolic {
 
     namespace {
+
+        // One rate limit per call site.
+        struct SLogThrottle {
+            std::chrono::steady_clock::time_point last{};
+
+            bool due(std::chrono::milliseconds interval) {
+                const auto NOW = std::chrono::steady_clock::now();
+                if (NOW - last < interval)
+                    return false;
+                last = NOW;
+                return true;
+            }
+        };
 
         SP<CWLSurfaceResource> rootSurface(SP<CWLSurfaceResource> surface) {
             int guard = 0;
@@ -100,33 +111,38 @@ namespace ultrabolic {
             return visual - offset;
         }
 
-        void logPointerMapping(PHLWINDOW window, const Vector2D& real, const Vector2D& visual) {
-            static auto LAST = std::chrono::steady_clock::time_point{};
-            const auto  NOW  = std::chrono::steady_clock::now();
-            if (NOW - LAST < std::chrono::milliseconds(400) || visual == real)
+        void logRemap(PHLWINDOW window, const Vector2D& real, const Vector2D& visual) {
+            static SLogThrottle THROTTLE;
+            if (visual == real || !THROTTLE.due(std::chrono::milliseconds(400)))
                 return;
-            LAST = NOW;
 
-            const auto MONITOR = window->m_monitor.lock();
-            const auto CENTRE  = windowFieldBox(window).middle();
-            dbg(std::format("pointer: win={:x} s={:.3f} centre=({:.0f},{:.0f}) real=({:.1f},{:.1f}) visual=({:.1f},{:.1f})",
+            const auto CENTRE = windowFieldBox(window).middle();
+            dbg(std::format("input: win={:x} s={:.3f} centre=({:.0f},{:.0f}) real=({:.1f},{:.1f}) visual=({:.1f},{:.1f})",
                             reinterpret_cast<uintptr_t>(window.get()),
                             visualScale(window), CENTRE.x, CENTRE.y, real.x, real.y, visual.x,
                             visual.y));
+        }
+
+        // Maps a real surface-local point to the coordinate the client sees on
+        // the drawn window. Shared by the pointer, touch and drag-and-drop hooks.
+        Vector2D remapLocal(const SP<CWLSurfaceResource>& surface, const Vector2D& local) {
+            if (!g_enabled)
+                return local;
+
+            const auto WINDOW = windowForSurface(surface);
+            if (!WINDOW)
+                return local;
+
+            const Vector2D OUT = toVisualSurfaceLocal(WINDOW, surface, local);
+            logRemap(WINDOW, local, OUT);
+            return OUT;
         }
 
         using FnSetPointerFocus = void (*)(CSeatManager*, SP<CWLSurfaceResource>, const Vector2D&);
         FnSetPointerFocus g_origSetPointerFocus = nullptr;
 
         void hookSetPointerFocus(CSeatManager* self, SP<CWLSurfaceResource> surface, const Vector2D& local) {
-            Vector2D out = local;
-            if (g_enabled) {
-                if (const auto WINDOW = windowForSurface(surface)) {
-                    out = toVisualSurfaceLocal(WINDOW, surface, local);
-                    logPointerMapping(WINDOW, local, out);
-                }
-            }
-            g_origSetPointerFocus(self, surface, out);
+            g_origSetPointerFocus(self, surface, remapLocal(surface, local));
         }
 
         // setPointerFocus only emits wl_pointer.enter. Every motion event goes
@@ -139,9 +155,8 @@ namespace ultrabolic {
             Vector2D out = local;
             if (g_enabled && g_pSeatManager) {
                 const auto SURFACE = g_pSeatManager->m_state.pointerFocus.lock();
+                out                = remapLocal(SURFACE, local);
                 if (const auto WINDOW = windowForSurface(SURFACE)) {
-                    out = toVisualSurfaceLocal(WINDOW, SURFACE, local);
-                    logPointerMapping(WINDOW, local, out);
                     // Raise on real pointer motion, not on the focus change
                     // that the raise itself can cause. Overlapping widgets
                     // otherwise ping-pong between each other.
@@ -239,10 +254,8 @@ namespace ultrabolic {
                     }
                 }
             }
-            static auto LAST = std::chrono::steady_clock::time_point{};
-            const auto  NOW  = std::chrono::steady_clock::now();
-            if (NOW - LAST > std::chrono::milliseconds(100)) {
-                LAST = NOW;
+            static SLogThrottle THROTTLE;
+            if (THROTTLE.due(std::chrono::milliseconds(100))) {
                 dbg(std::format("popup pos: box=({:.1f},{:.1f},{:.1f},{:.1f}) out=({:.1f},{:.1f},{:.1f},{:.1f}) t1=({:.1f},{:.1f}) tiled={}",
                                 box.x, box.y, box.w, box.h, constraint.x, constraint.y, constraint.w, constraint.h, t1coord.x, t1coord.y, g_cfg.tiledScope));
             }
@@ -281,7 +294,7 @@ namespace ultrabolic {
             const auto ROLE = dynamicPointerCast<CXDGSurfaceRole>(SURFACE->resource()->m_role);
             const auto XDG  = ROLE ? ROLE->m_xdgSurface.lock() : nullptr;
             const auto POPUP = XDG ? XDG->m_popup.lock() : nullptr;
-            if (!XDG || !POPUP)
+            if (!POPUP)
                 return out;
 
             const auto WINDOW_ROLE = dynamicPointerCast<CXDGSurfaceRole>(WINDOW->wlSurface()->resource()->m_role);
@@ -289,17 +302,14 @@ namespace ultrabolic {
             if (!WINDOW_XDG)
                 return out;
 
-            auto                       topXdg    = XDG;
-            auto                       parentXdg = POPUP->m_parent.lock();
-            SP<CXDGSurfaceResource>     current   = XDG;
-            while (parentXdg && parentXdg != WINDOW_XDG) {
+            SP<CXDGSurfaceResource> topXdg = XDG;
+            for (auto parentXdg = POPUP->m_parent.lock(); parentXdg && parentXdg != WINDOW_XDG;) {
                 const auto PARENT_POPUP = parentXdg->m_popup.lock();
                 if (!PARENT_POPUP)
                     break;
-                current   = parentXdg;
+                topXdg   = parentXdg;
                 parentXdg = PARENT_POPUP->m_parent.lock();
             }
-            topXdg = current;
 
             Vector2D topOffset = out;
             if (topXdg != XDG) {
@@ -323,10 +333,8 @@ namespace ultrabolic {
             const Vector2D CENTRE = FIELD.middle();
             const Vector2D SHIFT  = (REAL_ANCHOR - CENTRE) * (scale - 1.0);
 
-            static auto LAST = std::chrono::steady_clock::time_point{};
-            const auto  NOW  = std::chrono::steady_clock::now();
-            if (NOW - LAST > std::chrono::milliseconds(250)) {
-                LAST = NOW;
+            static SLogThrottle THROTTLE;
+            if (THROTTLE.due(std::chrono::milliseconds(250))) {
                 const auto WINPOS = WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
                 const auto FLOAT  = WINDOW->presentation().floatingOffset();
                 const auto GEOM   = WINDOW->backend().geometry().box.pos();
@@ -424,25 +432,15 @@ namespace ultrabolic {
         FnTouchDown g_origTouchDown = nullptr;
 
         void hookTouchDown(CWLTouchResource* self, SP<CWLSurfaceResource> surface, uint32_t time, int32_t id, const Vector2D& local) {
-            Vector2D out = local;
-            if (g_enabled) {
-                if (const auto WINDOW = windowForSurface(surface))
-                    out = toVisualSurfaceLocal(WINDOW, surface, local);
-            }
-            g_origTouchDown(self, surface, time, id, out);
+            g_origTouchDown(self, surface, time, id, remapLocal(surface, local));
         }
 
         using FnTouchMotion = void (*)(CWLTouchResource*, uint32_t, int32_t, const Vector2D&);
         FnTouchMotion g_origTouchMotion = nullptr;
 
         void hookTouchMotion(CWLTouchResource* self, uint32_t time, int32_t id, const Vector2D& local) {
-            Vector2D out = local;
-            if (g_enabled && g_pSeatManager) {
-                const auto SURFACE = g_pSeatManager->m_state.touchFocus.lock();
-                if (const auto WINDOW = windowForSurface(SURFACE))
-                    out = toVisualSurfaceLocal(WINDOW, SURFACE, local);
-            }
-            g_origTouchMotion(self, time, id, out);
+            const auto SURFACE = g_pSeatManager ? g_pSeatManager->m_state.touchFocus.lock() : nullptr;
+            g_origTouchMotion(self, time, id, remapLocal(SURFACE, local));
         }
 
         std::unordered_map<CWLDataDeviceResource*, WP<CWLSurfaceResource>> g_dataEntered;
@@ -452,29 +450,17 @@ namespace ultrabolic {
 
         void hookDataEnter(CWLDataDeviceResource* self, uint32_t serial, SP<CWLSurfaceResource> surface, const Vector2D& local, SP<IDataOffer> offer) {
             g_dataEntered[self] = surface;
-
-            Vector2D out = local;
-            if (g_enabled) {
-                if (const auto WINDOW = windowForSurface(surface))
-                    out = toVisualSurfaceLocal(WINDOW, surface, local);
-            }
-            g_origDataEnter(self, serial, surface, out, offer);
+            g_origDataEnter(self, serial, surface, remapLocal(surface, local), offer);
         }
 
         using FnDataMotion = void (*)(CWLDataDeviceResource*, uint32_t, const Vector2D&);
         FnDataMotion g_origDataMotion = nullptr;
 
         void hookDataMotion(CWLDataDeviceResource* self, uint32_t time, const Vector2D& local) {
-            Vector2D out = local;
-            if (g_enabled) {
-                if (const auto ENTERED = g_dataEntered.find(self); ENTERED != g_dataEntered.end()) {
-                    if (const auto SURFACE = ENTERED->second.lock()) {
-                        if (const auto WINDOW = windowForSurface(SURFACE))
-                            out = toVisualSurfaceLocal(WINDOW, SURFACE, local);
-                    }
-                }
-            }
-            g_origDataMotion(self, time, out);
+            SP<CWLSurfaceResource> surface;
+            if (const auto ENTERED = g_dataEntered.find(self); ENTERED != g_dataEntered.end())
+                surface = ENTERED->second.lock();
+            g_origDataMotion(self, time, remapLocal(surface, local));
         }
 
         using FnDataLeave = void (*)(CWLDataDeviceResource*);
@@ -565,16 +551,11 @@ namespace ultrabolic {
             drag.scale                  = scale;
         }
 
-        CBox drawnFieldBox(PHLWINDOW window) {
-            return scaledFieldBox(windowFieldBox(window), visualScale(window));
-        }
-
         constexpr double DRAWN_GRAB_AREA = 12.0;
 
         PHLWINDOW scaledWindowNearDrawnBorder(const Vector2D& pos) {
-            const auto&            ALL = Desktop::windowState()->windows();
-            std::vector<PHLWINDOW> windows(ALL.begin(), ALL.end());
-            for (auto it = windows.rbegin(); it != windows.rend(); ++it) {
+            const auto& ALL = Desktop::windowState()->windows();
+            for (auto it = ALL.rbegin(); it != ALL.rend(); ++it) {
                 const auto W = *it;
                 if (!W || !W->mapped() || W->isHidden() || !W->isFloating())
                     continue;
@@ -593,7 +574,7 @@ namespace ultrabolic {
                 if (scale >= 0.999)
                     continue;
 
-                const CBox drawn = drawnFieldBox(W);
+                const CBox drawn = windowDrawnBox(W);
                 const CBox grab  = drawn.copy().expand(DRAWN_GRAB_AREA);
                 if (!grab.containsPoint(pos))
                     continue;
@@ -642,7 +623,7 @@ namespace ultrabolic {
                 const Vector2D POS = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
                 if (const auto WINDOW = scaledWindowNearDrawnBorder(POS)) {
                     if (!tiledPopupOwnerAt(POS, WINDOW)) {
-                        const auto CORNER = drawnCorner(drawnFieldBox(WINDOW), POS);
+                        const auto CORNER = drawnCorner(windowDrawnBox(WINDOW), POS);
                         if (CORNER != Layout::CORNER_NONE) {
                             if (const auto FOCUS = Desktop::focusState())
                                 FOCUS->fullWindowFocus(WINDOW, Desktop::FOCUS_REASON_CLICK_DOWN);
@@ -676,7 +657,7 @@ namespace ultrabolic {
                 if (scale < 0.999) {
                     DRAG.kind       = EDragKind::Resize;
                     DRAG.window     = WINDOW;
-                    DRAG.startDrawn = drawnFieldBox(WINDOW);
+                    DRAG.startDrawn = windowDrawnBox(WINDOW);
                     DRAG.startMouse = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
                     DRAG.corner     = *forcedEdge;
                     return;
@@ -736,9 +717,8 @@ namespace ultrabolic {
                         }
 
                         const Vector2D centre = drawn.middle();
-                        const double scale = currentScale;
-                        const double realW = drawn.w / scale;
-                        const double realH = drawn.h / scale;
+                        const double realW = drawn.w / currentScale;
+                        const double realH = drawn.h / currentScale;
                         const Vector2D realPos = {centre.x - realW / 2.0, centre.y - realH / 2.0};
 
                         TARGET->setPositionGlobal(CBox{realPos.x, realPos.y, realW, realH});

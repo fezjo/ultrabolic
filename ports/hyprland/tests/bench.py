@@ -16,14 +16,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shutil
 import signal
 import subprocess
 import time
 from pathlib import Path
 
-from harness import CLIENT, CLIENT_DIR, PLUGIN, REPO, HyprlandSession, wait_until
+from harness import CLIENT_DIR, PLUGIN, REPO, HyprlandSession, wait_until
 
 
 def run(command, cwd=None):

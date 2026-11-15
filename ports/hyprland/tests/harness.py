@@ -29,13 +29,9 @@ PLUGIN = REPO / "ports" / "hyprland" / "build" / "ultrabolic.so"
 
 TEST_BG = (255, 0, 255)  # magenta
 
-PIXEL_BASE = (16, 32, 64)
-PIXEL_BORDER = (255, 255, 255)
-PIXEL_BORDER_IN = (255, 32, 32)
 PIXEL_TL = (0, 255, 0)
 PIXEL_TR = (255, 255, 0)
 PIXEL_BL = (0, 255, 255)
-PIXEL_BR = (255, 128, 0)
 
 
 class HarnessError(RuntimeError):
@@ -1054,13 +1050,6 @@ def bbox_of(image: Image.Image, colour, tolerance=2):
 
 def count_colour(image: Image.Image, colour, tolerance=2):
     return int(colour_mask(image, colour, tolerance).sum())
-
-
-def average_colour(image: Image.Image, box):
-    import numpy as np
-
-    crop = np.asarray(image.crop(box), dtype=np.float64)
-    return crop.reshape(-1, 3).mean(axis=0)
 
 
 def diff_count(a: Image.Image, b: Image.Image, threshold=6):

@@ -401,6 +401,24 @@ below are open.
       every matching symbol, and separates required from optional. A failed
       required hook now raises a notification instead of only logging while
       announcing "loaded".
+- [x] **One window drawn box.** `windowDrawnBox()` replaces the duplicate
+      `drawnFieldBox()` and `drawnBox()` wrappers in input and widgets.
+- [x] **One local-coordinate remap.** `remapLocal()` serves the pointer, touch
+      and drag-and-drop hooks; their five bodies were identical.
+- [x] **One config normaliser.** `normaliseConfig()` is shared by the native
+      and TOML entry paths instead of two clamp blocks that had to match.
+- [x] **Failed texture builds retry.** A null grid or highlight texture no
+      longer records the cache key, so one transient failure does not disable
+      the overlay until the config changes.
+- [x] **Reservation drop is scoped.** `dropTiledReservations()` restores only
+      monitors this plugin reserved, so `off` and unload do not force a
+      re-layout under `tiled_scope = full`.
+- [x] **Dead surface removed.** `SDragSession::active()`, the always-constant
+      deferred-popup pass mode, the unused init-time reservation call, the
+      `g_registered` vector-as-bool, unused test imports and helpers.
+- [x] **Widget dwell teardown is one helper.** `resetDwell()` clears the state
+      and cancels the timer at every exit; the highlight cache is skipped in
+      grid-only mode.
 - [x] **Band-sized highlight texture.** The highlight surface and upload cover
       only `highlightBand()` instead of the whole monitor (about 33 MB at 4K).
       Grid and highlight share one pass-element emitter, and the grid cache key

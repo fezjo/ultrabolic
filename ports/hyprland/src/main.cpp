@@ -6,7 +6,6 @@
 #include <hyprland/src/ipc/s1/S1.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 
-#include <algorithm>
 #include <cstdio>
 #include <format>
 #include <string>
@@ -84,6 +83,12 @@ namespace ultrabolic {
             return text.substr(0, text.find_first_of(" \t"));
         }
 
+        std::string_view trimLeft(std::string_view text) {
+            while (!text.empty() && (text.front() == ' ' || text.front() == '\t'))
+                text.remove_prefix(1);
+            return text;
+        }
+
     }
 
 }
@@ -112,10 +117,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                 if (ultrabolic::word(COMMAND) != "ultrabolic") {
                     out = "ultrabolic: unknown command";
                 } else {
-                    std::string_view arguments = COMMAND;
-                    arguments.remove_prefix(std::string_view("ultrabolic").size());
-                    while (!arguments.empty() && (arguments.front() == ' ' || arguments.front() == '\t'))
-                        arguments.remove_prefix(1);
+                    std::string_view arguments = ultrabolic::trimLeft(COMMAND.substr(std::string_view("ultrabolic").size()));
 
                     const auto ACTION = ultrabolic::word(arguments);
 
@@ -144,14 +146,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                         ultrabolic::reloadAll();
                         out = std::format("ultrabolic: {}", ultrabolic::describeConfig());
                     } else if (ACTION == "profile") {
-                        std::string_view rest = arguments;
-                        rest.remove_prefix(std::min(rest.size(), ACTION.size()));
-                        while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t'))
-                            rest.remove_prefix(1);
-                        if (!rest.empty() && ultrabolic::word(rest) != "reset") {
+                        const std::string_view REST = ultrabolic::trimLeft(arguments.substr(ACTION.size()));
+                        if (!REST.empty() && ultrabolic::word(REST) != "reset") {
                             out = "ultrabolic: usage: ultrabolic profile [reset]";
                         } else {
-                            if (!rest.empty())
+                            if (!REST.empty())
                                 ultrabolic::profileReset();
                             out = ultrabolic::profileReport();
                         }
@@ -229,8 +228,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     const bool INPUT_HOOK  = ultrabolic::installInputHooks(PHANDLE);
     const bool LAYOUT_HOOK = ultrabolic::installLayoutHook(PHANDLE);
 
-    ultrabolic::applyTiledReservations();
-
     if (!RENDER_HOOK || !INPUT_HOOK || !LAYOUT_HOOK)
         HyprlandAPI::addNotification(PHANDLE, "[ultrabolic] hook install incomplete, see /tmp/ultrabolic-debug.log", CHyprColor(0.95, 0.35, 0.3, 1.0), 8000);
 
@@ -269,7 +266,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     ultrabolic::dropTiledReservations();
     ultrabolic::clearOverlayCaches();
     ultrabolic::damageAllMonitors();
-    ultrabolic::resetConfig();
+    ultrabolic::unregisterConfig();
 
     if (g_statusCommand)
         HyprlandAPI::unregisterHyprCtlCommand(PHANDLE, g_statusCommand);

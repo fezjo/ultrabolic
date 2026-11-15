@@ -85,6 +85,8 @@ namespace ultrabolic {
     // widget 1:1 policy.
     double visualScale(PHLWINDOW window);
     double windowScale(PHLWINDOW window);
+    // The field box as drawn: centre-anchored, scaled by visualScale().
+    CBox windowDrawnBox(PHLWINDOW window);
     void   setWindowScaleOverride(PHLWINDOW window, double scale);
     void   clearWindowScaleOverride(PHLWINDOW window);
     void   forgetWindowScaleOverride(Desktop::View::CWindow* window);
@@ -96,13 +98,13 @@ namespace ultrabolic {
 
     void        registerConfig(HANDLE handle);
     void        refreshConfig();
-    void        resetConfig();
+    void        normaliseConfig(SConfig& config);
+    void        unregisterConfig();
     bool loadFileConfig(SConfig& config);
     // True at most every 500 ms when the active config file changed on disk.
     bool configFileChanged();
 
     void drawField(Render::CRenderContext& ctx, PHLMONITOR mon);
-    void damageAllHighlights();
     void clearHighlights();
     void clearOverlayCaches();
     void forgetOverlayMonitor(Monitor::CMonitor* mon);

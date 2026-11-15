@@ -149,14 +149,13 @@ namespace ultrabolic {
     }
 
     void dropTiledReservations() {
-        for (const auto& monitor : State::monitorState()->monitors()) {
-            if (!monitor)
-                continue;
-
-            const auto RULE = monitor->m_activeMonitorRule.m_reservedArea;
-            monitor->m_reservedArea.setStatic(RULE);
-            if (g_layoutManager)
-                g_layoutManager->invalidateMonitorGeometries(monitor);
+        for (const auto& applied : g_applied) {
+            Monitor::CMonitor* monitor = applied.first;
+            monitor->m_reservedArea.setStatic(monitor->m_activeMonitorRule.m_reservedArea);
+            if (g_layoutManager) {
+                if (const auto SELF = monitor->m_self.lock())
+                    g_layoutManager->invalidateMonitorGeometries(SELF);
+            }
         }
         g_applied.clear();
     }

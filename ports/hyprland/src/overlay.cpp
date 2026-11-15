@@ -12,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ultrabolic {
@@ -264,6 +265,9 @@ namespace ultrabolic {
         }
 
         void drawRowHighlights(Render::CRenderContext& ctx, PHLMONITOR mon) {
+            if (g_cfg.gridMode != 2)
+                return;
+
             SHighlight& highlight = g_highlights[mon.get()];
 
             PHLWINDOW dragged;
@@ -305,7 +309,8 @@ namespace ultrabolic {
                               g_cfg.highlightThickness};
             if (!highlight.texture || highlight.key != key) {
                 highlight.texture = buildHighlightTexture(mon, NEW_BAND, kc, span);
-                highlight.key     = key;
+                if (highlight.texture)
+                    highlight.key = key;
             }
             if (!highlight.texture)
                 return;
@@ -315,6 +320,13 @@ namespace ultrabolic {
             const CBox   deviceBand{std::round(NEW_BAND.x * sx), std::round(NEW_BAND.y * sy), std::max(1.0, std::round(NEW_BAND.w * sx)),
                                     std::max(1.0, std::round(NEW_BAND.h * sy))};
             emitTexture(ctx, highlight.texture, deviceBand);
+        }
+
+        void damageAllHighlights() {
+            for (auto& [mon, highlight] : g_highlights) {
+                if (highlight.shown)
+                    damageBand(mon->m_self.lock(), highlight.shownBox);
+            }
         }
 
     }
@@ -327,21 +339,16 @@ namespace ultrabolic {
         SOverlay&     overlay = g_overlays[mon.get()];
         SOverlayKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, g_cfg.gridColor, g_cfg.gridAlpha, g_cfg.gridThickness};
         if (!overlay.texture || overlay.key != key) {
-            overlay.texture = buildFieldTexture(mon);
-            overlay.key     = key;
+            if (auto texture = buildFieldTexture(mon)) {
+                overlay.texture = std::move(texture);
+                overlay.key     = key;
+            }
         }
 
         if (overlay.texture)
             emitTexture(ctx, overlay.texture, CBox{0, 0, mon->m_transformedSize.x, mon->m_transformedSize.y});
 
         drawRowHighlights(ctx, mon);
-    }
-
-    void damageAllHighlights() {
-        for (auto& [mon, highlight] : g_highlights) {
-            if (highlight.shown)
-                damageBand(mon->m_self.lock(), highlight.shownBox);
-        }
     }
 
     void clearHighlights() {

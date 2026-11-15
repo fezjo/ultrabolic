@@ -15,7 +15,7 @@ if(NOT HYPRLAND_FOUND)
     if(DEFINED ENV{HYPRLAND_HEADERS})
         set(HYPRLAND_SRC "$ENV{HYPRLAND_HEADERS}")
     else()
-        set(HYPRLAND_SRC "/usr/include/hyprland/src")
+        set(HYPRLAND_SRC "/usr/include")
     endif()
 endif()
 

@@ -2,7 +2,6 @@
 #include "window_box.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -83,6 +82,10 @@ namespace ultrabolic {
         const auto EDGES = horizontalUsable(MONITOR);
         return math::effectiveScaleAt(g_cfg.shape, BOX.middle().x - MONITOR->m_position.x, MONITOR->m_size.x, BOX.w, EDGES.left, EDGES.right,
                                       EDGES.clampLeft, EDGES.clampRight);
+    }
+
+    CBox windowDrawnBox(PHLWINDOW window) {
+        return scaledFieldBox(windowFieldBox(window), visualScale(window));
     }
 
     void setWindowScaleOverride(PHLWINDOW window, double scale) {

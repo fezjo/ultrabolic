@@ -10,13 +10,12 @@
 #include <optional>
 #include <typeinfo>
 #include <unordered_map>
-#include <vector>
 
 namespace ultrabolic {
 
     namespace {
 
-        std::vector<SP<Config::Values::IValue>> g_registered;
+        bool g_registered = false;
 
         // Values are read through the config manager rather than the IValue
         // object: with a Lua config the manager keeps its own value storage.
@@ -38,29 +37,26 @@ namespace ultrabolic {
             return *VALUE;
         }
 
-        SP<Config::Values::CFloatValue> addFloat(HANDLE handle, const char* name, const char* description, float def, std::optional<float> min = {},
-                                                 std::optional<float> max = {}) {
+        void addFloat(HANDLE handle, const char* name, const char* description, float def, std::optional<float> min = {},
+                      std::optional<float> max = {}) {
             auto value = Hyprutils::Memory::makeShared<Config::Values::CFloatValue>(name, description, def,
                                                                                    Config::Values::SFloatValueOptions{.min = min, .max = max});
             if (!HyprlandAPI::addConfigValueV2(handle, value))
                 dbg(std::format("config: failed to register {}", name));
-            return value;
         }
 
-        SP<Config::Values::CIntValue> addInt(HANDLE handle, const char* name, const char* description, int64_t def, std::optional<int64_t> min = {},
-                                             std::optional<int64_t> max = {}, std::optional<std::unordered_map<std::string, Config::INTEGER>> map = {}) {
+        void addInt(HANDLE handle, const char* name, const char* description, int64_t def, std::optional<int64_t> min = {},
+                    std::optional<int64_t> max = {}, std::optional<std::unordered_map<std::string, Config::INTEGER>> map = {}) {
             auto value = Hyprutils::Memory::makeShared<Config::Values::CIntValue>(
                 name, description, def, Config::Values::SIntValueOptions{.min = min, .max = max, .map = std::move(map)});
             if (!HyprlandAPI::addConfigValueV2(handle, value))
                 dbg(std::format("config: failed to register {}", name));
-            return value;
         }
 
-        SP<Config::Values::CColorValue> addColor(HANDLE handle, const char* name, const char* description, int64_t def) {
+        void addColor(HANDLE handle, const char* name, const char* description, int64_t def) {
             auto value = Hyprutils::Memory::makeShared<Config::Values::CColorValue>(name, description, def);
             if (!HyprlandAPI::addConfigValueV2(handle, value))
                 dbg(std::format("config: failed to register {}", name));
-            return value;
         }
 
         double& fBandLeft(SConfig& config) {
@@ -166,22 +162,21 @@ namespace ultrabolic {
     }
 
     void registerConfig(HANDLE handle) {
-        g_registered.clear();
-
         for (const auto& key : FLOAT_KEYS)
-            g_registered.push_back(addFloat(handle, key.name, key.description, key.def, key.min, key.max));
+            addFloat(handle, key.name, key.description, key.def, key.min, key.max);
         for (const auto& key : INT_KEYS)
-            g_registered.push_back(addInt(handle, key.name, key.description, key.def, key.min, key.max, key.map));
+            addInt(handle, key.name, key.description, key.def, key.min, key.max, key.map);
         for (const auto& key : COLOR_KEYS)
-            g_registered.push_back(addColor(handle, key.name, key.description, key.def));
+            addColor(handle, key.name, key.description, key.def);
         for (const auto& key : BOOL_KEYS)
-            g_registered.push_back(addInt(handle, key.name, key.description, key.def ? 1 : 0, 0, 1));
+            addInt(handle, key.name, key.description, key.def ? 1 : 0, 0, 1);
 
+        g_registered = true;
         refreshConfig();
     }
 
     void refreshConfig() {
-        if (g_registered.empty())
+        if (!g_registered)
             return;
 
         // Precedence: native Hyprland values (when explicitly set) > WM-local
@@ -218,26 +213,32 @@ namespace ultrabolic {
             }
         }
 
-        next.shape.left   = std::max(0.0, next.shape.left);
-        next.shape.center = std::max(0.0, next.shape.center);
-        next.shape.right  = std::max(0.0, next.shape.right);
-        next.shape.edge   = std::clamp(next.shape.edge, 0.02, 1.0);
-        next.gridMode     = std::clamp(next.gridMode, 0, 2);
-        next.gridAlpha    = std::clamp(next.gridAlpha, 0.0, 1.0);
-        next.gridThickness = std::clamp(next.gridThickness, 0.1, 20.0);
-        next.highlightAlpha = std::clamp(next.highlightAlpha, 0.0, 1.0);
-        next.highlightThickness = std::clamp(next.highlightThickness, 0.1, 20.0);
-        next.tiledScope = std::clamp(next.tiledScope, 0, 1);
-        next.widgetEdgeThreshold  = std::max(0.0, next.widgetEdgeThreshold);
-        next.widgetDetachFraction = std::clamp(next.widgetDetachFraction, 0.0, 1.0);
-        next.widgetPushFraction   = std::clamp(next.widgetPushFraction, 0.0, 1.0);
-        next.widgetDwellMs        = std::clamp(next.widgetDwellMs, 0, 5000);
+        normaliseConfig(next);
 
         g_cfg = next;
     }
 
-    void resetConfig() {
-        g_registered.clear();
+    void normaliseConfig(SConfig& config) {
+        config.shape.left   = std::max(0.0, config.shape.left);
+        config.shape.center = std::max(0.0, config.shape.center);
+        config.shape.right  = std::max(0.0, config.shape.right);
+        config.shape.edge   = std::clamp(config.shape.edge, 0.02, 1.0);
+
+        config.gridMode           = std::clamp(config.gridMode, 0, 2);
+        config.gridAlpha          = std::clamp(config.gridAlpha, 0.0, 1.0);
+        config.gridThickness      = std::clamp(config.gridThickness, 0.1, 20.0);
+        config.highlightAlpha     = std::clamp(config.highlightAlpha, 0.0, 1.0);
+        config.highlightThickness = std::clamp(config.highlightThickness, 0.1, 20.0);
+        config.tiledScope         = std::clamp(config.tiledScope, 0, 1);
+
+        config.widgetEdgeThreshold  = std::max(0.0, config.widgetEdgeThreshold);
+        config.widgetDetachFraction = std::clamp(config.widgetDetachFraction, 0.0, 1.0);
+        config.widgetPushFraction   = std::clamp(config.widgetPushFraction, 0.0, 1.0);
+        config.widgetDwellMs        = std::clamp(config.widgetDwellMs, 0, 5000);
+    }
+
+    void unregisterConfig() {
+        g_registered = false;
     }
 
 }

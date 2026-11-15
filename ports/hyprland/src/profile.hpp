@@ -14,6 +14,7 @@ namespace ultrabolic {
         GridPass,
         GridBuild,
         HighlightBuild,
+        Count,
     };
 
     bool        profileEnabled();

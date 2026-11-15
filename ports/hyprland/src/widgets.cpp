@@ -100,6 +100,11 @@ namespace ultrabolic {
             stopTimer(g_dwellTimer);
         }
 
+        void resetDwell() {
+            g_dwell = {};
+            stopDwellTimer();
+        }
+
         void ensureSuperviseTimer() {
             if (g_superviseTimer || !g_pEventLoopManager)
                 return;
@@ -175,25 +180,20 @@ namespace ultrabolic {
             return nullptr;
         }
 
-        CBox drawnBox(PHLWINDOW window) {
-            return scaledFieldBox(windowFieldBox(window), visualScale(window));
-        }
-
         bool atStashEdge(PHLWINDOW window, PHLMONITOR monitor, bool& atLeft, bool& atRight) {
             atLeft  = false;
             atRight = false;
             if (!window || !monitor)
                 return false;
 
-            const CBox DRAWN = drawnBox(window);
-            const SBands BANDS = bandsPx(monitor->m_size.x);
+            const CBox DRAWN = windowDrawnBox(window);
             const SUsableEdges EDGES = horizontalUsable(monitor);
             const double LOCAL_LEFT = DRAWN.x - monitor->m_position.x;
             const double LOCAL_RIGHT = DRAWN.x + DRAWN.w - monitor->m_position.x;
             const double TOLERANCE = g_cfg.widgetEdgeThreshold;
 
-            atLeft  = BANDS.left > 0.5 && LOCAL_LEFT <= EDGES.left + TOLERANCE;
-            atRight = BANDS.right > 0.5 && LOCAL_RIGHT >= EDGES.right - TOLERANCE;
+            atLeft  = EDGES.clampLeft && LOCAL_LEFT <= EDGES.left + TOLERANCE;
+            atRight = EDGES.clampRight && LOCAL_RIGHT >= EDGES.right - TOLERANCE;
 
             // The switch is deliberate: some part of the drawn window must
             // still be on the monitor.
@@ -343,7 +343,7 @@ namespace ultrabolic {
             if (!RULE)
                 return false;
 
-            const CBox DRAWN = drawnBox(window);
+            const CBox DRAWN = windowDrawnBox(window);
             dbg(std::format("widget: switch app={} drawn={}x{}+{}+{} scale={:.3f} edge={}", window->metadata().appID(), DRAWN.w, DRAWN.h,
                             DRAWN.x, DRAWN.y, visualScale(window), atRight ? "right" : "left"));
             beginLaunch(window, *RULE, atRight, static_cast<int>(std::lround(DRAWN.middle().y)));
@@ -355,10 +355,8 @@ namespace ultrabolic {
                 return;
 
             const auto RESET = [&] {
-                if (!g_dwell.active || g_dwell.window.lock() == window) {
-                    g_dwell = {};
-                    stopDwellTimer();
-                }
+                if (!g_dwell.active || g_dwell.window.lock() == window)
+                    resetDwell();
             };
 
             if (!window || !monitor || !g_enabled || !g_cfg.widgetEnabled || g_cfg.widgetRules.empty()) {
@@ -434,7 +432,7 @@ namespace ultrabolic {
             if (HELD < g_cfg.widgetDwellMs)
                 return;
 
-            g_dwell = {};
+            resetDwell();
             maybeLaunchWidget(window, monitor);
         }
 
@@ -520,7 +518,7 @@ namespace ultrabolic {
                 return false;
 
             const SUsableEdges EDGES = horizontalUsable(monitor);
-            const CBox DRAWN = drawnBox(widget);
+            const CBox DRAWN = windowDrawnBox(widget);
             const double EDGE = monitor->m_position.x + (SLOT->atRight ? EDGES.right : EDGES.left);
             const double PULLED = SLOT->atRight ? EDGE - (DRAWN.x + DRAWN.w) : DRAWN.x - EDGE;
             return PULLED >= margin;
@@ -542,7 +540,7 @@ namespace ultrabolic {
             if (!ORIGINAL || !ORIGINAL->mapped() || !g_layoutManager || !g_layoutManager->dragController())
                 return false;
 
-            const CBox WIDGET_DRAWN = drawnBox(widget);
+            const CBox WIDGET_DRAWN = windowDrawnBox(widget);
             const CBox ORIGINAL_FIELD = windowFieldBox(ORIGINAL);
             const Vector2D CENTRE = WIDGET_DRAWN.middle();
 
@@ -622,7 +620,7 @@ namespace ultrabolic {
                 return;
             if (const auto MONITOR = WIDGET->m_monitor.lock()) {
                 const Vector2D SIZE = WIDGET->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-                const int      centreY = static_cast<int>(std::lround(drawnBox(WIDGET).middle().y));
+                const int      centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
                 pinWidget(WIDGET, MONITOR, slot.atRight, centreY, static_cast<int>(SIZE.x), static_cast<int>(SIZE.y));
             }
         }
@@ -660,7 +658,7 @@ namespace ultrabolic {
         DRAG.widget    = window && slotForWidget(window.get()) != nullptr;
         DRAG.hotspot   = {};
         DRAG.scale     = 1.0;
-        g_dwell        = {};
+        resetDwell();
         if (window && !DRAG.widget) {
             // A new drag is deliberate, so it clears the suppression left by a
             // restore. Checking the edge instead would strand windows wider than
@@ -673,14 +671,16 @@ namespace ultrabolic {
         auto& DRAG = dragSession();
         if (!window || DRAG.kind != EDragKind::Move || DRAG.window.lock() != window)
             return;
+        if (!g_cfg.widgetEnabled && !DRAG.widget)
+            return;
 
         const auto MONITOR = window->m_monitor.lock();
         if (DRAG.widget) {
-            g_dwell = {};
+            resetDwell();
             SSlot* slot = slotForWidget(window.get());
             if (slot && widgetLeavingStash(window, MONITOR, detachDistance(MONITOR, slot->atRight))) {
                 const SUsableEdges EDGES = horizontalUsable(MONITOR);
-                const CBox DRAWN = drawnBox(window);
+                const CBox DRAWN = windowDrawnBox(window);
                 dbg(std::format("widget: detach widget drawnRight={:.1f} usableRight={:.1f} pull={:.1f} need={:.1f}",
                                 DRAWN.x + DRAWN.w, MONITOR ? MONITOR->m_position.x + EDGES.right : 0.0,
                                 MONITOR ? (MONITOR->m_position.x + EDGES.right) - (DRAWN.x + DRAWN.w) : 0.0,
@@ -700,7 +700,7 @@ namespace ultrabolic {
             return;
 
         const auto WINDOW = DRAG.window.lock();
-        g_dwell           = {};
+        resetDwell();
         const bool WAS_WIDGET = DRAG.widget;
 
         if (!WINDOW || !WINDOW->mapped())
@@ -878,7 +878,7 @@ namespace ultrabolic {
 
                     if (SIZE_MISMATCH || offEdge) {
                         if (const auto MONITOR = WIDGET->m_monitor.lock()) {
-                            const int centreY = static_cast<int>(std::lround(drawnBox(WIDGET).middle().y));
+                            const int centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
                             pinWidget(WIDGET, MONITOR, slot.atRight, centreY, targetW, targetH);
                             if (g_pHyprRenderer)
                                 g_pHyprRenderer->damageWindow(WIDGET);
@@ -905,12 +905,11 @@ namespace ultrabolic {
 
     void widgetsRestoreAll() {
         stopSuperviseTimer();
-        stopDwellTimer();
+        resetDwell();
         for (SSlot& slot : g_slots)
             restoreSlot(slot);
         g_slots.clear();
         g_pending.reset();
-        g_dwell = {};
         g_restoreFocus = {};
         g_suppressed.clear();
     }

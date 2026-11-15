@@ -15,9 +15,7 @@ be run before a fix (baseline) and after a fix.
 from __future__ import annotations
 
 import argparse
-import json
 import math
-import os
 import re
 import shutil
 import signal
@@ -27,7 +25,6 @@ import time
 import traceback
 from pathlib import Path
 
-from PIL import Image
 
 from harness import (
     CLIENT,

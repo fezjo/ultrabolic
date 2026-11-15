@@ -27,10 +27,6 @@ namespace ultrabolic {
         Hyprutils::Math::Vector2D startMouse;
         int                       corner = 0;
 
-        bool active() const {
-            return kind != EDragKind::None;
-        }
-
         void reset() {
             *this = SDragSession{};
         }

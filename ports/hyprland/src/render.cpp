@@ -11,7 +11,6 @@
 #include <hyprland/src/render/transformer/TransformerList.hpp>
 
 #include <algorithm>
-#include <format>
 #include <utility>
 
 namespace ultrabolic {
@@ -218,7 +217,6 @@ namespace ultrabolic {
             Render::SWindowRenderPresentation presentation;
             Time::steady_tp                   time;
             bool                              decorate       = true;
-            Render::eRenderPassMode           mode           = Render::eRenderPassMode::RENDER_PASS_POPUP;
             bool                              ignorePosition = false;
             bool                              standalone     = false;
         };
@@ -238,15 +236,15 @@ namespace ultrabolic {
 
             g_popupSink = PREVIOUS;
             for (const auto& POPUP : deferred)
-                g_origRenderWindow(self, ctx, POPUP.window, POPUP.monitor, POPUP.presentation, POPUP.time, POPUP.decorate, POPUP.mode, POPUP.ignorePosition,
-                                   POPUP.standalone);
+                g_origRenderWindow(self, ctx, POPUP.window, POPUP.monitor, POPUP.presentation, POPUP.time, POPUP.decorate,
+                                   Render::eRenderPassMode::RENDER_PASS_POPUP, POPUP.ignorePosition, POPUP.standalone);
         }
 
         void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW window, PHLMONITOR monitor,
                               const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time, bool decorate, Render::eRenderPassMode mode,
                               bool ignorePosition, bool standalone) {
             if (g_popupSink && g_enabled && !g_unloading && mode == Render::eRenderPassMode::RENDER_PASS_POPUP && window) {
-                g_popupSink->emplace_back(SDeferredPopup{window, monitor, presentation, time, decorate, mode, ignorePosition, standalone});
+                g_popupSink->emplace_back(SDeferredPopup{window, monitor, presentation, time, decorate, ignorePosition, standalone});
                 return;
             }
 
