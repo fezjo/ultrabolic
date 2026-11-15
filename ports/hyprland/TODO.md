@@ -505,3 +505,33 @@ below are open.
       Hyprland exposes no current-modifier query, so there is nothing to poll
       instead; revisit only if an IPC query appears.
 
+### Considered and rejected
+
+- **Regex memoisation for widget rules.** `matchRule` runs only after the
+  edge, minimum-scale and push gates; a compiled-rule cache would add
+  invalidation and equality hazards for a few milliseconds in a rare 150 ms
+  hold.
+- **Floating-popup owner filter.** A lower floating window's menu stays below
+  a window raised above it, so the deferral does not need an owner filter.
+- **Merging the grid and highlight texture caches.** Their keys differ
+  deliberately: the grid must not rebuild while `kc`/`span` change during a
+  drag.
+- **Folding the point maps into one helper.** Only the popup shift and
+  `sourceBoxForOutput()` are the same affine inverse; the pointer remap
+  reconciles goal/current positions and surface offsets, and the drag top-left
+  is an implicit solve.
+- **A `hitTestReport` visited set.** Manual diagnostic; the 16-entry cap is
+  readable and nothing consumes the report.
+- **A table-driven IPC command parser.** Seven short branches are clearer than
+  a dispatcher table for this surface.
+- **`configInt` -> `readNative`.** The border-resize path deliberately ignores
+  `setByUser`; sharing the helper would blur that.
+- **Clamping the resize path to the usable edge.** It would fight the pointer;
+  the fit cap already keeps the drawn box inside.
+- **Splitting `test_widget_switch`.** The per-case reset and shared helpers
+  removed the cross-test contamination; splitting a 200-line sequential
+  scenario adds setup cost without a demonstrated failure it would catch.
+- **Removing the Python field-math copy.** It is an independent oracle: the
+  live suite checks the plugin against the specification, not against its own
+  header.
+
