@@ -478,11 +478,13 @@ below are open.
       inside the usable edge, and clamping the real box would only add a dead
       zone where the pointer moves and the edge does not.
 - [x] **Client size constraints cannot overflow a widget pin.** A client's
-      min/max size is a double; a huge or infinite maximum cast to `int`
-      produced `INT_MIN`, which pinned the card at `y ≈ +2^30` and later
-      centred restored windows at `≈ -2^30`. Constraints are bounded by the
-      monitor before conversion, and `pinWidget()` clamps width and height as
-      a final guard.
+      min/max size is a double; Hyprland reports an unset maximum as
+      `DBL_MAX` or a value above `INT_MAX`, and a plain cast produced
+      `INT_MIN`. That pinned the card at `y ≈ +2^30` and later centred
+      restored windows at `≈ -2^30`. Constraints are bounded by the monitor
+      before conversion, and `pinWidget()` clamps width and height as a final
+      guard. `widget-switch` launches its card with `--unbounded-max`, which
+      reproduces the old failure.
 
 ### Remaining refactor candidates
 

@@ -245,7 +245,7 @@ class LiveTests:
 
         config = self.session.runtime.parent / "ultrabolic.toml"
         widget_command = (
-            f"{CLIENT} --width 220 --height 140 --grow-on-hover "
+            f"{CLIENT} --width 220 --height 140 --grow-on-hover --unbounded-max "
             "--app-id ultrabolic-widget --title ultrabolic-widget"
         )
         config.write_text(

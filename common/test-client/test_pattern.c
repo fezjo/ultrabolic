@@ -733,6 +733,7 @@ int main(int argc, char** argv) {
     const char* pattern = "default";
     int         geometry_inset = 0;
     bool        grow_on_hover = false;
+    bool        unbounded_max = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--width") == 0 && i + 1 < argc)
@@ -753,6 +754,8 @@ int main(int argc, char** argv) {
             geometry_inset = atoi(argv[++i]);
         else if (strcmp(argv[i], "--grow-on-hover") == 0)
             grow_on_hover = true;
+        else if (strcmp(argv[i], "--unbounded-max") == 0)
+            unbounded_max = true;
     }
     (void)pattern;
 
@@ -798,6 +801,8 @@ int main(int argc, char** argv) {
     xdg_toplevel_set_title(c.toplevel, title);
     xdg_toplevel_set_app_id(c.toplevel, app_id);
     xdg_toplevel_set_min_size(c.toplevel, 32, 32);
+    if (unbounded_max)
+        xdg_toplevel_set_max_size(c.toplevel, 0xFFFFFFFFu, 0xFFFFFFFFu);
 
     create_buffer(&c);
     if (!c.buffer) {
