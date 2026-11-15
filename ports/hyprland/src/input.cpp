@@ -672,75 +672,70 @@ namespace ultrabolic {
             storeDragHotspot(WINDOW);
         }
 
-        void hookDragMouseMove(Layout::Supplementary::CDragStateController* self, const Vector2D& mousePos) {
-            const auto     BEFORE_TARGET = self->target();
-            const auto     BEFORE_WINDOW = BEFORE_TARGET ? BEFORE_TARGET->window() : nullptr;
-            const Vector2D BEFORE        = BEFORE_WINDOW ? BEFORE_WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) : Vector2D{};
-
-            g_origDragMouseMove(self, mousePos);
-
+        void applyDrawnResize(Layout::Supplementary::CDragStateController* self, const Vector2D& mousePos) {
             auto& DRAG = dragSession();
 
-            if (g_enabled && DRAG.kind == EDragKind::Resize && self->mode() == MBIND_RESIZE) {
-                const auto TARGET = self->target();
-                const auto WINDOW = DRAG.window.lock();
-                if (TARGET && WINDOW && TARGET->window() == WINDOW) {
-                    const auto MONITOR = WINDOW->m_monitor.lock();
-                    if (MONITOR) {
-                        const Vector2D delta = mousePos - DRAG.startMouse;
-                        CBox           drawn = DRAG.startDrawn;
-
-                        if (Layout::edgeLeft(DRAG.corner)) {
-                            drawn.x += delta.x;
-                            drawn.w -= delta.x;
-                        } else if (Layout::edgeRight(DRAG.corner))
-                            drawn.w += delta.x;
-
-                        if (Layout::edgeTop(DRAG.corner)) {
-                            drawn.y += delta.y;
-                            drawn.h -= delta.y;
-                        } else if (Layout::edgeBottom(DRAG.corner))
-                            drawn.h += delta.y;
-
-                        const double currentScale = visualScale(WINDOW);
-                        const double minDrawnW    = 20.0 * currentScale;
-                        const double minDrawnH    = 20.0 * currentScale;
-                        if (drawn.w < minDrawnW) {
-                            if (Layout::edgeLeft(DRAG.corner))
-                                drawn.x += drawn.w - minDrawnW;
-                            drawn.w = minDrawnW;
-                        }
-                        if (drawn.h < minDrawnH) {
-                            if (Layout::edgeTop(DRAG.corner))
-                                drawn.y += drawn.h - minDrawnH;
-                            drawn.h = minDrawnH;
-                        }
-
-                        const Vector2D centre = drawn.middle();
-                        const double realW = drawn.w / currentScale;
-                        const double realH = drawn.h / currentScale;
-                        const Vector2D realPos = {centre.x - realW / 2.0, centre.y - realH / 2.0};
-
-                        TARGET->setPositionGlobal(CBox{realPos.x, realPos.y, realW, realH});
-                        TARGET->warpPositionSize();
-                        if (g_pHyprRenderer)
-                            g_pHyprRenderer->damageWindow(WINDOW);
-                    }
-                }
+            const auto TARGET = self->target();
+            const auto WINDOW = DRAG.window.lock();
+            if (!TARGET || !WINDOW || TARGET->window() != WINDOW)
                 return;
+
+            const auto MONITOR = WINDOW->m_monitor.lock();
+            if (!MONITOR)
+                return;
+
+            const Vector2D delta = mousePos - DRAG.startMouse;
+            CBox           drawn = DRAG.startDrawn;
+
+            if (Layout::edgeLeft(DRAG.corner)) {
+                drawn.x += delta.x;
+                drawn.w -= delta.x;
+            } else if (Layout::edgeRight(DRAG.corner))
+                drawn.w += delta.x;
+
+            if (Layout::edgeTop(DRAG.corner)) {
+                drawn.y += delta.y;
+                drawn.h -= delta.y;
+            } else if (Layout::edgeBottom(DRAG.corner))
+                drawn.h += delta.y;
+
+            const double currentScale = visualScale(WINDOW);
+            const double minDrawnW    = 20.0 * currentScale;
+            const double minDrawnH    = 20.0 * currentScale;
+            if (drawn.w < minDrawnW) {
+                if (Layout::edgeLeft(DRAG.corner))
+                    drawn.x += drawn.w - minDrawnW;
+                drawn.w = minDrawnW;
+            }
+            if (drawn.h < minDrawnH) {
+                if (Layout::edgeTop(DRAG.corner))
+                    drawn.y += drawn.h - minDrawnH;
+                drawn.h = minDrawnH;
             }
 
-            if (!g_enabled || self->mode() != MBIND_MOVE || !self->dragThresholdReached())
-                return;
+            const Vector2D centre = drawn.middle();
+            const double   realW  = drawn.w / currentScale;
+            const double   realH  = drawn.h / currentScale;
+            const Vector2D realPos = {centre.x - realW / 2.0, centre.y - realH / 2.0};
+
+            TARGET->setPositionGlobal(CBox{realPos.x, realPos.y, realW, realH});
+            TARGET->warpPositionSize();
+            if (g_pHyprRenderer)
+                g_pHyprRenderer->damageWindow(WINDOW);
+        }
+
+        void applyMoveDrag(Layout::Supplementary::CDragStateController* self, PHLWINDOW beforeWindow, const Vector2D& before,
+                           const Vector2D& mousePos) {
+            auto& DRAG = dragSession();
 
             const auto TARGET = self->target();
             const auto WINDOW = TARGET ? TARGET->window() : nullptr;
-            if (!WINDOW || WINDOW != BEFORE_WINDOW || DRAG.kind != EDragKind::Move || DRAG.window.lock() != WINDOW)
+            if (!WINDOW || WINDOW != beforeWindow || DRAG.kind != EDragKind::Move || DRAG.window.lock() != WINDOW)
                 return;
 
             const Vector2D size = WINDOW->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
             const Vector2D pos  = WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-            if (pos == BEFORE)
+            if (pos == before)
                 return;
 
             // Keep the drawn grab point under the pointer: the real centre is
@@ -812,6 +807,25 @@ namespace ultrabolic {
             // so the border strips at a screen edge are not left stale.
             if (g_pHyprRenderer)
                 g_pHyprRenderer->damageWindow(WINDOW);
+        }
+
+        void hookDragMouseMove(Layout::Supplementary::CDragStateController* self, const Vector2D& mousePos) {
+            const auto     BEFORE_TARGET = self->target();
+            const auto     BEFORE_WINDOW = BEFORE_TARGET ? BEFORE_TARGET->window() : nullptr;
+            const Vector2D BEFORE        = BEFORE_WINDOW ? BEFORE_WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) : Vector2D{};
+
+            g_origDragMouseMove(self, mousePos);
+
+            auto& DRAG = dragSession();
+            if (g_enabled && DRAG.kind == EDragKind::Resize && self->mode() == MBIND_RESIZE) {
+                applyDrawnResize(self, mousePos);
+                return;
+            }
+
+            if (!g_enabled || self->mode() != MBIND_MOVE || !self->dragThresholdReached())
+                return;
+
+            applyMoveDrag(self, BEFORE_WINDOW, BEFORE, mousePos);
         }
 
     }
