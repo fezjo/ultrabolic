@@ -459,12 +459,18 @@ below are open.
       removes both config files, reloads and focuses workspace 1. The runner
       calls it before every case, and the widget test no longer releases a
       button defensively.
+- [x] **Point maps are not one map.** Only the popup anchor shift and
+      `sourceBoxForOutput()` are the same affine inverse of the drawn box.
+      The pointer remap also reconciles goal/current positions and surface
+      offsets, and the drag top-left is an implicit solve around the grabbed
+      hotspot; folding them into one helper would hide those differences.
 
 ### Remaining refactor candidates
 
 - [ ] **Super-modifier waits.** `_drag_to_x`, `_drag_tiled` and the clip sweep
       sleep 0.35 s after holding Super; three retry loops cover the same race.
-      Wait for the modifier or drag state instead.
+      Hyprland exposes no current-modifier query, so there is nothing to poll
+      instead; revisit only if an IPC query appears.
 - [ ] **Test literals.** The grid and highlight pixel assertions encode the
       default colour and alpha blends; set colours explicitly in the test
       config instead. Grid spacing, popup size and marker size are product or
