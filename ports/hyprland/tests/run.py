@@ -2172,16 +2172,114 @@ class LiveTests:
             self.session.close_client(other)
             self._restore_client(address)
 
-    def test_widget_real_card(self):
-        """Drag-to-stash with the actual GTK card, not the synthetic client.
+    def _find_class(self, class_name):
+        for client in self.session.clients():
+            if client.get("class") == class_name:
+                return client
+        return None
 
-        GTK's size hints differ from the C test client; an unset maximum comes
-        through as a huge double. A bad conversion here corrupted the card and
-        every window restored from its slot.
-        """
+    def _assert_card(self, card, width, height, logical_w, logical_h, right=True):
+        assert card is not None
+        assert card["size"] == [width, height], f"card has the wrong size: {card}"
+        w, h = card["size"]
+        assert 0 < w <= logical_w and 0 < h <= logical_h, f"card has an invalid size: {card}"
+        x, y = card["at"]
+        assert -10000 < x < logical_w + 10000 and -10000 < y < logical_h + 10000, f"card is off-screen: {card}"
+        outer = x + w if right else x
+        edge = logical_w if right else 0
+        assert abs(outer - edge) <= 8, f"card is not pinned to the edge: {card}"
+
+    def _assert_on_screen(self, client, logical_w, logical_h):
+        x, y = client["at"]
+        w, h = client["size"]
+        assert -w < x < logical_w and -h < y < logical_h, f"window is off-screen: {client['at']} size={client['size']}"
+
+    def launch_terminal(self):
+        for name, command in (
+            ("foot", ["--app-id=ubt-terminal", "--title=ubt-terminal"]),
+            ("kitty", ["--class", "ubt-terminal", "--title", "ubt-terminal"]),
+        ):
+            path = shutil.which(name)
+            if not path:
+                continue
+            proc = subprocess.Popen(
+                [path, *command, "sh", "-c", "sleep 300"],
+                env=self.session.env(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                client = wait_until(lambda: self._find_class("ubt-terminal"), timeout=8, what=f"{name} window")
+            except HarnessError:
+                proc.terminate()
+                continue
+            return proc, client["address"]
+        raise SkipTest("no foot or kitty available")
+
+    def test_widget_real_card(self):
+        """The real terminal card, matched by a real terminal window."""
         real_widget = REPO / "widgets/rust/target/release/terminal-gtk"
         if not real_widget.exists():
             raise SkipTest("terminal-gtk is not built")
+        logical_w, logical_h = self.session.logical_size()
+        if logical_w < 1000:
+            raise SkipTest("needs room for the widget stash")
+
+        terminal, address = self.launch_terminal()
+        config = self.session.runtime.parent / "ultrabolic.toml"
+        try:
+            self.session.place(address, 200, 200, 900, 400)
+            self.settle()
+            config.write_text(
+                "[widgets]\n"
+                "enabled = true\n"
+                "edge_threshold = 32\n"
+                "detach_fraction = 0.05\n"
+                "push_fraction = 0.01\n"
+                "dwell_ms = 150\n"
+                "\n"
+                "[[widgets.rules]]\n"
+                'match_app_id = "^ubt-terminal$"\n'
+                f'widget = "{real_widget}"\n'
+                "width = 160\n"
+                "height = 110\n"
+            )
+            self.session.ultrabolic("reload")
+            self.settle(0.5)
+            self._drag_to_x(address, logical_w - 1, hold=0.8)
+
+            def card():
+                return self._find_class("org.ultrabolic.TerminalWidget")
+
+            wait_until(card, timeout=12, what="terminal card")
+            wait_until(lambda: (card() or {}).get("size") == [160, 110], timeout=6, what="terminal card base size")
+            self._assert_card(card(), 160, 110, logical_w, logical_h)
+            assert self.window(address).get("hidden") is True, "the original terminal was not hidden"
+
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            wait_until(lambda: card() is None, timeout=8, what="terminal card to close")
+            restored = wait_until(
+                lambda: self.window(address) if self.window(address).get("hidden") is False else None,
+                timeout=5,
+                what="terminal to be restored",
+            )
+            self._assert_on_screen(restored, logical_w, logical_h)
+        finally:
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            terminal.terminate()
+            try:
+                terminal.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                terminal.kill()
+            self.settle(0.3)
+
+    def test_widget_music_card(self):
+        """The real music card, matched by the synthetic test window."""
+        music = REPO / "widgets/rust/target/release/music-gtk"
+        if not music.exists():
+            raise SkipTest("music-gtk is not built")
         self.ensure_client()
         address = self.client["address"]
         logical_w, logical_h = self.session.logical_size()
@@ -2200,10 +2298,10 @@ class LiveTests:
             "dwell_ms = 150\n"
             "\n"
             "[[widgets.rules]]\n"
-            'match_app_id = "ultrabolic-test"\n'
-            f'widget = "{real_widget}"\n'
-            "width = 160\n"
-            "height = 110\n"
+            'match_app_id = "^ultrabolic-test$"\n'
+            f'widget = "{music} --demo"\n'
+            "width = 240\n"
+            "height = 150\n"
         )
         try:
             self.session.ultrabolic("reload")
@@ -2211,33 +2309,22 @@ class LiveTests:
             self._drag_to_x(address, logical_w - 1, hold=0.8)
 
             def card():
-                for client in self.session.clients():
-                    if client.get("class") == "org.ultrabolic.TerminalWidget":
-                        return client
-                return None
+                return self._find_class("org.ultrabolic.MusicWidget")
 
-            wait_until(card, timeout=12, what="real widget card")
-            wait_until(lambda: (card() or {}).get("size") == [160, 110], timeout=6, what="real widget base size")
-            widget = card()
+            wait_until(card, timeout=12, what="music card")
+            wait_until(lambda: (card() or {}).get("size") == [240, 150], timeout=6, what="music card base size")
+            self._assert_card(card(), 240, 150, logical_w, logical_h)
             assert self.window(address).get("hidden") is True, "the original was not hidden"
-            w, h = widget["size"]
-            assert 0 < w <= logical_w and 0 < h <= logical_h, f"real card has an invalid size: {widget}"
-            assert -10000 < widget["at"][0] < logical_w + 10000 and -10000 < widget["at"][1] < logical_h + 10000, (
-                f"real card is off-screen: {widget['at']}"
-            )
-            assert abs((widget["at"][0] + w) - logical_w) <= 8, f"real card is not pinned to the right edge: {widget}"
 
             config.unlink(missing_ok=True)
             self.session.ultrabolic("reload")
-            wait_until(lambda: card() is None, timeout=8, what="real widget to close")
+            wait_until(lambda: card() is None, timeout=8, what="music card to close")
             restored = wait_until(
                 lambda: self.window(address) if self.window(address).get("hidden") is False else None,
                 timeout=5,
                 what="original to be restored",
             )
-            assert -restored["size"][0] < restored["at"][0] < logical_w and -restored["size"][1] < restored["at"][1] < logical_h, (
-                f"restored original is off-screen: {restored['at']} size={restored['size']}"
-            )
+            self._assert_on_screen(restored, logical_w, logical_h)
         finally:
             config.unlink(missing_ok=True)
             self.session.ultrabolic("reload")
@@ -2456,6 +2543,7 @@ def main():
             ("widget-switch", tests.test_widget_switch),
             ("widget-focus", tests.test_widget_rule_removal_keeps_focus),
             ("widget-real", tests.test_widget_real_card),
+            ("widget-music", tests.test_widget_music_card),
             ("drag-clip", tests.test_drag_vertical_clip_keeps_uniform_scale),
             ("layer-edge", tests.test_tiled_scope_keeps_layers_at_the_edge),
             ("clamp-reserved", tests.test_clamp_stops_at_reserved_edge),
