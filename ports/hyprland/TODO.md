@@ -439,6 +439,9 @@ below are open.
       its own filter and could focus a scaled window on another workspace and
       start a resize. It now uses `interactiveCandidate()`; `border-workspace`
       covers it.
+- [x] **Reservation drop covered.** `off-reservation` asserts that
+      `monitor().reserved` returns to its baseline after `off` and is applied
+      again by `on`.
 
 ### Remaining refactor candidates
 
@@ -454,9 +457,6 @@ below are open.
       default colour and alpha blends; set colours explicitly in the test
       config instead. Grid spacing, popup size and marker size are product or
       client fixtures, not implementation details.
-- [ ] **Untested invariants.** `off-restores` never checks
-      `monitor().reserved` although it is the regression for dropping the
-      reservation.
 - [ ] **Resize clamp.** The drawn-edge resize path does not clamp the drawn
       box to the usable edge, unlike the move path. Decide whether that is
       intended.

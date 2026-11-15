@@ -666,6 +666,30 @@ class LiveTests:
             "scaled box after on",
         )
 
+    def test_off_drops_reservation(self):
+        config_path = self.session.runtime.parent / "ultrabolic.toml"
+        baseline = self.session.monitor().get("reserved") or [0, 0, 0, 0]
+        config_path.write_text('[layout]\ntiled_scope = "focus"\n')
+        try:
+            self._wait_for_config("tiled=focus")
+            reserved = self.session.monitor().get("reserved") or [0, 0, 0, 0]
+            assert reserved[2] > baseline[2], f"focus scope did not reserve the right stash band: {reserved}"
+
+            self.session.ultrabolic("off")
+            self.settle(0.3)
+            dropped = self.session.monitor().get("reserved") or [0, 0, 0, 0]
+            assert dropped == baseline, f"reservation remains after off: {dropped}, baseline {baseline}"
+
+            self.session.ultrabolic("on")
+            self.settle(0.3)
+            restored = self.session.monitor().get("reserved") or [0, 0, 0, 0]
+            assert restored[2] > baseline[2], f"reservation missing after on: {restored}"
+        finally:
+            self.session.ultrabolic("on")
+            config_path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            self.settle(0.3)
+
     def test_config_watch(self):
         self.ensure_client()
         address = self.client["address"]
@@ -2228,6 +2252,7 @@ def main():
             ("grid", tests.test_grid_capture),
             ("grid-orientation", tests.test_grid_orientation),
             ("off-restores", tests.test_off_restores),
+            ("off-reservation", tests.test_off_drops_reservation),
             ("config-watch", tests.test_config_watch),
             ("pointer", tests.test_pointer_mapping),
             ("popup", tests.test_popup_anchor_stability),
