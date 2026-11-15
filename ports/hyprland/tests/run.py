@@ -1302,6 +1302,50 @@ class LiveTests:
         self.place_in_right_stash(address)
         self.settle()
 
+    def test_drawn_border_ignores_hidden_workspace(self):
+        self.ensure_client()
+        address = self.client["address"]
+        self.place_in_right_stash(address)
+        self.settle()
+
+        before, _ = self.screenshot("border-hidden-before")
+        box = find_window_box(before)
+        assert box is not None
+        logical_w, _ = self.session.logical_size()
+        pixel_scale = before.width / logical_w
+        x0, y0, w, h = box
+        px = int(round((x0 + w - 2) / pixel_scale))
+        py = int(round((y0 + h - 2) / pixel_scale))
+
+        geometry = self.window(address)
+        self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+        self.settle(0.2)
+        self.session.dispatch("hl.dsp.window.move({workspace = 2})")
+        self.settle(0.4)
+        self.session.dispatch("hl.dsp.focus({workspace = 1})")
+        self.settle(0.4)
+
+        workspace_before = self.session.hyprctl("activeworkspace")
+        self.session.pointer(f"move {px} {py}", "press 272", "release 272")
+        self.settle(0.5)
+
+        workspace_after = self.session.hyprctl("activeworkspace")
+        assert workspace_after.get("name") == workspace_before.get("name"), (
+            f"a border press on an invisible workspace switched workspace: {workspace_before} -> {workspace_after}"
+        )
+        after = self.window(address)
+        assert after["at"] == geometry["at"] and after["size"] == geometry["size"], (
+            f"the hidden window was changed: {geometry['at']} {geometry['size']} -> {after['at']} {after['size']}"
+        )
+
+        # Restore the shared client to the first workspace.
+        self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
+        self.settle(0.2)
+        self.session.dispatch("hl.dsp.window.move({workspace = 1})")
+        self.settle(0.2)
+        self.session.dispatch("hl.dsp.focus({workspace = 1})")
+        self.settle(0.4)
+
     def test_super_click_no_jump(self):
         self.ensure_client()
         address = self.client["address"]
@@ -2197,6 +2241,7 @@ def main():
             ("exposed-lower", tests.test_exposed_lower_window_receives_click),
             ("exposed-two-dead", tests.test_exposed_lower_window_between_two_dead_areas),
             ("resize", tests.test_drawn_corner_resize),
+            ("border-workspace", tests.test_drawn_border_ignores_hidden_workspace),
             ("super-click", tests.test_super_click_no_jump),
             ("fast-drag", tests.test_fast_drag_settles),
             ("drag-highlight", tests.test_drag_row_highlight),

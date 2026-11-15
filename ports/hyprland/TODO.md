@@ -435,6 +435,10 @@ below are open.
 - [x] **Popup deferral scope checked.** A lower floating window's menu stays
       under a floating window raised above it; the workspace popup sink needs
       no floating-owner filter.
+- [x] **Drawn-border resize ignores invisible workspaces.** The press path used
+      its own filter and could focus a scaled window on another workspace and
+      start a resize. It now uses `interactiveCandidate()`; `border-workspace`
+      covers it.
 
 ### Remaining refactor candidates
 
@@ -458,7 +462,4 @@ below are open.
       intended.
 - [ ] **Widget restore focus.** `restoreSlot` always raises and focuses the
       original; removing a rule on config reload steals focus.
-- [ ] **`scaledWindowNearDrawnBorder`** omits the workspace-visibility guard
-      used by `interactiveCandidate`. Check whether a press can reach a
-      floating window on an invisible workspace.
 

@@ -558,7 +558,7 @@ namespace ultrabolic {
             const auto& ALL = Desktop::windowState()->windows();
             for (auto it = ALL.rbegin(); it != ALL.rend(); ++it) {
                 const auto W = *it;
-                if (!W || !W->mapped() || W->isHidden() || !fieldCandidate(W))
+                if (!W || !fieldCandidate(W) || !interactiveCandidate(W))
                     continue;
                 // A widget is often only a few dozen logical pixels at its
                 // stash scale, so the whole drawn box is inside the resize
