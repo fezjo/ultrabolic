@@ -419,6 +419,9 @@ below are open.
 - [x] **Widget dwell teardown is one helper.** `resetDwell()` clears the state
       and cancels the timer at every exit; the highlight cache is skipped in
       grid-only mode.
+- [x] **A pending launch always expires.** `beginLaunch()` arms the supervisor
+      timer, so a widget command that never maps is dropped after the launch
+      deadline instead of blocking its source window indefinitely.
 - [x] **Band-sized highlight texture.** The highlight surface and upload cover
       only `highlightBand()` instead of the whole monitor (about 33 MB at 4K).
       Grid and highlight share one pass-element emitter, and the grid cache key

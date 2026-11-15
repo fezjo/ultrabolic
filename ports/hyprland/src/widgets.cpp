@@ -317,8 +317,15 @@ namespace ultrabolic {
                             pending.width, pending.height));
 
             g_pending = std::move(pending);
-            if (!Config::Supplementary::executor()->spawn(command))
+            if (!Config::Supplementary::executor()->spawn(command)) {
                 g_pending.reset();
+                return;
+            }
+
+            // The deadline and the slot reconciliation are driven by the
+            // supervisor timer; it must run while a launch is pending, even if
+            // the client never maps.
+            ensureSuperviseTimer();
         }
 
         bool maybeLaunchWidget(PHLWINDOW window, PHLMONITOR monitor) {
