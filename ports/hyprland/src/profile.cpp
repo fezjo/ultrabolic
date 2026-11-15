@@ -11,7 +11,8 @@ namespace ultrabolic {
     namespace {
 
         constexpr std::size_t BUCKETS = static_cast<std::size_t>(EProfileBucket::Count);
-        constexpr std::array<std::string_view, BUCKETS> NAMES = {"mip", "transform", "grid", "gridbuild", "highlightbuild"};
+        constexpr auto        NAMES   = std::to_array<std::string_view>({"mip", "transform", "grid", "gridbuild", "highlightbuild"});
+        static_assert(NAMES.size() == BUCKETS, "profile bucket names must match EProfileBucket");
 
         struct SAccum {
             std::uint64_t ns    = 0;

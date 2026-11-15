@@ -125,17 +125,18 @@ namespace ultrabolic {
 
         // Maps a real surface-local point to the coordinate the client sees on
         // the drawn window. Shared by the pointer, touch and drag-and-drop hooks.
+        Vector2D remapFor(PHLWINDOW window, const SP<CWLSurfaceResource>& surface, const Vector2D& local) {
+            const Vector2D OUT = toVisualSurfaceLocal(window, surface, local);
+            logRemap(window, local, OUT);
+            return OUT;
+        }
+
         Vector2D remapLocal(const SP<CWLSurfaceResource>& surface, const Vector2D& local) {
             if (!g_enabled)
                 return local;
 
             const auto WINDOW = windowForSurface(surface);
-            if (!WINDOW)
-                return local;
-
-            const Vector2D OUT = toVisualSurfaceLocal(WINDOW, surface, local);
-            logRemap(WINDOW, local, OUT);
-            return OUT;
+            return WINDOW ? remapFor(WINDOW, surface, local) : local;
         }
 
         using FnSetPointerFocus = void (*)(CSeatManager*, SP<CWLSurfaceResource>, const Vector2D&);
@@ -155,8 +156,8 @@ namespace ultrabolic {
             Vector2D out = local;
             if (g_enabled && g_pSeatManager) {
                 const auto SURFACE = g_pSeatManager->m_state.pointerFocus.lock();
-                out                = remapLocal(SURFACE, local);
                 if (const auto WINDOW = windowForSurface(SURFACE)) {
+                    out = remapFor(WINDOW, SURFACE, local);
                     // Raise on real pointer motion, not on the focus change
                     // that the raise itself can cause. Overlapping widgets
                     // otherwise ping-pong between each other.
