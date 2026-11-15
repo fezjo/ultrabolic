@@ -22,8 +22,8 @@ p(u) 4u² − 5u³ + 2u⁴
 s    edgeScale ^ p(u), clamped to [minScale, 1]
 ```
 
-Bands are configured as fractions, normalised to the output width, zero
-disables a side. Curve, anchors and band rules are normative in
+Bands are configured as weights, normalised by their sum to the output width;
+zero disables a side. Curve, anchors and band rules are normative in
 [`requirements.md`](requirements.md) §1 and §11. No y component: adding vertical
 falloff changes the grid metric and the drag solver together.
 
@@ -139,7 +139,7 @@ and tests without compositor headers.
 | Drag/clamp | Keep the grabbed drawn point under the pointer; solve scale; write only the clamp; damage old+new `D` | No write before threshold. One hotspot. No y clamp. Zero band → no clamp. Final geometry and scale agree. |
 | Overlay | One cached grid texture per output; one cached highlight texture, ideally band-sized | Device-pixel pass boxes, logical geometry, complete cache key, explicit band damage. |
 | Config | Parse both layers, validate, hot reload, report active path | One schema; native overrides only when explicitly set; malformed keeps last good values. |
-| Widgets | Replace a matching hidden window with a standalone card in the slot | Original remains mapped; excluded from hit/focus/scanout; one card per slot; every exit restores. |
+| Widgets | Replace a matching hidden window with a standalone card in the slot | Original remains mapped; excluded from hit/focus/scanout; one card per slot; every exit restores and clears transient state; a config-driven restore stays passive. |
 | Lifecycle | Install/remove hooks, restore state, clear caches, survive unload | Ordered, complete teardown; no call into unmapped code. |
 
 The adapter owes every layer: `fieldBox`, `scale` (override included),
@@ -338,6 +338,11 @@ Symptom → cause → prevention. See §8 for the regression layer.
 | Mushy downscale / broken glyphs | Bilinear on a 1× source at `s ≈ 0.4` | Mip chain when minifying; `GL_LINEAR_MIPMAP_LINEAR`; restore filters |
 | Focus band looks blurred | Offscreen path taken at `s = 1` | `s ≥ 0.999` uses the normal path; do not block direct scanout |
 | Hidden widget still gets input/focus | Hide-render does not remove it from hit test/stack | Exclude hidden originals from hit, focus cycling and scanout |
+| Click reaches a hidden window or one on an invisible workspace | An input path used its own window filter | One predicate for hit test, resize edges, popup owners and fallthrough; include workspace visibility, input acceptance, hidden and modal state |
+| Band split changes after a config edit | Each band was clamped independently | Bands are weights: clamp at zero, normalise by the sum |
+| Widget card collapses, or restored windows jump off-screen | Client min/max size hints were cast as sizes; an unset maximum may arrive as a huge sentinel (for example `DBL_MAX`) and the cast is undefined | Treat a maximum at or beyond the output as no constraint; keep the arithmetic in the hint type and convert once, bounded by the output |
+| Config reload steals focus or restores at a stale scale | Restore always activates and transient per-window state survives | Config-driven restores do not raise or focus; clear transient state on every restore |
+| Widget supervision stops while idle | Driven by frame or animation ticks | Use an explicit timer; frame ticks may stop when nothing animates |
 | Dead-area click reaches scaled client | Hit test against `F` | Hit `D`; when top candidate is scaled and outside `D`, continue behind; test two overlapping dead areas |
 | Drawing reaches only central area | Only focus acquisition mapped; motion raw | Hook enter, motion, touch down/motion, DnD; resolve from event surface |
 | Unload crashes compositor | Transformers/effects/timers reference module code | Ordered teardown while mapped; remove timers explicitly |
@@ -376,13 +381,18 @@ Colours stay separate: `#rrggbb` in TOML, `rgba(...)` natively. Duplicated: two
 defaults drift, a native default masks TOML, hot reload updates one copy, a
 malformed file resets the field.
 
+Bands are weights, not fractions of the output: validate at zero, then
+normalise by the sum. Clamping each band to 1 independently turns a valid
+1:3:0 split into 1:1:0.
+
 ### 7.4 One cache key per texture
 
 Grid and highlight are separate. Each key contains output identity, logical and
-device size, transform, shape, mode, colour, alpha, thickness, and for highlight
-`kc`/`span`. Global invalidation uses a revision. Duplicated or incomplete:
-drag rebuilds the grid every motion, or a rotation/scale change reuses a texture
-built for the old framebuffer.
+device size, transform, shape, colour, alpha and thickness; the highlight adds
+`kc`/`span`. Do not key the grid on its mode: the texture is mode-independent,
+so a mode toggle would rebuild it for nothing. Global invalidation uses a
+revision. Duplicated or incomplete: drag rebuilds the grid every motion, or a
+rotation/scale change reuses a texture built for the old framebuffer.
 
 ### 7.5 One teardown path
 
@@ -391,6 +401,24 @@ subsystem registers a cleanup step; nothing relies on module destructors.
 Duplicated: listeners go but a timer or transformer stays, and the next frame
 calls unmapped memory. Hyprland timers are handed back with `removeTimer()`;
 KWin's input filter must die with the effect.
+
+### 7.6 One eligibility predicate
+
+Every input path that resolves a window — hit test, dead-area fallthrough,
+drawn-border resize, popup owner — uses one predicate for mapped, accepts-input,
+hidden, focus policy, modal state and workspace visibility. A bespoke filter
+drifts: one path can start a resize or take focus on a window the user cannot
+see.
+
+### 7.7 Hints are not sizes
+
+Client `min`/`max` size values are protocol hints, not dimensions. An unset
+maximum may reach the adapter as a huge sentinel (for example `DBL_MAX`);
+casting it to an integer is undefined and can corrupt the card and every window
+restored from its slot. Treat a maximum at or beyond the output as no
+constraint, keep the arithmetic in the hint type, and convert once into a card
+dimension bounded by the output. One interpretation and one conversion, not a
+clamp at every consumer.
 
 ## 8. Testing strategy
 
@@ -409,7 +437,8 @@ background, shared test-pattern client, virtual pointer. Assert: focus band
 pixel-identical to field-off; stash `D` within 1 px; straight verticals, bowed
 rows, square cells; dead area transparent; output vs window capture split;
 unload leaves no grid and normal sizes. Screenshots are for human debugging
-only.
+only. Run at least one real card process, not only the synthetic test client:
+toolkits differ in size hints, map timing and hover behaviour.
 
 **Event log.** The client logs pointer/touch. Assert: first delta proportional
 to pointer delta (catches constant offsets that end-state tests miss); hotspot
@@ -463,7 +492,8 @@ Each step is independently verifiable; do not merge them.
 13. **Captures.** Output shows field; window pristine.
 14. **Config.** Both paths, precedence, hot reload, malformed file, active-path
     reporting.
-15. **Widgets.** Optional; every exit path restores.
+15. **Widgets.** Optional; every exit path restores. Run a real card process,
+    not only the synthetic client, and assert finite, on-output geometry.
 16. **Lifecycle.** Disable, re-enable, unload, reload. Damage all.
 17. **Live suite and benchmark.** Add to the shared test client and the port's
     own harness; record a baseline before optimizing.
@@ -512,6 +542,14 @@ Each step is independently verifiable; do not merge them.
   a registered native default mask TOML.
 - **Do not leave hidden widget originals in hit test, focus or scanout.** Hiding
   the render is not hiding the window.
+- **Do not clamp normalised bands independently.** Clamp at zero and normalise by
+  the sum; a weight above 1 is meaningful.
+- **Do not cast a protocol size hint to an integer.** An unset maximum may be a
+  sentinel; interpret it, then convert once within the output bounds.
+- **Do not supervise from frame or animation ticks.** They may stop when nothing
+  animates; use an explicit timer.
+- **Do not let a config-driven restore raise or focus a window.** Only a
+  user-caused restore activates.
 - **Do not unload before removing transformers/effects/timers.** Their code
   lives in the module.
 - **Do not block direct scanout at `s = 1`.** The focus band must be as cheap as
