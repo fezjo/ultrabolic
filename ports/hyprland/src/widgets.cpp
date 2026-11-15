@@ -60,9 +60,6 @@ namespace ultrabolic {
         std::optional<SPending>  g_pending;
         std::vector<WindowPtr>   g_suppressed;
         PHLWINDOWREF             g_restoreFocus;
-        bool                     g_rulesValid   = false;
-        bool                     g_lastEnabled  = false;
-        std::vector<SWidgetRule> g_lastRules;
         uint64_t                 g_tokenCounter = 0;
 
         struct SDwell {
@@ -660,6 +657,17 @@ namespace ultrabolic {
     } // namespace
 
     void widgetsConfigChanged() {
+        reconcileWidgetRules();
+
+        // A pending launch keeps running only while its rule still matches:
+        // otherwise the spawned client would map as a stray window.
+        if (g_pending) {
+            const auto         ORIGINAL = g_pending->original.lock();
+            const SWidgetRule* RULE     = ORIGINAL ? matchRule(ORIGINAL) : nullptr;
+            if (!RULE || RULE->command != g_pending->command)
+                g_pending.reset();
+        }
+
         widgetsTick();
     }
 
@@ -812,16 +820,6 @@ namespace ultrabolic {
 
         if (!g_slots.empty() || g_pending)
             ensureSuperviseTimer();
-
-        const bool RULES_CHANGED =
-            !g_rulesValid || g_lastRules != g_cfg.widgetRules || g_lastEnabled != g_cfg.widgetEnabled;
-        if (RULES_CHANGED) {
-            g_rulesValid  = true;
-            g_lastEnabled = g_cfg.widgetEnabled;
-            g_lastRules   = g_cfg.widgetRules;
-            reconcileWidgetRules();
-            g_pending.reset();
-        }
 
         if (!g_enabled || !g_cfg.widgetEnabled) {
             if (!g_slots.empty())

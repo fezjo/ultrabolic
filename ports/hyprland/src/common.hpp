@@ -32,8 +32,6 @@ namespace ultrabolic {
         std::string command;
         int         width  = 0;
         int         height = 0;
-
-        bool operator==(const SWidgetRule&) const = default;
     };
 
     struct SConfig {
