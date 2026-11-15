@@ -5,7 +5,6 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -233,12 +232,6 @@ namespace ultrabolic {
     }
 
     bool configFileChanged() {
-        static auto LAST = std::chrono::steady_clock::time_point{};
-        const auto  NOW  = std::chrono::steady_clock::now();
-        if (NOW - LAST < std::chrono::milliseconds(500))
-            return false;
-        LAST = NOW;
-
         const std::string PATH = resolveConfigPath();
         if (!g_watch.valid) {
             rememberConfigFile(PATH);
@@ -293,7 +286,6 @@ namespace ultrabolic {
             if (const auto* WIDGETS = TABLE["widgets"].as_table())
                 applyWidgets(*WIDGETS, next);
 
-            normaliseConfig(next);
             config = next;
             return true;
         } catch (const toml::parse_error& error) {

@@ -12,6 +12,7 @@
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
+#include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/protocols/core/DataDevice.hpp>
 #include <hyprland/src/protocols/core/Seat.hpp>
 #include <hyprland/src/protocols/core/Subcompositor.hpp>
@@ -43,6 +44,23 @@ namespace ultrabolic {
                 return true;
             }
         };
+
+        int configInt(const char* name, int fallback) {
+            if (!Config::mgr())
+                return fallback;
+            const auto REPLY = Config::mgr()->getConfigValue(name);
+            if (!REPLY.dataptr || !REPLY.type)
+                return fallback;
+            if (*REPLY.type == typeid(bool)) {
+                const auto VALUE = *reinterpret_cast<const bool* const*>(REPLY.dataptr);
+                return VALUE && *VALUE ? 1 : 0;
+            }
+            if (*REPLY.type == typeid(Config::INTEGER)) {
+                const auto VALUE = *reinterpret_cast<const Config::INTEGER* const*>(REPLY.dataptr);
+                return VALUE ? static_cast<int>(*VALUE) : fallback;
+            }
+            return fallback;
+        }
 
         SP<CWLSurfaceResource> rootSurface(SP<CWLSurfaceResource> surface) {
             int guard = 0;
@@ -199,7 +217,7 @@ namespace ultrabolic {
             if (!KEEP_OVERRIDE_REDIRECT && (window->shouldntFocus() || window->m_ruleApplicator->noFocus().valueOrDefault()))
                 return false;
 
-            if (!window->backend().isX11() && window->backend().traits().hasModalChild)
+            if (configInt("general:modal_parent_blocking", 1) != 0 && !window->backend().isX11() && window->backend().traits().hasModalChild)
                 return false;
 
             return window->m_workspace && window->m_workspace->visible();
@@ -271,8 +289,10 @@ namespace ultrabolic {
         FnCoordsRelativeToParent g_origCoordsRelativeToParent = nullptr;
 
         Vector2D hookCoordsRelativeToParent(const Desktop::View::CPopup* self) {
+            if (!self)
+                return {};
             Vector2D out = g_origCoordsRelativeToParent(self);
-            if (!g_enabled || !self)
+            if (!g_enabled)
                 return out;
 
             const auto WINDOW = self->windowOwner();
@@ -355,7 +375,11 @@ namespace ultrabolic {
             if (window == ignore)
                 return nullptr;
 
-            if (window->isFloating() && !(properties & Desktop::View::FLOATING_ONLY) && !(properties & Desktop::View::FOCUS_PRIORITY)) {
+            // A priority dialog is the only thing that call may return.
+            if (properties & Desktop::View::FOCUS_PRIORITY)
+                return window;
+
+            if (window->isFloating() && !(properties & Desktop::View::FLOATING_ONLY)) {
                 const auto POPUP_OWNER = tiledPopupOwnerAt(pos, window);
                 if (POPUP_OWNER && POPUP_OWNER != ignore)
                     return POPUP_OWNER;
@@ -364,10 +388,6 @@ namespace ultrabolic {
             // The compositor's hit is either drawn where it is, or it is not a
             // floating window this plugin scales: nothing to fall through.
             if (!fieldCandidate(window) || pointInVisualBox(window, pos))
-                return window;
-
-            // A priority dialog is the only thing that call may return.
-            if (properties & Desktop::View::FOCUS_PRIORITY)
                 return window;
 
             // The top hit only proves its *real* box contains the point; where
@@ -500,7 +520,7 @@ namespace ultrabolic {
             // squeezed position at the edge, not the old 1:1 position.
             const Vector2D CURRENT     = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             const double   fieldOffset = CURRENT.x - FIELD.x;
-            const double   minS        = math::minScale(g_cfg.shape, monitor->m_size.x);
+            const double   minS        = minScale(monitor->m_size.x);
             const double   centreLocal = pos.x - monitor->m_position.x - fieldOffset + FIELD.w / 2.0;
             const double   minCentre   = edges.left + FIELD.w * minS / 2.0;
             const double   maxCentre   = edges.right - FIELD.w * minS / 2.0;
@@ -592,31 +612,16 @@ namespace ultrabolic {
             return static_cast<Layout::eRectCorner>(corner);
         }
 
-        int configInt(const char* name, int fallback) {
-            if (!Config::mgr())
-                return fallback;
-            const auto REPLY = Config::mgr()->getConfigValue(name);
-            if (!REPLY.dataptr || !REPLY.type)
-                return fallback;
-            if (*REPLY.type == typeid(bool)) {
-                const auto VALUE = *reinterpret_cast<const bool* const*>(REPLY.dataptr);
-                return VALUE && *VALUE ? 1 : 0;
-            }
-            if (*REPLY.type == typeid(Config::INTEGER)) {
-                const auto VALUE = *reinterpret_cast<const Config::INTEGER* const*>(REPLY.dataptr);
-                return VALUE ? static_cast<int>(*VALUE) : fallback;
-            }
-            return fallback;
-        }
-
         using FnMouseDownNormal = void (*)(CInputManager*, const IPointer::SButtonEvent&, SP<IPointer>);
         FnMouseDownNormal g_origMouseDownNormal = nullptr;
 
         void hookMouseDownNormal(CInputManager* self, const IPointer::SButtonEvent& e, SP<IPointer> mouse) {
-            if (g_enabled && configInt("general:resize_on_border", 0) != 0 && e.state == WL_POINTER_BUTTON_STATE_PRESSED && e.button == BTN_LEFT && g_layoutManager) {
+            const bool LOCKED = g_pSessionLockManager && g_pSessionLockManager->isSessionLocked();
+            if (g_enabled && !LOCKED && !self->m_lastFocusOnLS && configInt("general:resize_on_border", 0) != 0 &&
+                e.state == WL_POINTER_BUTTON_STATE_PRESSED && e.button == BTN_LEFT && g_layoutManager) {
                 const Vector2D POS = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
                 if (const auto WINDOW = scaledWindowNearDrawnBorder(POS)) {
-                    if (!tiledPopupOwnerAt(POS, WINDOW)) {
+                    if (!WINDOW->presentation().checkInputOnDecorations(INPUT_TYPE_BUTTON, POS, e) && !tiledPopupOwnerAt(POS, WINDOW)) {
                         const auto CORNER = drawnCorner(windowDrawnBox(WINDOW), POS);
                         if (CORNER != Layout::CORNER_NONE) {
                             if (const auto FOCUS = Desktop::focusState())
@@ -650,11 +655,15 @@ namespace ultrabolic {
             if (g_enabled && WAS_FLOATING && WINDOW && mode == MBIND_RESIZE && forcedEdge && *forcedEdge != Layout::CORNER_NONE) {
                 const double scale = visualScale(WINDOW);
                 if (scale < 0.999) {
-                    DRAG.kind       = EDragKind::Resize;
-                    DRAG.window     = WINDOW;
-                    DRAG.startDrawn = windowDrawnBox(WINDOW);
-                    DRAG.startMouse = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
-                    DRAG.corner     = *forcedEdge;
+                    const CBox FIELD   = windowFieldBox(WINDOW);
+                    const CBox CONTENT = WINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                    DRAG.kind          = EDragKind::Resize;
+                    DRAG.window        = WINDOW;
+                    DRAG.startDrawn    = windowDrawnBox(WINDOW);
+                    DRAG.startMouse    = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
+                    DRAG.extentTopLeft = {FIELD.x - CONTENT.x, FIELD.y - CONTENT.y};
+                    DRAG.extentBottomRight = {(FIELD.x + FIELD.w) - (CONTENT.x + CONTENT.w), (FIELD.y + FIELD.h) - (CONTENT.y + CONTENT.h)};
+                    DRAG.corner            = *forcedEdge;
                     return;
                 }
             }
@@ -706,10 +715,14 @@ namespace ultrabolic {
                 drawn.h = minDrawnH;
             }
 
-            const Vector2D centre = drawn.middle();
-            const double   realW  = drawn.w / currentScale;
-            const double   realH  = drawn.h / currentScale;
-            const Vector2D realPos = {centre.x - realW / 2.0, centre.y - realH / 2.0};
+            const Vector2D CENTRE = drawn.middle();
+            const double   fieldW = drawn.w / currentScale;
+            const double   fieldH = drawn.h / currentScale;
+            const double   fieldX = CENTRE.x - fieldW / 2.0;
+            const double   fieldY = CENTRE.y - fieldH / 2.0;
+            const double   realW  = std::max(1.0, fieldW - DRAG.extentTopLeft.x - DRAG.extentBottomRight.x);
+            const double   realH  = std::max(1.0, fieldH - DRAG.extentTopLeft.y - DRAG.extentBottomRight.y);
+            const Vector2D realPos = {fieldX + DRAG.extentTopLeft.x, fieldY + DRAG.extentTopLeft.y};
 
             TARGET->setPositionGlobal(CBox{realPos.x, realPos.y, realW, realH});
             TARGET->warpPositionSize();
@@ -745,9 +758,10 @@ namespace ultrabolic {
 
             if (MONITOR) {
                 const CBox box = windowFieldBox(WINDOW);
-                // Add this to a field-box top-left to get the window position.
-                // box.pos() is pos - extents, so this is pos - box.pos().
-                fieldOffset = pos - box.pos();
+                // The field box is derived from the current geometry, so the
+                // window position in the same space is the current one. GOAL can
+                // carry a staged transaction that has not been applied yet.
+                fieldOffset = WINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - box.pos();
                 extent      = box.size();
                 const double a = extent.x / 2.0 - DRAG.hotspot.x;
 
@@ -818,7 +832,8 @@ namespace ultrabolic {
 
             auto& DRAG = dragSession();
             if (g_enabled && DRAG.kind == EDragKind::Resize && self->mode() == MBIND_RESIZE) {
-                applyDrawnResize(self, mousePos);
+                if (self->dragThresholdReached())
+                    applyDrawnResize(self, mousePos);
                 return;
             }
 
@@ -826,6 +841,13 @@ namespace ultrabolic {
                 return;
 
             applyMoveDrag(self, BEFORE_WINDOW, BEFORE, mousePos);
+
+            if (self->mode() != MBIND_MOVE) {
+                refreshRowHighlights(nullptr);
+                return;
+            }
+            const auto TARGET = self->target();
+            refreshRowHighlights(TARGET ? TARGET->window() : nullptr);
         }
 
     }

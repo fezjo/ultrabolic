@@ -25,6 +25,8 @@ namespace ultrabolic {
 
         Hyprutils::Math::CBox     startDrawn;
         Hyprutils::Math::Vector2D startMouse;
+        Hyprutils::Math::Vector2D extentTopLeft;
+        Hyprutils::Math::Vector2D extentBottomRight;
         int                       corner = 0;
 
         void reset() {

@@ -481,7 +481,6 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
 
     def start(self):
         self.runtime.parent.mkdir(parents=True, exist_ok=True)
-        self.clear_config_files()
         # One suite at a time across every runtime: concurrent suites create
         # host outputs and inject input into the same compositor.
         self._lock_fd = os.open("/tmp/ultrabolic-live-suite.lock", os.O_CREAT | os.O_RDWR, 0o600)
@@ -491,6 +490,7 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
             os.close(self._lock_fd)
             self._lock_fd = None
             raise HarnessError("another live test session is running")
+        self.clear_config_files()
         if self.runtime.exists():
             shutil.rmtree(self.runtime)
         self.runtime.mkdir(parents=True)
@@ -587,6 +587,11 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         return None
 
     def stop(self):
+        # A start() that failed before taking the lock must not delete the
+        # config or runtime of the suite that does own them.
+        if self._lock_fd is None and self.proc is None and not self.processes and self.vpointer is None and self.host_output is None:
+            return
+
         # Remember where the user is now. Tearing down the nested window and its
         # output can make Hyprland fall back to the focus from before the test,
         # so restore this snapshot afterwards instead of the start state.

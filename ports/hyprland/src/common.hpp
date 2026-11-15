@@ -99,11 +99,13 @@ namespace ultrabolic {
     void        refreshConfig();
     void        normaliseConfig(SConfig& config);
     void        unregisterConfig();
+    // Raw TOML values; refreshConfig() normalises after native overrides.
     bool loadFileConfig(SConfig& config);
-    // True at most every 500 ms when the active config file changed on disk.
+    // True when the active config file changed on disk.
     bool configFileChanged();
 
     void drawField(Render::CRenderContext& ctx, PHLMONITOR mon);
+    void refreshRowHighlights(PHLWINDOW dragged);
     void clearHighlights();
     void clearOverlayCaches();
     void forgetOverlayMonitor(Monitor::CMonitor* mon);

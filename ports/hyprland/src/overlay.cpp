@@ -141,12 +141,12 @@ namespace ultrabolic {
 
             setSource(cr, colour, alpha);
             cairo_set_line_width(cr, width);
-            for (double x = 0; x <= monitorWidth; x += STEP) {
-                const double y = monitorHeight / 2.0 + k * CELL * scaleAt(x, monitorWidth);
+            for (double x = 0; x < monitorWidth; x += STEP) {
+                const double next = std::min(monitorWidth, x + STEP);
+                const double y    = monitorHeight / 2.0 + k * CELL * scaleAt(x, monitorWidth);
                 if (x == 0)
-                    cairo_move_to(cr, 0, y);
-                else
-                    cairo_line_to(cr, x, y);
+                    cairo_move_to(cr, x, y);
+                cairo_line_to(cr, next, monitorHeight / 2.0 + k * CELL * scaleAt(next, monitorWidth));
             }
             cairo_stroke(cr);
         }
@@ -211,8 +211,10 @@ namespace ultrabolic {
         struct SHighlight {
             SP<Render::ITexture> texture;
             SHighlightKey        key;
-            bool                 shown    = false;
-            CBox                 shownBox = {};
+            bool                 shown     = false;
+            CBox                 shownBox  = {};
+            int                  shownKc   = 0;
+            int                  shownSpan = -1;
         };
 
         std::unordered_map<Monitor::CMonitor*, SHighlight> g_highlights;
@@ -260,18 +262,74 @@ namespace ultrabolic {
             return band;
         }
 
+        // The drag writes a staged goal box; the render applies it before the
+        // passes run. Use that same box when the highlight band is computed so
+        // the damage and the drawn texture agree.
+        CBox fieldBoxAtGoal(PHLWINDOW window) {
+            CBox field = windowFieldBox(window);
+            const CBox CURRENT = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+            const CBox GOAL    = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+            field.translate(GOAL.pos() - CURRENT.pos());
+            return field;
+        }
+
+        struct SRowHighlight {
+            bool active = false;
+            int  kc     = 0;
+            int  span   = -1;
+            CBox band;
+        };
+
+        SRowHighlight rowHighlightFor(PHLMONITOR mon, PHLWINDOW dragged) {
+            if (!dragged)
+                return {};
+
+            const CBox   FIELD = fieldBoxAtGoal(dragged);
+            const double CX    = FIELD.middle().x - mon->m_position.x;
+            const double CY    = FIELD.middle().y - mon->m_position.y;
+            if (CX < 0 || CX > mon->m_size.x || CY < 0 || CY > mon->m_size.y)
+                return {};
+
+            const double S = scaleAt(CX, mon->m_size.x);
+            SRowHighlight out;
+            out.active = true;
+            out.kc     = std::round((CY - mon->m_size.y / 2.0) / (CELL * S));
+            out.span   = std::max(0, static_cast<int>(std::round(FIELD.h / (2.0 * CELL))));
+            out.band   = highlightBand(mon, out.kc, out.span);
+            return out;
+        }
+
         void damageBand(PHLMONITOR mon, const CBox& localBox) {
             g_pHyprRenderer->damageBox(localBox.copy().translate(mon->m_position));
+        }
+
+        void applyHighlightState(SHighlight& highlight, PHLMONITOR mon, const SRowHighlight& state) {
+            const bool SAME = highlight.shown == state.active &&
+                              (!state.active || (highlight.shownKc == state.kc && highlight.shownSpan == state.span));
+            if (SAME)
+                return;
+
+            if (highlight.shown)
+                damageBand(mon, highlight.shownBox);
+            if (state.active)
+                damageBand(mon, state.band);
+
+            highlight.shown     = state.active;
+            highlight.shownBox  = state.active ? state.band : CBox{};
+            highlight.shownKc   = state.active ? state.kc : 0;
+            highlight.shownSpan = state.active ? state.span : -1;
         }
 
         void drawRowHighlights(Render::CRenderContext& ctx, PHLMONITOR mon) {
             if (g_cfg.gridMode != 2)
                 return;
+            if (!mon || mon->m_size.x <= 0 || mon->m_size.y <= 0)
+                return;
 
             SHighlight& highlight = g_highlights[mon.get()];
 
             PHLWINDOW dragged;
-            if (g_enabled && g_cfg.gridMode == 2 && g_layoutManager) {
+            if (g_enabled && g_layoutManager) {
                 const auto& DRAG = g_layoutManager->dragController();
                 if (DRAG && DRAG->mode() == MBIND_MOVE) {
                     const auto TARGET = DRAG->target();
@@ -279,36 +337,16 @@ namespace ultrabolic {
                 }
             }
 
-            int kc = 0, span = -1;
-            if (dragged) {
-                const CBox FIELD = windowFieldBox(dragged);
-                const double CX  = FIELD.middle().x - mon->m_position.x;
-                const double CY  = FIELD.middle().y - mon->m_position.y;
-                if (CX >= 0 && CX <= mon->m_size.x && CY >= 0 && CY <= mon->m_size.y) {
-                    const double S = scaleAt(CX, mon->m_size.x);
-                    kc             = std::round((CY - mon->m_size.y / 2.0) / (CELL * S));
-                    span           = std::max(0, static_cast<int>(std::round(FIELD.h / (2.0 * CELL))));
-                }
-            }
+            const SRowHighlight STATE = rowHighlightFor(mon, dragged);
+            applyHighlightState(highlight, mon, STATE);
 
-            const bool ACTIVE   = span >= 0;
-            const CBox NEW_BAND = ACTIVE ? highlightBand(mon, kc, span) : CBox{};
-
-            if (highlight.shown && (!ACTIVE || NEW_BAND != highlight.shownBox))
-                damageBand(mon, highlight.shownBox);
-            if (ACTIVE && (!highlight.shown || NEW_BAND != highlight.shownBox))
-                damageBand(mon, NEW_BAND);
-
-            highlight.shown    = ACTIVE;
-            highlight.shownBox = NEW_BAND;
-
-            if (!ACTIVE)
+            if (!STATE.active)
                 return;
 
-            SHighlightKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, kc, span, g_cfg.highlightColor, g_cfg.highlightAlpha,
+            SHighlightKey key{mon->m_transformedSize, mon->m_size, g_cfg.shape, STATE.kc, STATE.span, g_cfg.highlightColor, g_cfg.highlightAlpha,
                               g_cfg.highlightThickness};
             if (!highlight.texture || highlight.key != key) {
-                highlight.texture = buildHighlightTexture(mon, NEW_BAND, kc, span);
+                highlight.texture = buildHighlightTexture(mon, STATE.band, STATE.kc, STATE.span);
                 if (highlight.texture)
                     highlight.key = key;
             }
@@ -317,15 +355,17 @@ namespace ultrabolic {
 
             const double sx = mon->m_transformedSize.x / mon->m_size.x;
             const double sy = mon->m_transformedSize.y / mon->m_size.y;
-            const CBox   deviceBand{std::round(NEW_BAND.x * sx), std::round(NEW_BAND.y * sy), std::max(1.0, std::round(NEW_BAND.w * sx)),
-                                    std::max(1.0, std::round(NEW_BAND.h * sy))};
+            const CBox   deviceBand{std::round(STATE.band.x * sx), std::round(STATE.band.y * sy), std::max(1.0, std::round(STATE.band.w * sx)),
+                                    std::max(1.0, std::round(STATE.band.h * sy))};
             emitTexture(ctx, highlight.texture, deviceBand);
         }
 
         void damageAllHighlights() {
             for (auto& [mon, highlight] : g_highlights) {
-                if (highlight.shown)
-                    damageBand(mon->m_self.lock(), highlight.shownBox);
+                if (!highlight.shown)
+                    continue;
+                if (const auto SELF = mon->m_self.lock())
+                    damageBand(SELF, highlight.shownBox);
             }
         }
 
@@ -349,6 +389,18 @@ namespace ultrabolic {
             emitTexture(ctx, overlay.texture, CBox{0, 0, mon->m_transformedSize.x, mon->m_transformedSize.y});
 
         drawRowHighlights(ctx, mon);
+    }
+
+    void refreshRowHighlights(PHLWINDOW dragged) {
+        if (g_unloading || !g_enabled || g_cfg.gridMode != 2 || !g_pHyprRenderer)
+            return;
+
+        for (const auto& monitor : State::monitorState()->monitors()) {
+            if (!monitor || monitor->m_size.x <= 0 || monitor->m_size.y <= 0)
+                continue;
+            SHighlight& highlight = g_highlights[monitor.get()];
+            applyHighlightState(highlight, monitor, rowHighlightFor(monitor, dragged));
+        }
     }
 
     void clearHighlights() {

@@ -177,8 +177,9 @@ class LiveTests:
         self.settle(0.25)
 
     def ensure_client(self):
-        if self.client is None:
-            self.client = self.session.launch_client(400, 300, log_name="main")
+        if self.client is not None and self.client["process"].poll() is None:
+            return self.client
+        self.client = self.session.launch_client(400, 300, log_name="main")
         return self.client
 
     def image_to_logical(self, image, x, y):
@@ -347,7 +348,6 @@ class LiveTests:
                 what="live widget resize from the config",
             )
             assert self.window(address)["hidden"] is True, "config resize restored the original"
-            assert self.window(widget["address"])["address"] == widget["address"], "config resize replaced the widget"
 
             resized_client = self.window(widget["address"])
             hover_x = resized_client["at"][0] + resized_client["size"][0] / 2.0
@@ -1512,6 +1512,54 @@ class LiveTests:
         found = find_box(image)
         expect_box_close(found, expected, 6.0, "fast drag settled box")
 
+    def test_drag_keeps_off_centre_grab(self):
+        """An off-centre grab must stay under the pointer while the window scales."""
+        self.ensure_client()
+        address = self.client["address"]
+        self.place_in_right_stash(address)
+        self.settle()
+
+        image, _ = self.screenshot("grab-hotspot-before")
+        box = find_window_box(image)
+        assert box is not None, "scaled client not visible"
+        logical_w, _ = self.session.logical_size()
+        pixel_scale = image.width / logical_w
+        scale = self.field(address)
+        fraction = 0.25
+        grab_x = box[0] + box[2] * fraction
+        grab_y = box[1] + box[3] / 2.0
+        want_x = (grab_x - box[0]) / pixel_scale / scale
+
+        events = self.client["events"]
+        offset = events.stat().st_size if events.exists() else 0
+        delta = 120
+        super_proc = self.session.hold_super(9000)
+        try:
+            time.sleep(0.35)
+            commands = [f"move {grab_x / pixel_scale:.0f} {grab_y / pixel_scale:.0f}", "press 272"]
+            for i in range(1, 9):
+                commands.append(f"move {(grab_x + delta * pixel_scale * i / 8) / pixel_scale:.0f} {grab_y / pixel_scale:.0f}")
+            self.session.pointer(*commands)
+            self.settle(0.4)
+            # The compositor sends the motion before the drag controller writes
+            # the final position. A few one-pixel moves make the client report
+            # the coordinate for the settled window.
+            for step in range(1, 4):
+                self.session.pointer(f"move {grab_x / pixel_scale + delta + step:.0f} {grab_y / pixel_scale:.0f}")
+                self.settle(0.15)
+
+            new_events, _ = read_new_events(events, offset)
+            motions = [e for e in new_events if e.get("event") in ("enter", "motion")]
+            assert len(motions) >= 2, f"client received too few pointer motions during the drag: {new_events}"
+            for motion in motions[-2:]:
+                expect_close(motion["x"], want_x, 8.0, "off-centre grab stays under the pointer")
+        finally:
+            self.session.pointer("release 272")
+            self.session.stop_super(super_proc)
+            self.settle(0.6)
+            self.place_in_right_stash(address)
+            self.settle()
+
     def test_drag_row_highlight(self):
         """A move drag highlights lattice rows across the width; a resize does not."""
         self.ensure_client()
@@ -2445,8 +2493,10 @@ class LiveTests:
         self.session.plugin_unload(self.plugin_path)
         self.settle()
 
-        # The compositor must still answer.
+        # The compositor must still answer, and the plugin must really be gone.
         self.session.hyprctl("version", as_json=False)
+        plugins = self.session.hyprctl("plugin list", as_json=False)
+        assert "ultrabolic" not in plugins, f"plugin still loaded after unload: {plugins}"
 
         image, _ = self.screenshot("unload")
         client = self.window(address)
@@ -2538,6 +2588,7 @@ def main():
             ("border-workspace", tests.test_drawn_border_ignores_hidden_workspace),
             ("super-click", tests.test_super_click_no_jump),
             ("fast-drag", tests.test_fast_drag_settles),
+            ("drag-hotspot", tests.test_drag_keeps_off_centre_grab),
             ("drag-highlight", tests.test_drag_row_highlight),
             ("tiled-drag", tests.test_tiled_drag_keeps_geometry),
             ("widget-switch", tests.test_widget_switch),

@@ -20,6 +20,7 @@
 #include <regex>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace ultrabolic {
@@ -58,7 +59,6 @@ namespace ultrabolic {
 
         std::vector<SSlot>       g_slots;
         std::optional<SPending>  g_pending;
-        std::vector<WindowPtr>   g_suppressed;
         PHLWINDOWREF             g_restoreFocus;
         uint64_t                 g_tokenCounter = 0;
 
@@ -205,27 +205,42 @@ namespace ultrabolic {
             return std::max(1.0, BAND * g_cfg.widgetDetachFraction);
         }
 
-        void suppress(WindowPtr window) {
-            if (window && std::ranges::find(g_suppressed, window) == g_suppressed.end())
-                g_suppressed.push_back(window);
-        }
-
-        void unsuppressIfClear(PHLWINDOW window, PHLMONITOR monitor) {
-            if (!window)
-                return;
-            bool atLeft = false;
-            bool atRight = false;
-            if (atStashEdge(window, monitor, atLeft, atRight))
-                return;
-            std::erase(g_suppressed, window.get());
-        }
-
         // A card dimension is a logical-pixel size, never larger than the
         // monitor. This is the only place a double size becomes an int.
         int cardDimension(double value, double limit) {
             if (std::isnan(value))
                 return 1;
             return static_cast<int>(std::round(std::clamp(value, 1.0, std::max(1.0, limit))));
+        }
+
+        double stashEdgeX(PHLMONITOR monitor, bool atRight) {
+            const SUsableEdges EDGES = horizontalUsable(monitor);
+            return monitor->m_position.x + (atRight ? EDGES.right : EDGES.left);
+        }
+
+        std::pair<int, int> widgetBaseSize(const SWidgetRule& rule, PHLMONITOR monitor) {
+            const double LIMIT_W = monitor ? monitor->m_size.x : kDefaultWidth;
+            const double LIMIT_H = monitor ? monitor->m_size.y : kDefaultHeight;
+            return {cardDimension(rule.width > 0 ? rule.width : kDefaultWidth, LIMIT_W),
+                    cardDimension(rule.height > 0 ? rule.height : kDefaultHeight, LIMIT_H)};
+        }
+
+        void revealOriginal(PHLWINDOW original) {
+            if (!original)
+                return;
+            original->setHidden(false);
+            clearWindowScaleOverride(original);
+        }
+
+        void placeAtCardCentre(PHLWINDOW original, const CBox& cardBox) {
+            const CBox FIELD = windowFieldBox(original);
+            if (FIELD.w <= 0 || FIELD.h <= 0)
+                return;
+            if (const auto TARGET = original->layoutTarget()) {
+                const Vector2D CENTRE = cardBox.middle();
+                TARGET->setPositionGlobal(CBox{CENTRE.x - FIELD.w / 2.0, CENTRE.y - FIELD.h / 2.0, FIELD.w, FIELD.h});
+                TARGET->warpPositionSize();
+            }
         }
 
         void pinWidget(PHLWINDOW widget, PHLMONITOR monitor, bool atRight, int centreY, int width, int height) {
@@ -235,8 +250,7 @@ namespace ultrabolic {
             // Widgets render at 1:1 (see visualScale()), so the real box is the
             // drawn box. Pin the outer edge directly instead of solving a field
             // fixed point.
-            const SUsableEdges EDGES = horizontalUsable(monitor);
-            const double EDGE = monitor->m_position.x + (atRight ? EDGES.right : EDGES.left);
+            const double EDGE = stashEdgeX(monitor, atRight);
             const double X = atRight ? EDGE - width : EDGE;
 
             const auto TARGET = widget->layoutTarget();
@@ -256,27 +270,16 @@ namespace ultrabolic {
             dbg(std::format("widget: restore original={} widget={:x}", ORIGINAL ? ORIGINAL->metadata().appID() : "gone",
                             reinterpret_cast<uintptr_t>(WIDGET.get())));
 
-            if (ORIGINAL && ORIGINAL->mapped()) {
-                if (WIDGET && WIDGET->mapped()) {
-                    const CBox WIDGET_BOX = windowFieldBox(WIDGET);
-                    const CBox ORIGINAL_BOX = windowFieldBox(ORIGINAL);
-                    if (ORIGINAL_BOX.w > 0 && ORIGINAL_BOX.h > 0) {
-                        const Vector2D CENTRE = WIDGET_BOX.middle();
-                        if (const auto TARGET = ORIGINAL->layoutTarget()) {
-                            TARGET->setPositionGlobal(CBox{CENTRE.x - ORIGINAL_BOX.w / 2.0, CENTRE.y - ORIGINAL_BOX.h / 2.0, ORIGINAL_BOX.w,
-                                                           ORIGINAL_BOX.h});
-                            TARGET->warpPositionSize();
-                        }
-                    }
-                }
-                ORIGINAL->setHidden(false);
-                clearWindowScaleOverride(ORIGINAL);
-                if (!g_unloading && activate) {
+            if (ORIGINAL) {
+                if (ORIGINAL->mapped() && WIDGET && WIDGET->mapped())
+                    placeAtCardCentre(ORIGINAL, windowFieldBox(WIDGET));
+
+                revealOriginal(ORIGINAL);
+                if (ORIGINAL->mapped() && !g_unloading && activate) {
                     Desktop::windowState()->raise(ORIGINAL);
                     if (Desktop::focusState())
                         Desktop::focusState()->fullWindowFocus(ORIGINAL, Desktop::FOCUS_REASON_NEW_WINDOW);
                 }
-                suppress(ORIGINAL.get());
             }
 
             if (WIDGET && WIDGET->mapped())
@@ -300,16 +303,15 @@ namespace ultrabolic {
             const std::string TOKEN = std::format("ultrabolic-{}-{}", static_cast<long long>(getpid()), ++g_tokenCounter);
 
             const auto   MONITOR = original->m_monitor.lock();
-            const double LIMIT_W = MONITOR ? MONITOR->m_size.x : kDefaultWidth;
-            const double LIMIT_H = MONITOR ? MONITOR->m_size.y : kDefaultHeight;
+            const auto [WIDTH, HEIGHT] = widgetBaseSize(rule, MONITOR);
 
             SPending pending{
                 .original    = original,
                 .originalRaw = original.get(),
                 .token       = TOKEN,
                 .command     = rule.command,
-                .width       = cardDimension(rule.width > 0 ? rule.width : kDefaultWidth, LIMIT_W),
-                .height      = cardDimension(rule.height > 0 ? rule.height : kDefaultHeight, LIMIT_H),
+                .width       = WIDTH,
+                .height      = HEIGHT,
                 .centreY     = centreY,
                 .atRight     = atRight,
                 .deadline    = std::chrono::steady_clock::now() + kLaunchTimeout,
@@ -347,9 +349,7 @@ namespace ultrabolic {
                 return false;
             if (slotForOriginal(window.get()) != nullptr)
                 return false;
-            if (g_pending && g_pending->originalRaw == window.get())
-                return false;
-            if (std::ranges::find(g_suppressed, window.get()) != g_suppressed.end())
+            if (g_pending)
                 return false;
 
             bool atLeft = false;
@@ -385,11 +385,7 @@ namespace ultrabolic {
                 RESET();
                 return;
             }
-            if (g_pending && g_pending->originalRaw == window.get()) {
-                RESET();
-                return;
-            }
-            if (std::ranges::find(g_suppressed, window.get()) != g_suppressed.end()) {
+            if (g_pending) {
                 RESET();
                 return;
             }
@@ -404,7 +400,7 @@ namespace ultrabolic {
             const bool AT_RIGHT = atRight;
             // The fit cap pins the drawn outer edge to the usable edge, so the
             // smallest reachable scale at the stash edge is the global minimum.
-            const double MIN_SCALE = math::minScale(g_cfg.shape, monitor->m_size.x);
+            const double MIN_SCALE = minScale(monitor->m_size.x);
             const double PUSH = AT_RIGHT ? pushX : -pushX;
             const double REQUIRED_PUSH = std::max(1.0, monitor->m_size.x * g_cfg.widgetPushFraction);
 
@@ -487,15 +483,14 @@ namespace ultrabolic {
                     TARGET->setFloating(true);
             }
 
-            const auto TARGET = widget->layoutTarget();
-            if (TARGET) {
+            if (MONITOR)
+                pinWidget(widget, MONITOR, pending.atRight, pending.centreY, pending.width, pending.height);
+            else if (const auto TARGET = widget->layoutTarget()) {
                 TARGET->setPositionGlobal(CBox{0, 0, static_cast<double>(pending.width), static_cast<double>(pending.height)});
                 TARGET->warpPositionSize();
             }
 
-            if (MONITOR)
-                pinWidget(widget, MONITOR, pending.atRight, pending.centreY, pending.width, pending.height);
-
+            clearWindowScaleOverride(ORIGINAL);
             ORIGINAL->setHidden(true);
             Desktop::windowState()->raise(widget);
             if (Desktop::focusState())
@@ -541,9 +536,8 @@ namespace ultrabolic {
             if (!SLOT)
                 return false;
 
-            const SUsableEdges EDGES = horizontalUsable(monitor);
             const CBox DRAWN = windowDrawnBox(widget);
-            const double EDGE = monitor->m_position.x + (SLOT->atRight ? EDGES.right : EDGES.left);
+            const double EDGE = stashEdgeX(monitor, SLOT->atRight);
             const double PULLED = SLOT->atRight ? EDGE - (DRAWN.x + DRAWN.w) : DRAWN.x - EDGE;
             return PULLED >= margin;
         }
@@ -565,16 +559,8 @@ namespace ultrabolic {
                 return false;
 
             const CBox WIDGET_DRAWN = windowDrawnBox(widget);
-            const CBox ORIGINAL_FIELD = windowFieldBox(ORIGINAL);
-            const Vector2D CENTRE = WIDGET_DRAWN.middle();
-
-            ORIGINAL->setHidden(false);
-            clearWindowScaleOverride(ORIGINAL);
-            if (const auto TARGET = ORIGINAL->layoutTarget()) {
-                TARGET->setPositionGlobal(
-                    CBox{CENTRE.x - ORIGINAL_FIELD.w / 2.0, CENTRE.y - ORIGINAL_FIELD.h / 2.0, ORIGINAL_FIELD.w, ORIGINAL_FIELD.h});
-                TARGET->warpPositionSize();
-            }
+            revealOriginal(ORIGINAL);
+            placeAtCardCentre(ORIGINAL, WIDGET_DRAWN);
             if (Desktop::focusState())
                 Desktop::focusState()->fullWindowFocus(ORIGINAL, Desktop::FOCUS_REASON_CLICK);
 
@@ -586,7 +572,7 @@ namespace ultrabolic {
             dbg(std::format("widget: swap under cursor original={} widget={:x}", ORIGINAL->metadata().appID(),
                             reinterpret_cast<uintptr_t>(widget.get())));
 
-            std::erase_if(g_slots, [&slot](const SSlot& entry) { return &entry == &slot; });
+            std::erase_if(g_slots, [raw = widget.get()](const SSlot& entry) { return entry.widgetRaw == raw; });
             dragSession().reset();
 
             auto& controller = g_layoutManager->dragController();
@@ -612,33 +598,42 @@ namespace ultrabolic {
                 return;
             }
 
-            for (auto it = g_slots.begin(); it != g_slots.end();) {
-                const auto ORIGINAL = it->original.lock();
+            for (size_t index = 0; index < g_slots.size();) {
+                SSlot&     slot     = g_slots[index];
+                const auto ORIGINAL = slot.original.lock();
+                const auto DROP     = [&] {
+                    const WindowPtr RAW = slot.widgetRaw;
+                    restoreSlot(slot, false);
+                    std::erase_if(g_slots, [RAW](const SSlot& entry) { return entry.widgetRaw == RAW; });
+                };
+
                 if (!ORIGINAL || !ORIGINAL->mapped()) {
-                    restoreSlot(*it, false);
-                    it = g_slots.erase(it);
+                    DROP();
                     continue;
                 }
 
                 const SWidgetRule* RULE = matchRule(ORIGINAL);
-                if (!RULE || RULE->command != it->command) {
-                    restoreSlot(*it, false);
-                    it = g_slots.erase(it);
+                if (!RULE || RULE->command != slot.command) {
+                    DROP();
                     continue;
                 }
 
-                const auto   MONITOR = ORIGINAL->m_monitor.lock();
-                const double LIMIT_W = MONITOR ? MONITOR->m_size.x : kDefaultWidth;
-                const double LIMIT_H = MONITOR ? MONITOR->m_size.y : kDefaultHeight;
-                const int    WIDTH   = cardDimension(RULE->width > 0 ? RULE->width : kDefaultWidth, LIMIT_W);
-                const int    HEIGHT  = cardDimension(RULE->height > 0 ? RULE->height : kDefaultHeight, LIMIT_H);
-                if (WIDTH != it->baseWidth || HEIGHT != it->baseHeight) {
-                    dbg(std::format("widget: rule resize {:x} {}x{} -> {}x{}", reinterpret_cast<uintptr_t>(it->widgetRaw), it->baseWidth,
-                                    it->baseHeight, WIDTH, HEIGHT));
-                    it->baseWidth  = WIDTH;
-                    it->baseHeight = HEIGHT;
+                const auto         MONITOR     = ORIGINAL->m_monitor.lock();
+                const SUsableEdges EDGES       = MONITOR ? horizontalUsable(MONITOR) : SUsableEdges{};
+                const bool         SIDE_EXISTS = MONITOR && (slot.atRight ? EDGES.clampRight : EDGES.clampLeft);
+                if (!SIDE_EXISTS) {
+                    DROP();
+                    continue;
                 }
-                ++it;
+
+                const auto [WIDTH, HEIGHT] = widgetBaseSize(*RULE, MONITOR);
+                if (WIDTH != slot.baseWidth || HEIGHT != slot.baseHeight) {
+                    dbg(std::format("widget: rule resize {:x} {}x{} -> {}x{}", reinterpret_cast<uintptr_t>(slot.widgetRaw), slot.baseWidth,
+                                    slot.baseHeight, WIDTH, HEIGHT));
+                    slot.baseWidth  = WIDTH;
+                    slot.baseHeight = HEIGHT;
+                }
+                ++index;
             }
         }
 
@@ -695,12 +690,6 @@ namespace ultrabolic {
         auto& DRAG  = dragSession();
         DRAG.widget = window && slotForWidget(window.get()) != nullptr;
         resetDwell();
-        if (window && !DRAG.widget) {
-            // A new drag is deliberate, so it clears the suppression left by a
-            // restore. Checking the edge instead would strand windows wider than
-            // the stash, whose drawn edge is always pinned there.
-            std::erase(g_suppressed, window.get());
-        }
     }
 
     void widgetsDragMotion(PHLWINDOW window, double pushX) {
@@ -726,7 +715,6 @@ namespace ultrabolic {
             return;
         }
 
-        unsuppressIfClear(window, MONITOR);
         evaluateWidgetDwell(window, MONITOR, pushX);
     }
 
@@ -751,8 +739,9 @@ namespace ultrabolic {
             if (!slot)
                 return;
             if (widgetUnstashed(WINDOW, MONITOR)) {
+                const WindowPtr RAW = slot->widgetRaw;
                 restoreSlot(*slot, true);
-                std::erase_if(g_slots, [slot](const SSlot& entry) { return &entry == slot; });
+                std::erase_if(g_slots, [RAW](const SSlot& entry) { return entry.widgetRaw == RAW; });
                 if (g_pHyprRenderer)
                     g_pHyprRenderer->damageWindow(WINDOW);
             } else {
@@ -787,8 +776,6 @@ namespace ultrabolic {
         if (!window)
             return;
 
-        std::erase(g_suppressed, window);
-
         if (g_pending && g_pending->originalRaw == window) {
             g_pending.reset();
             return;
@@ -796,21 +783,19 @@ namespace ultrabolic {
 
         if (SSlot* asOriginal = slotForOriginal(window); asOriginal != nullptr) {
             closeWidgetFor(*asOriginal);
-            std::erase_if(g_slots, [asOriginal](const SSlot& entry) { return &entry == asOriginal; });
+            std::erase_if(g_slots, [window](const SSlot& entry) { return entry.originalRaw == window; });
             return;
         }
 
         if (SSlot* asWidget = slotForWidget(window); asWidget != nullptr) {
             const auto ORIGINAL = asWidget->original.lock();
             const bool hadFocus = Desktop::focusState() && Desktop::focusState()->window() == asWidget->widget.lock();
-            if (ORIGINAL && ORIGINAL->mapped()) {
-                ORIGINAL->setHidden(false);
-                clearWindowScaleOverride(ORIGINAL);
-                suppress(ORIGINAL.get());
+            if (ORIGINAL) {
+                revealOriginal(ORIGINAL);
                 if (hadFocus)
                     g_restoreFocus = ORIGINAL;
             }
-            std::erase_if(g_slots, [asWidget](const SSlot& entry) { return &entry == asWidget; });
+            std::erase_if(g_slots, [window](const SSlot& entry) { return entry.widgetRaw == window; });
         }
     }
 
@@ -900,10 +885,9 @@ namespace ultrabolic {
                         // A client-side resize can keep the centre instead of the
                         // outer edge. Re-pin whenever the real frame no longer sits
                         // on the usable edge, even when the size already matches.
-                        const SUsableEdges EDGES = horizontalUsable(MONITOR);
-                        const double       EDGE  = MONITOR->m_position.x + (slot.atRight ? EDGES.right : EDGES.left);
-                        const double       OUTER = slot.atRight ? LAYOUT.x + LAYOUT.w : LAYOUT.x;
-                        const bool         OFF_EDGE = std::abs(OUTER - EDGE) > 2.0;
+                        const double EDGE  = stashEdgeX(MONITOR, slot.atRight);
+                        const double OUTER = slot.atRight ? LAYOUT.x + LAYOUT.w : LAYOUT.x;
+                        const bool   OFF_EDGE = std::abs(OUTER - EDGE) > 2.0;
 
                         if (SIZE_MISMATCH || OFF_EDGE) {
                             const int centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
@@ -922,9 +906,13 @@ namespace ultrabolic {
             // is not currently mapped; otherwise a later remap stays hidden
             // with no slot left to restore it.
             if (ORIGINAL)
-                ORIGINAL->setHidden(false);
+                revealOriginal(ORIGINAL);
             closeWidgetFor(slot);
-            std::erase_if(g_slots, [&slot](const SSlot& entry) { return &entry == &slot; });
+            const WindowPtr ORIGINAL_RAW = slot.originalRaw;
+            const WindowPtr WIDGET_RAW   = slot.widgetRaw;
+            std::erase_if(g_slots, [ORIGINAL_RAW, WIDGET_RAW](const SSlot& entry) {
+                return entry.originalRaw == ORIGINAL_RAW && entry.widgetRaw == WIDGET_RAW;
+            });
         }
 
         if (g_slots.empty() && !g_pending)
@@ -939,7 +927,6 @@ namespace ultrabolic {
         g_slots.clear();
         g_pending.reset();
         g_restoreFocus = {};
-        g_suppressed.clear();
     }
 
 } // namespace ultrabolic

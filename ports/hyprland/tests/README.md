@@ -41,9 +41,12 @@ hyprctl output remove UBT-<pid>
 
 ## What is covered
 
-- config defaults and the `hyprctl ultrabolic config` output
+- config defaults, file precedence (`config-precedence`), band ratios, and the
+  `hyprctl ultrabolic config` output
 - field scale at several x positions, exact drawn box from pixels
 - no client reflow or real-geometry change while scaling
+- a drag grabbed off the drawn centre keeps that point under the pointer while
+  the window scales
 - grid present in full-screen and region captures; full/region agree exactly
 - pointer coordinates inside the drawn box match the client's local pixels
 - dead-area clicks fall through to the window behind
@@ -72,8 +75,13 @@ hyprctl output remove UBT-<pid>
 - window capture (`ext-image-copy-capture`) returns the pristine 400×300
   client buffer, not the scaled on-screen box
 - config file watch applies a new `ultrabolic.toml` without `hyprctl reload`
-- `off` removes the grid and retiles; `on` restores both
-- unload leaves the compositor alive and the window full-size with no grid
+- widget rules replace a stashed window with a card, keep it pinned and 1:1,
+  grow it on hover, resize it from the config, snap an in-stash nudge back, swap
+  it back under the pointer, and keep focus on rule removal
+- `off` removes the grid, the reservation and retiles; `on` restores both
+- a layer-shell bar stays at the monitor edge under `tiled_scope = focus`
+- unload leaves the compositor alive, removes the plugin from `hyprctl plugin
+  list`, and leaves the window full-size with no grid
 
 Artifacts and the nested log are written under the session runtime's parent
 (default `/tmp/ubt/`: `artifacts/`, `hyprland.lua`, `hyprland.log`, client event

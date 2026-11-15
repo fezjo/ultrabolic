@@ -108,7 +108,8 @@ namespace ultrabolic {
     }
 
     bool installLayoutHook(HANDLE handle) {
-        bool installed = false;
+        bool applyInstalled   = false;
+        bool arrangeInstalled = false;
 
         for (const auto& match : HyprlandAPI::findFunctionsByName(handle, "applyMonitorRule")) {
             if (!match.demangled.contains("CMonitor::applyMonitorRule("))
@@ -117,7 +118,7 @@ namespace ultrabolic {
             const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookApplyMonitorRule));
             if (hook && hook->hook()) {
                 g_origApplyMonitorRule = reinterpret_cast<FnApplyMonitorRule>(hook->m_original);
-                installed              = true;
+                applyInstalled         = true;
                 break;
             }
         }
@@ -129,12 +130,16 @@ namespace ultrabolic {
             const auto hook = HyprlandAPI::createFunctionHook(handle, match.address, reinterpret_cast<void*>(&hookArrangeLayersForMonitor));
             if (hook && hook->hook()) {
                 g_origArrangeLayersForMonitor = reinterpret_cast<FnArrangeLayersForMonitor>(hook->m_original);
-                installed                     = true;
+                arrangeInstalled              = true;
                 break;
             }
         }
 
-        return installed;
+        if (!applyInstalled)
+            dbg("layout: applyMonitorRule hook missing");
+        if (!arrangeInstalled)
+            dbg("layout: arrangeLayersForMonitor hook missing");
+        return applyInstalled && arrangeInstalled;
     }
 
     void applyTiledReservations() {

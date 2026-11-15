@@ -119,9 +119,11 @@ Working:
   centre of the window's *field box* (`window_box.hpp`: main surface plus
   decorations, no popup-tree extents) — the same anchor the transformer uses.
 - **hit-testing.** `CViewHitTester::windowAt` is wrapped: if the top hit is a
-  scaled window but the point lies outside its drawn box, the hit test is
-  repeated ignoring that window, so the dead area around the scaled body reaches
-  whatever is behind instead of sending bogus coordinates to the scaled client.
+  scaled window but the point lies outside its drawn box, the wrapper walks the
+  window list below it (applying the same guards as `windowAt`) until it finds
+  the window actually drawn at the point. Re-querying with the `ignore`
+  argument only excludes one window and cycles between two overlapping dead
+  areas.
 - **drag clamping.** A hook on `CDragStateController::mouseMove` pulls the real
   box back so the **drawn field box** stays inside the left/right usable edges
   on sides that have a non-zero stash band. The usable edge is the monitor minus
@@ -144,12 +146,11 @@ Working:
   that point returns under the pointer. The scale and the resulting centre are
   mutually dependent and can fold (a right-edge grab crossing the horizon has
   no intermediate solution). The drag solves the exact equilibrium by bracketing
-  the roots and bisecting (nearest to the current scale), then advances a
-  rate-limited per-window scale override toward it. The override drives
-  rendering, hit testing, clamping and pointer remap, so the hotspot stays exact
-  while the size changes smoothly; do not clear it at 1 during the drag. Do not
-  warp the hardware cursor into field space: with an absolute drag path that
-  feeds back into the next motion.
+  the roots and bisecting (nearest to the current scale), then sets the
+  per-window scale override to that root. The override drives rendering, hit
+  testing, clamping and pointer remap, so the hotspot stays exact; do not clear
+  it at 1 during the drag. Do not warp the hardware cursor into field space:
+  with an absolute drag path that feeds back into the next motion.
 - **downscale quality.** `transform()` generates a mip chain for the source
   texture when minifying, so the draw samples a box-filtered level instead of
   sparse bilinear taps. It does not add resolution: the client still renders at
@@ -186,9 +187,11 @@ Working:
   Hyprland resize when a press is in the drawn border ring; the floating resize
   path is then driven from the stored drawn box, dividing the pointer delta by
   the field scale so the drawn edge tracks the pointer.
-- **config watch.** The active TOML's mtime/size is polled at most every 500 ms
-  from the render loop; a change calls `reloadAll()`. Parsing never happens per
-  frame.
+- **config watch.** A 500 ms event-loop timer polls the active TOML's
+  mtime/size; a change calls `reloadAll()`. Parsing never happens per frame, and
+  an idle compositor still notices edits. Explicit `hyprctl` queries check the
+  file unconditionally. A reload does not end a live drag; the next motion
+  re-solves with the new shape.
 - **fast-drag settle.** Clearing a drag scale override damages the window with
   the override still active and again after clearing. Otherwise a fast drag into
   the stash can leave the old drawn size on screen until the next movement.
@@ -220,8 +223,8 @@ Notes that were expensive to learn:
 - `transform()` must return an output box that matches
   `pixelBoxForLogical(context.outputBox.copy().expand(1 / scale), scale)`, or
   the caller discards it as malformed.
-- The config file is watched with a 500 ms mtime/size poll from the render
-  loop. `hyprctl ultrabolic reload` still forces a re-read.
+- The config file is watched by a 500 ms event-loop timer. `hyprctl ultrabolic
+  reload` still forces a re-read.
 - The overlay and highlight pass boxes are in **device pixels**, but the
   transformer's `currentBox`/`transformedExtents()` are in monitor-local
   logical coordinates.

@@ -210,9 +210,9 @@ hyprctl ultrabolic reload
 hyprctl ultrabolic config   # show active values and the config file in use
 ```
 
-The active file is watched (mtime/size, checked at most every 500 ms from the
-render loop). Edits apply without `hyprctl ultrabolic reload`; the command is
-still useful to force a reload. A malformed file keeps the last good values.
+The active file is watched by a 500 ms event-loop timer (mtime/size). Edits
+apply without `hyprctl ultrabolic reload`; the command is still useful to force
+a reload. A malformed file keeps the last good values.
 
 ## Known open interaction bugs
 

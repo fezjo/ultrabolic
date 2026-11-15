@@ -159,8 +159,10 @@ namespace ultrabolic {
         };
 
         const SColorKey COLOR_KEYS[] = {
-            {"plugin:ultrabolic:grid_color", "grid line colour (RGB, alpha comes from grid_alpha)", &SConfig::gridColor, 0xFFFFFFFFLL},
-            {"plugin:ultrabolic:highlight_color", "drag highlight colour (RGB, alpha comes from highlight_alpha)", &SConfig::highlightColor, 0xFFFFB454LL},
+            {"plugin:ultrabolic:grid_color", "grid line colour (RGB, alpha comes from grid_alpha)", &SConfig::gridColor,
+             static_cast<int64_t>(g_defaults.gridColor.getAsHex())},
+            {"plugin:ultrabolic:highlight_color", "drag highlight colour (RGB, alpha comes from highlight_alpha)", &SConfig::highlightColor,
+             static_cast<int64_t>(g_defaults.highlightColor.getAsHex())},
         };
 
         struct SBoolKey {

@@ -5,7 +5,9 @@
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/ipc/s1/S1.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <format>
 #include <string>
@@ -28,6 +30,39 @@ namespace ultrabolic {
         CHyprSignalListener g_windowOpenListener;
         CHyprSignalListener g_windowDestroyListener;
         PHLWINDOWREF        g_lastFocus;
+        SP<CEventLoopTimer> g_configPoll;
+
+        void reloadAll();
+
+        void stopConfigPoll() {
+            if (!g_configPoll)
+                return;
+            g_configPoll->cancel();
+            if (g_pEventLoopManager)
+                g_pEventLoopManager->removeTimer(g_configPoll);
+            g_configPoll.reset();
+        }
+
+        void startConfigPoll() {
+            if (g_configPoll)
+                return;
+            if (!g_pEventLoopManager) {
+                dbg("config: event loop unavailable, file watch disabled");
+                return;
+            }
+
+            g_configPoll = Hyprutils::Memory::makeShared<CEventLoopTimer>(
+                std::chrono::milliseconds(500),
+                [](SP<CEventLoopTimer> self, void*) {
+                    if (ultrabolic::g_unloading)
+                        return;
+                    if (ultrabolic::configFileChanged())
+                        reloadAll();
+                    self->updateTimeout(std::chrono::milliseconds(500));
+                },
+                nullptr);
+            g_pEventLoopManager->addTimer(g_configPoll);
+        }
 
         PHLWINDOW resolveTarget(const std::string& argument) {
             const auto ADDRESS = argument.find("0x");
@@ -72,7 +107,6 @@ namespace ultrabolic {
         void reloadAll() {
             refreshConfig();
             clearHighlights();
-            clearDragHotspot();
             damageAllMonitors();
             applyTiledReservations();
             ultrabolic::widgetsConfigChanged();
@@ -104,6 +138,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     ultrabolic::g_configFile.clear();
 
     ultrabolic::registerConfig(PHANDLE);
+    ultrabolic::startConfigPoll();
 
     g_statusCommand = HyprlandAPI::registerHyprCtlCommand(PHANDLE, {
                                                                       .name    = "ultrabolic",
@@ -174,8 +209,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             return;
         if (event.context->get().m_renderingSnapshot)
             return;
-        if (ultrabolic::configFileChanged())
-            ultrabolic::reloadAll();
         ultrabolic::profileFrame();
         ultrabolic::drawField(event.context->get(), event.monitor);
     });
@@ -242,6 +275,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     ultrabolic::g_enabled   = false;
     ultrabolic::g_unloading = true;
 
+    ultrabolic::stopConfigPoll();
     ultrabolic::g_renderListener.reset();
     ultrabolic::g_configListener.reset();
     ultrabolic::g_propsListener.reset();

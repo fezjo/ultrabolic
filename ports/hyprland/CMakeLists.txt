@@ -38,8 +38,10 @@ add_library(ultrabolic SHARED
 if(NOT HYPRLAND_FOUND)
     target_include_directories(ultrabolic PRIVATE
         ${HYPRLAND_SRC}
-        ${HYPRLAND_SRC}/..
     )
+    if(DEFINED ENV{HYPRLAND_HEADERS})
+        target_include_directories(ultrabolic PRIVATE ${HYPRLAND_SRC}/..)
+    endif()
 endif()
 
 target_link_libraries(ultrabolic PRIVATE PkgConfig::DEPS)

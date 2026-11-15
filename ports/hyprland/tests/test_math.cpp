@@ -95,6 +95,28 @@ namespace {
         }
     }
 
+    void testSolveCappedEdges() {
+        const SShape leftQuarter{0.25, 0.75, 0.0, 0.25};
+        const SShape rightQuarter{0.0, 0.75, 0.25, 0.25};
+        const SUsableEdges LEFT{.left = 34.0, .right = MONITOR, .clampLeft = true};
+        const SUsableEdges RIGHT{.left = 0.0, .right = MONITOR - 34.0, .clampRight = true};
+
+        const auto sweep = [&](const SShape& shape, const SUsableEdges& edges, double from, double to) {
+            for (const double a : {-300.0, -100.0, 0.0, 100.0, 300.0}) {
+                double previous = effectiveScaleAt(shape, from, MONITOR, WINDOW, edges);
+                for (double anchor = from; anchor <= to; anchor += 20.0) {
+                    const double scale = solveDragScale(shape, anchor, a, MONITOR, previous, WINDOW, edges);
+                    const double error = std::abs(effectiveScaleAt(shape, anchor + a * scale, MONITOR, WINDOW, edges) - scale);
+                    check(error < 1e-6, "capped drag root", error, 0.0);
+                    previous = scale;
+                }
+            }
+        };
+
+        sweep(leftQuarter, LEFT, 0.0, 500.0);
+        sweep(rightQuarter, RIGHT, MONITOR - 500.0, MONITOR);
+    }
+
     void testEffectiveScale() {
         const SShape rightOnly{0.0, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 9.0};
         const SShape leftQuarter{0.25, 0.75, 0.0, 0.25};
@@ -146,6 +168,7 @@ int main() {
     testTwoSided();
     testSolveLeftEdge();
     testSolveRightEdge();
+    testSolveCappedEdges();
     testEffectiveScale();
 
     if (g_failures != 0) {

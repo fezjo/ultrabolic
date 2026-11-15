@@ -114,6 +114,10 @@ namespace ultrabolic::math {
         constexpr int SAMPLES = 48;
         double        previousS = low;
         double        previousError = error(low);
+        if (std::abs(previousError) < bestErr) {
+            best    = low;
+            bestErr = std::abs(previousError);
+        }
         for (int i = 1; i <= SAMPLES; i++) {
             const double s     = low + (high - low) * i / SAMPLES;
             const double value = error(s);
@@ -122,7 +126,7 @@ namespace ultrabolic::math {
                 bestErr = std::abs(value);
             }
 
-            if ((previousError <= 0 && value >= 0) || (previousError >= 0 && value <= 0)) {
+            if ((previousError < 0 && value > 0) || (previousError > 0 && value < 0)) {
                 double left = previousS, right = s, leftError = previousError;
                 for (int step = 0; step < 40; step++) {
                     const double middle = (left + right) / 2.0;

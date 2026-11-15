@@ -89,9 +89,8 @@ below are open.
 - [x] **Resize by drawn corner/edge.** `processMouseDownNormal` starts a normal
       resize when the press is in the drawn border ring; `mouseMove` maps the
       drawn delta back to real geometry. Covered by the `resize` live test.
-- [x] **Config watching.** Active file mtime/size is polled at most every 500 ms
-      from the render loop; changes call `reloadAll()`. Covered by
-      `config-watch`.
+- [x] **Config watching.** A 500 ms event-loop timer polls the active file's
+      mtime/size; changes call `reloadAll()`. Covered by `config-watch`.
 - [x] **Test rotation and fractional scaling.** `mise run test:live:monitor`
       runs transforms 1/2/3, scale 1.6, and combined transform+scale. Field
       scale, drawn box, grid vertical spacing and pointer mapping pass. The grid
@@ -103,8 +102,11 @@ below are open.
 - [x] **Popup precision with CSD geometry.** The popup shift uses the renderer's
       exact real anchor: window position + floating offset - xdg geometry origin
       + popup offset. Covered by `popup` and `popup-csd` (8 px geometry inset).
-- [ ] **One-frame drag damage flash** at the top/bottom screen edge. Documented
-      for now; improved but not eliminated.
+- [ ] **One-frame drag damage flash** at the top/bottom screen edge. The damage
+      for a changed highlight band now happens in the drag event, before the
+      frame is built, and uses the same goal box the renderer will apply. The
+      nested harness forces full repaints, so a real-session visual check is
+      still needed.
 
 ## Documented / decided
 
@@ -132,7 +134,7 @@ below are open.
       the drag is live and requires the window to be at its **effective minimum
       scale for that window**, a small push past the usable edge and a
       continuous dwell (`edge_threshold`, `push_fraction`, `dwell_ms`, default
-      `100`). Widgets render at 1:1, not field-scaled, so the card stays sharp
+      `150`). Widgets render at 1:1, not field-scaled, so the card stays sharp
       and keeps its authored size. A hover-time minimum-size request grows the
       card inward while the outer edge stays pinned; releasing it shrinks back
       to the rule base. Hovering raises the card to the front without stealing
@@ -390,7 +392,8 @@ below are open.
       alpha knobs; `[switch]` is no longer accepted silently;
       `maxScale`/`exponent` wrappers are gone.
 - [x] **Compiler flags apply to the plugin.** `-Wall -Wextra` moved before the
-      targets; the header fallback no longer adds `-I/..`.
+      targets; the header fallback adds `-I/..` only for a source-tree
+      `HYPRLAND_HEADERS` override.
 - [x] **One drag session.** `SDragSession` owns kind, window, widget flag,
       hotspot, scale and resize start. Input writes move/resize state, widgets
       marks a card, and `endDragSession()` performs the only release teardown.
@@ -406,10 +409,11 @@ below are open.
 - [x] **One hit-test predicate.** `interactiveCandidate()` owns the mapped,
       input, hidden, focus, override-redirect and modal guards used by the
       popup-owner, floating and tiled walks.
-- [x] **Hook-install table.** One template installs all twelve hooks, retries
-      every matching symbol, and separates required from optional. A failed
-      required hook now raises a notification instead of only logging while
-      announcing "loaded".
+- [x] **Hook-install table (input).** One template installs the input hooks,
+      retries every matching symbol, and separates required from optional. A
+      failed required hook now raises a notification instead of only logging
+      while announcing "loaded". The render and layout installers keep their
+      own match predicates because their symbols need extra signature filters.
 - [x] **One window drawn box.** `windowDrawnBox()` replaces the duplicate
       `drawnFieldBox()` and `drawnBox()` wrappers in input and widgets.
 - [x] **One local-coordinate remap.** `remapLocal()` serves the pointer, touch
@@ -506,9 +510,50 @@ below are open.
 - [x] **Widget rules reconcile at the config change.** The per-tick snapshot
       comparison is gone; `widgetsConfigChanged()` reconciles slots and drops a
       pending launch only when its rule no longer matches.
+- [x] **The config watch is independent of frames.** A 500 ms event-loop timer
+      polls the file; the render stage no longer reloads config. Explicit IPC
+      queries check unconditionally, so a command right after `reload` cannot
+      return stale values.
+- [x] **Drag solver roots at saturation.** The bracket test now uses strict
+      signs and includes the lower sample, so an exact root at `minScale` is
+      returned instead of one sample off. The capped-edge sweep in
+      `test_math.cpp` covers both sides.
+- [x] **Drag offsets use current geometry.** `applyMoveDrag` derives the field
+      offset from `GEOMETRIC_CURRENT`, matching `clampDrawnX`; a staged goal box
+      can no longer leak into the field box. Live `drag-hotspot` drags an
+      off-centre grab through the field and checks the client-local point.
+- [x] **Drawn resize starts at the threshold and writes a field box.** The
+      resize path waits for `dragThresholdReached()`, subtracts the decoration
+      extents before writing the content box, and no longer resizes from the
+      first sub-threshold event. The mouse-down ring also respects session lock
+      and client decoration input.
+- [x] **Highlight damage leaves the render pass.** The drag event damages the
+      old and new row band using the goal field box; the render pass compares
+      the row index and span and keeps a fallback for changes that happen
+      outside a drag. The open visual check is tracked above.
+- [x] **Widget state has one reveal path.** `revealOriginal()` clears the hidden
+      flag and any scale override even when the original is unmapped;
+      `placeAtCardCentre()` and `stashEdgeX()` replace four copies. A launch is
+      refused while another is pending, so a second parked window cannot orphan
+      the first widget. `g_suppressed` was removed: every trigger starts a new
+      drag, which already cleared it.
+- [x] **Configuration defaults come from one source.** Native colour defaults
+      are derived from the default `SConfig`; the TOML parse no longer
+      normalises twice.
+- [x] **Layout hooks fail visibly.** Both reservation hooks are required;
+      a missing one is logged and the load notification says install is
+      incomplete.
 
 ### Remaining refactor candidates
 
+- [ ] **A drawn-ring press still pre-empts a mouse bind.** Starting Super+drag
+      inside the 12 px drawn border ring begins a resize; there is no query for
+      the held modifiers, and calling the original press first forwards the
+      click and can raise the window below. Leave the current order until a
+      read-only modifier or bind query exists.
+- [ ] **Drawn resize constraints.** The drawn resize path clamps to 20 px but
+      not to the client minimum/maximum size or `keep_aspect_ratio`; upstream's
+      floating resize does both. Add a min-size test client before changing it.
 - [ ] **Super-modifier waits.** `_drag_to_x`, `_drag_tiled` and the clip sweep
       sleep 0.35 s after holding Super; three retry loops cover the same race.
       Hyprland exposes no current-modifier query, so there is nothing to poll
@@ -543,4 +588,19 @@ below are open.
 - **Removing the Python field-math copy.** It is an independent oracle: the
   live suite checks the plugin against the specification, not against its own
   header.
+- **`renderBorderSize()` in `windowFieldBox`.** The installed Hyprland 0.57.2
+  header exposes only `borderSize()`; the newer source's `renderBorderSize()`
+  is not available to the plugin build.
+- **Replacing `g_dataEntered` with `dndPointerFocus`.** The seat state exists,
+  but the drag-and-drop path is not exercised end-to-end on 0.57.2; removing
+  the map is not justified until it is.
+- **One hook-installer for input, render and layout.** The match predicates
+  differ (some symbols need extra signature filters); sharing the template
+  would make a wrong match look like a successful load. The failure policy is
+  shared instead.
+- **Removing the shared vline cache.** It is correct and only runs on a grid
+  texture rebuild; deleting it is churn, and a per-monitor cache has no benefit.
+- **Dropping the 10 Hz widget supervisor.** Hover growth comes from the
+  client's minimum-size request, which has no event; polling is the only
+  reliable driver.
 
