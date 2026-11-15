@@ -377,7 +377,7 @@ namespace ultrabolic {
                 RESET();
                 return;
             }
-            if (std::ranges::find(g_suppressed, window.get()) != g_suppressed.end() || !matchRule(window)) {
+            if (std::ranges::find(g_suppressed, window.get()) != g_suppressed.end()) {
                 RESET();
                 return;
             }
@@ -402,6 +402,13 @@ namespace ultrabolic {
             }
 
             if (PUSH < REQUIRED_PUSH) {
+                RESET();
+                return;
+            }
+
+            // Rule matching compiles regular expressions, so run it only after
+            // the cheap edge, scale and push gates pass.
+            if (!matchRule(window)) {
                 RESET();
                 return;
             }
