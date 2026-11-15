@@ -104,15 +104,18 @@ namespace ultrabolic {
             float def;
             float min;
             float max;
+            // Bands are normalised by their sum, so an individual value above
+            // 1 is meaningful. The max still bounds the native Hyprland value.
+            bool clampMax = true;
         };
 
         const SFloatKey FLOAT_KEYS[] = {
             {"plugin:ultrabolic:band_left", "width of the left stash band as a fraction of the monitor (0 disables it)", fBandLeft,
-             static_cast<float>(fBandLeft(g_defaults)), 0.0F, 1.0F},
+             static_cast<float>(fBandLeft(g_defaults)), 0.0F, 1.0F, false},
             {"plugin:ultrabolic:band_center", "width of the focus band as a fraction of the monitor (0 disables it)", fBandCenter,
-             static_cast<float>(fBandCenter(g_defaults)), 0.0F, 1.0F},
+             static_cast<float>(fBandCenter(g_defaults)), 0.0F, 1.0F, false},
             {"plugin:ultrabolic:band_right", "width of the right stash band as a fraction of the monitor (0 disables it)", fBandRight,
-             static_cast<float>(fBandRight(g_defaults)), 0.0F, 1.0F},
+             static_cast<float>(fBandRight(g_defaults)), 0.0F, 1.0F, false},
             {"plugin:ultrabolic:edge_scale", "scale at the monitor edge", fEdgeScale, static_cast<float>(fEdgeScale(g_defaults)), 0.02F, 1.0F},
             {"plugin:ultrabolic:grid_alpha", "grid line opacity", fGridAlpha, static_cast<float>(fGridAlpha(g_defaults)), 0.0F, 1.0F},
             {"plugin:ultrabolic:grid_thickness", "grid line width in device pixels", fGridThickness, static_cast<float>(fGridThickness(g_defaults)),
@@ -232,8 +235,12 @@ namespace ultrabolic {
     }
 
     void normaliseConfig(SConfig& config) {
-        for (const auto& key : FLOAT_KEYS)
-            key.field(config) = std::clamp(key.field(config), static_cast<double>(key.min), static_cast<double>(key.max));
+        for (const auto& key : FLOAT_KEYS) {
+            double& value = key.field(config);
+            value         = std::max(value, static_cast<double>(key.min));
+            if (key.clampMax)
+                value = std::min(value, static_cast<double>(key.max));
+        }
         for (const auto& key : INT_KEYS)
             config.*key.field = static_cast<int>(std::clamp<int64_t>(config.*key.field, key.min, key.max));
     }

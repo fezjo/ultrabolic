@@ -465,6 +465,23 @@ class LiveTests:
             local.unlink(missing_ok=True)
             self.session.ultrabolic("reload")
 
+    def test_config_band_ratios(self):
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, _ = self.session.logical_size()
+        config = self.session.runtime.parent / "ultrabolic.toml"
+        config.write_text("[field]\nband_left = 1\nband_center = 3\nband_right = 0\n")
+        try:
+            self._wait_for_config("bands=1.000/3.000/0.000")
+            # 1:3:0 normalises to a 25% left stash and a 75% focus band, so a
+            # window centred at 32% is still inside the focus band.
+            self.session.place(address, int(logical_w * 0.32) - 100, 200, 200, 200)
+            self.settle(0.3)
+            assert self.field(address) > 0.999, "band ratios were not normalised"
+        finally:
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+
     def test_scale_and_no_reflow(self):
         self.ensure_client()
         address = self.client["address"]
@@ -520,6 +537,13 @@ class LiveTests:
         win_x = 200 if logical_w >= 600 else 40
         win_y = 200 if logical_h >= 500 else 40
         address = self.client["address"]
+
+        # A colour no client or marker uses, so counting cannot pick up the
+        # window. The default white/0.105 blend is not part of this test.
+        config = self.session.runtime.parent / "ultrabolic.toml"
+        config.write_text('[grid]\ncolor = "#7f00ff"\nalpha = 1.0\n')
+        self._wait_for_config("grid=2")
+
         self.session.place(address, win_x, win_y, win_w, win_h)
         self.settle()
 
@@ -532,9 +556,8 @@ class LiveTests:
 
         # The grid is an independent background layer: `on/off` controls
         # scaling, not the grid. Verify the lines are present in a window-free
-        # stripe below the client. On the magenta background the grid blends to
-        # a very specific colour.
-        grid_pixels = count_colour(region, (255, 26, 255), tolerance=2) + count_colour(region, (255, 3, 255), tolerance=2)
+        # stripe below the client.
+        grid_pixels = count_colour(region, (127, 0, 255), tolerance=2)
         assert grid_pixels > 100, f"grid missing from capture ({grid_pixels} grid pixels)"
 
         # Full and region captures must agree exactly.
@@ -543,10 +566,13 @@ class LiveTests:
         assert mismatch == 0, f"region capture differs from full capture at {mismatch} pixels"
 
         # The test client itself must be present and unscaled in the focus band.
-        box = find_window_box(full)
+        box = find_window_box(full, exclude=[(127, 0, 255)])
         assert box is not None
         expect_box_close(box, (win_x * pixel_scale, win_y * pixel_scale, win_w * pixel_scale, win_h * pixel_scale), 4.0,
                          "grid capture client box")
+
+        config.unlink(missing_ok=True)
+        self.session.ultrabolic("reload")
 
     def test_grid_orientation(self):
         import numpy as np
@@ -601,6 +627,13 @@ class LiveTests:
     def test_off_restores(self):
         self.ensure_client()
         address = self.client["address"]
+
+        # A colour no client or marker uses, so counting cannot pick up the
+        # window. The default white/0.105 blend is not part of this test.
+        config = self.session.runtime.parent / "ultrabolic.toml"
+        config.write_text('[grid]\ncolor = "#7f00ff"\nalpha = 1.0\n')
+        self._wait_for_config("grid=2")
+
         self.place_in_right_stash(address)
         self.settle()
         client = self.window(address)
@@ -608,14 +641,17 @@ class LiveTests:
         assert scale < 0.9, f"test setup: client is not scaled (field={scale})"
         logical_w, _ = self.session.logical_size()
 
+        def find_box(image):
+            return find_window_box(image, exclude=[(127, 0, 255)], exclude_tolerance=2)
+
         def grid_count(image):
-            return count_colour(image, (255, 26, 255), tolerance=2) + count_colour(image, (255, 3, 255), tolerance=2)
+            return count_colour(image, (127, 0, 255), tolerance=2)
 
         image, _ = self.screenshot("off-grid")
         pixel_scale = image.width / logical_w
         assert grid_count(image) > 100, "grid missing before off"
         expect_box_close(
-            find_window_box(image),
+            find_box(image),
             self.expected_content_box(client, scale, pixel_scale),
             5.0,
             "scaled box before off",
@@ -625,7 +661,7 @@ class LiveTests:
         self.settle(0.4)
 
         def off_state(img):
-            box = find_window_box(img)
+            box = find_box(img)
             return box if box is not None and grid_count(img) < 10 and all(
                 abs(a - b) <= 5.0
                 for a, b in zip(
@@ -642,7 +678,7 @@ class LiveTests:
         off_image = self.capture_until("off", off_state)
         assert grid_count(off_image) < 10, "grid remains after off"
         expect_box_close(
-            find_window_box(off_image),
+            find_box(off_image),
             (
                 client["at"][0] * pixel_scale,
                 client["at"][1] * pixel_scale,
@@ -657,7 +693,7 @@ class LiveTests:
         self.settle(0.4)
 
         def on_state(img):
-            box = find_window_box(img)
+            box = find_box(img)
             scale_now = self.field(address)
             want = self.expected_content_box(self.window(address), scale_now, pixel_scale)
             return box if box is not None and grid_count(img) > 100 and all(
@@ -667,11 +703,14 @@ class LiveTests:
         on_image = self.capture_until("on-restored", on_state)
         assert grid_count(on_image) > 100, "grid missing after on"
         expect_box_close(
-            find_window_box(on_image),
+            find_box(on_image),
             self.expected_content_box(self.window(address), self.field(address), pixel_scale),
             5.0,
             "scaled box after on",
         )
+
+        config.unlink(missing_ok=True)
+        self.session.ultrabolic("reload")
 
     def test_off_drops_reservation(self):
         config_path = self.session.runtime.parent / "ultrabolic.toml"
@@ -2318,6 +2357,7 @@ def main():
         cases = [
             ("config", tests.test_config),
             ("config-precedence", tests.test_config_file_precedence),
+            ("config-bands", tests.test_config_band_ratios),
             ("scale", tests.test_scale_and_no_reflow),
             ("grid", tests.test_grid_capture),
             ("grid-orientation", tests.test_grid_orientation),
