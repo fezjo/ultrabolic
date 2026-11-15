@@ -432,4 +432,37 @@ below are open.
 - [x] **Serialize live suites across runtimes.** The session lock is global
       (`/tmp/ultrabolic-live-suite.lock`); per-runtime locks allowed two suites
       to create host outputs and inject input into the same compositor.
+- [x] **Popup deferral scope checked.** A lower floating window's menu stays
+      under a floating window raised above it; the workspace popup sink needs
+      no floating-owner filter.
+
+### Remaining refactor candidates
+
+- [ ] **Test isolation.** `run.py` shares one client and the plugin state
+      across cases. `test_widget_switch` starts by releasing a button an
+      earlier case may have held, and `test_unload` must stay last. Add a
+      per-case reset (pointer release, `ultrabolic on`, config unlink and
+      reload, client re-place) and drop the compensating retries.
+- [ ] **Super-modifier waits.** `_drag_to_x`, `_drag_tiled` and the clip sweep
+      sleep 0.35 s after holding Super; three retry loops cover the same race.
+      Wait for the modifier or drag state instead.
+- [ ] **Test literals.** `test_config` asserts the default band string, grid
+      spacing restates `CELL`, and popup/marker sizes restate client
+      constants. Assert behaviour and read client-reported values.
+- [ ] **Untested invariants.** No test creates a shared
+      `$XDG_CONFIG_HOME/ultrabolic/config.toml`, so configuration precedence
+      is unverified. `off-restores` never checks `monitor().reserved` although
+      it is the regression for dropping the reservation.
+- [ ] **`hitTestReport` cycle guard.** The raw-chain walk relies on a
+      16-iteration cap; a visited set would make the report trustworthy.
+- [ ] **Widget rule regexes** are still compiled per evaluation at the edge.
+      Compile them once in `widgetsConfigChanged()`.
+- [ ] **Resize clamp.** The drawn-edge resize path does not clamp the drawn
+      box to the usable edge, unlike the move path. Decide whether that is
+      intended.
+- [ ] **Widget restore focus.** `restoreSlot` always raises and focuses the
+      original; removing a rule on config reload steals focus.
+- [ ] **`scaledWindowNearDrawnBorder`** omits the workspace-visibility guard
+      used by `interactiveCandidate`. Check whether a press can reach a
+      floating window on an invisible workspace.
 
