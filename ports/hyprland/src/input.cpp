@@ -795,6 +795,12 @@ namespace ultrabolic {
             // the clamp, not merely touching the edge while still shrinking.
             widgetsDragMotion(WINDOW, desired.x - clamped.x);
 
+            // A widget switch ends the gesture or hands it to the restored
+            // original. Writing geometry to the old target after that would
+            // move a window the gesture no longer owns.
+            if (dragSession().kind != EDragKind::Move || dragSession().window.lock() != WINDOW)
+                return;
+
             if (clamped == pos)
                 return;
 
