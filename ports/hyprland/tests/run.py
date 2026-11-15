@@ -426,11 +426,37 @@ class LiveTests:
     def test_config(self):
         self.ensure_setup()
         line = self.config_line()
-        assert "bands=0.000/0.667/0.333" in line, line
-        assert "edge=0.111" in line, line
-        assert "grid=2" in line, line
-        assert "tiled=full" in line, line
         assert "config=defaults" in line, line
+        left, centre, right, edge = parse_shape(line)
+        assert left == 0, line
+        assert 0 < right < centre < 1, line
+        assert 0 < edge < 1, line
+
+    def test_config_file_precedence(self):
+        shared = self.session.runtime.parent / "config" / "ultrabolic" / "config.toml"
+        local = self.session.runtime.parent / "ultrabolic.toml"
+        try:
+            initial = parse_shape(self.config_line())
+
+            shared.parent.mkdir(parents=True, exist_ok=True)
+            shared.write_text("[field]\nband_center = 0.5\n")
+            self._wait_for_config("bands=0.000/0.500/")
+
+            # The WM-local file replaces the shared one; its values are not
+            # merged into the shared file.
+            local.write_text("[field]\nband_center = 0.4\n")
+            self._wait_for_config("bands=0.000/0.400/")
+
+            local.unlink()
+            self._wait_for_config("bands=0.000/0.500/")
+
+            shared.unlink()
+            self.session.ultrabolic("reload")
+            assert parse_shape(self.config_line()) == initial, self.config_line()
+        finally:
+            shared.unlink(missing_ok=True)
+            local.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
 
     def test_scale_and_no_reflow(self):
         self.ensure_client()
@@ -2153,6 +2179,7 @@ def main():
         tests.ensure_setup()
         cases = [
             ("config", tests.test_config),
+            ("config-precedence", tests.test_config_file_precedence),
             ("scale", tests.test_scale_and_no_reflow),
             ("grid", tests.test_grid_capture),
             ("grid-orientation", tests.test_grid_orientation),

@@ -449,10 +449,9 @@ below are open.
 - [ ] **Test literals.** `test_config` asserts the default band string, grid
       spacing restates `CELL`, and popup/marker sizes restate client
       constants. Assert behaviour and read client-reported values.
-- [ ] **Untested invariants.** No test creates a shared
-      `$XDG_CONFIG_HOME/ultrabolic/config.toml`, so configuration precedence
-      is unverified. `off-restores` never checks `monitor().reserved` although
-      it is the regression for dropping the reservation.
+- [ ] **Untested invariants.** `off-restores` never checks
+      `monitor().reserved` although it is the regression for dropping the
+      reservation.
 - [ ] **`hitTestReport` cycle guard.** The raw-chain walk relies on a
       16-iteration cap; a visited set would make the report trustworthy.
 - [ ] **Widget rule regexes** are still compiled per evaluation at the edge.
