@@ -223,21 +223,17 @@ namespace ultrabolic {
             std::erase(g_suppressed, window.get());
         }
 
-        // A client-reported size is a double; converting a huge or infinite
-        // value with a plain cast is undefined and yields INT_MIN, which then
-        // corrupts the card and every window restored from its slot.
-        int boundedDimension(double value, double limit) {
-            if (!std::isfinite(value))
+        // A card dimension is a logical-pixel size, never larger than the
+        // monitor. This is the only place a double size becomes an int.
+        int cardDimension(double value, double limit) {
+            if (std::isnan(value))
                 return 1;
-            return static_cast<int>(std::clamp(value, 1.0, limit));
+            return static_cast<int>(std::round(std::clamp(value, 1.0, std::max(1.0, limit))));
         }
 
         void pinWidget(PHLWINDOW widget, PHLMONITOR monitor, bool atRight, int centreY, int width, int height) {
             if (!widget || !monitor)
                 return;
-
-            width  = std::clamp(width, 1, std::max(1, static_cast<int>(monitor->m_size.x)));
-            height = std::clamp(height, 1, std::max(1, static_cast<int>(monitor->m_size.y)));
 
             // Widgets render at 1:1 (see visualScale()), so the real box is the
             // drawn box. Pin the outer edge directly instead of solving a field
@@ -306,13 +302,17 @@ namespace ultrabolic {
         void beginLaunch(PHLWINDOW original, const SWidgetRule& rule, bool atRight, int centreY) {
             const std::string TOKEN = std::format("ultrabolic-{}-{}", static_cast<long long>(getpid()), ++g_tokenCounter);
 
+            const auto   MONITOR = original->m_monitor.lock();
+            const double LIMIT_W = MONITOR ? MONITOR->m_size.x : kDefaultWidth;
+            const double LIMIT_H = MONITOR ? MONITOR->m_size.y : kDefaultHeight;
+
             SPending pending{
                 .original    = original,
                 .originalRaw = original.get(),
                 .token       = TOKEN,
                 .command     = rule.command,
-                .width       = rule.width > 0 ? rule.width : kDefaultWidth,
-                .height      = rule.height > 0 ? rule.height : kDefaultHeight,
+                .width       = cardDimension(rule.width > 0 ? rule.width : kDefaultWidth, LIMIT_W),
+                .height      = cardDimension(rule.height > 0 ? rule.height : kDefaultHeight, LIMIT_H),
                 .centreY     = centreY,
                 .atRight     = atRight,
                 .deadline    = std::chrono::steady_clock::now() + kLaunchTimeout,
@@ -630,8 +630,11 @@ namespace ultrabolic {
                     continue;
                 }
 
-                const int WIDTH  = RULE->width > 0 ? RULE->width : kDefaultWidth;
-                const int HEIGHT = RULE->height > 0 ? RULE->height : kDefaultHeight;
+                const auto   MONITOR = ORIGINAL->m_monitor.lock();
+                const double LIMIT_W = MONITOR ? MONITOR->m_size.x : kDefaultWidth;
+                const double LIMIT_H = MONITOR ? MONITOR->m_size.y : kDefaultHeight;
+                const int    WIDTH   = cardDimension(RULE->width > 0 ? RULE->width : kDefaultWidth, LIMIT_W);
+                const int    HEIGHT  = cardDimension(RULE->height > 0 ? RULE->height : kDefaultHeight, LIMIT_H);
                 if (WIDTH != it->baseWidth || HEIGHT != it->baseHeight) {
                     dbg(std::format("widget: rule resize {:x} {}x{} -> {}x{}", reinterpret_cast<uintptr_t>(it->widgetRaw), it->baseWidth,
                                     it->baseHeight, WIDTH, HEIGHT));
@@ -647,9 +650,10 @@ namespace ultrabolic {
             if (!WIDGET || !WIDGET->mapped())
                 return;
             if (const auto MONITOR = WIDGET->m_monitor.lock()) {
-                const Vector2D SIZE = WIDGET->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                const Vector2D SIZE    = WIDGET->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
                 const int      centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
-                pinWidget(WIDGET, MONITOR, slot.atRight, centreY, static_cast<int>(SIZE.x), static_cast<int>(SIZE.y));
+                pinWidget(WIDGET, MONITOR, slot.atRight, centreY, cardDimension(SIZE.x, MONITOR->m_size.x),
+                          cardDimension(SIZE.y, MONITOR->m_size.y));
             }
         }
 
@@ -861,43 +865,49 @@ namespace ultrabolic {
                 const bool DRAGGING = dragSession().kind == EDragKind::Move && dragSession().window.lock() == WIDGET;
                 if (!DRAGGING) {
                     const auto AGE = std::chrono::steady_clock::now() - slot.createdAt;
-                    int targetW = slot.baseWidth;
-                    int targetH = slot.baseHeight;
-                    const auto WIDGET_MONITOR = WIDGET->m_monitor.lock();
-                    const double LIMIT_W = WIDGET_MONITOR ? WIDGET_MONITOR->m_size.x : 4096.0;
-                    const double LIMIT_H = WIDGET_MONITOR ? WIDGET_MONITOR->m_size.y : 4096.0;
-                    if (AGE > std::chrono::milliseconds(300)) {
-                        if (const auto MIN = WIDGET->minSize()) {
-                            targetW = std::max(targetW, boundedDimension(std::ceil(MIN->x), LIMIT_W));
-                            targetH = std::max(targetH, boundedDimension(std::ceil(MIN->y), LIMIT_H));
-                        }
-                    }
-                    if (const auto MAX = WIDGET->maxSize()) {
-                        if (MAX->x > 0)
-                            targetW = std::min(targetW, boundedDimension(std::floor(MAX->x), LIMIT_W));
-                        if (MAX->y > 0)
-                            targetH = std::min(targetH, boundedDimension(std::floor(MAX->y), LIMIT_H));
-                    }
-                    // Compare against the box pinWidget writes for an ungrouped
-                    // card. Comparing the content size with a wide tolerance
-                    // ignored small rule changes and left cards grown after a
-                    // small hover.
-                    const CBox LAYOUT = WIDGET->layoutBox();
-                    const bool SIZE_MISMATCH = std::abs(LAYOUT.w - targetW) > 2.0 || std::abs(LAYOUT.h - targetH) > 2.0;
 
-                    // A client-side resize can keep the centre instead of the
-                    // outer edge. Re-pin whenever the real frame no longer sits
-                    // on the usable edge, even when the size already matches.
-                    bool offEdge = false;
                     if (const auto MONITOR = WIDGET->m_monitor.lock()) {
-                        const SUsableEdges EDGES = horizontalUsable(MONITOR);
-                        const double EDGE = MONITOR->m_position.x + (slot.atRight ? EDGES.right : EDGES.left);
-                        const double OUTER = slot.atRight ? LAYOUT.x + LAYOUT.w : LAYOUT.x;
-                        offEdge = std::abs(OUTER - EDGE) > 2.0;
-                    }
+                        const double LIMIT_W = MONITOR->m_size.x;
+                        const double LIMIT_H = MONITOR->m_size.y;
+                        double       wantedW = slot.baseWidth;
+                        double       wantedH = slot.baseHeight;
 
-                    if (SIZE_MISMATCH || offEdge) {
-                        if (const auto MONITOR = WIDGET->m_monitor.lock()) {
+                        if (AGE > std::chrono::milliseconds(300)) {
+                            if (const auto MIN = WIDGET->minSize()) {
+                                wantedW = std::max(wantedW, MIN->x);
+                                wantedH = std::max(wantedH, MIN->y);
+                            }
+                        }
+
+                        // Hyprland reports an unset maximum as a huge double.
+                        // A bound at or beyond the monitor cannot apply to a
+                        // card, so it is not a constraint.
+                        if (const auto MAX = WIDGET->maxSize()) {
+                            if (MAX->x >= 1.0 && MAX->x < LIMIT_W)
+                                wantedW = std::min(wantedW, MAX->x);
+                            if (MAX->y >= 1.0 && MAX->y < LIMIT_H)
+                                wantedH = std::min(wantedH, MAX->y);
+                        }
+
+                        const int targetW = cardDimension(wantedW, LIMIT_W);
+                        const int targetH = cardDimension(wantedH, LIMIT_H);
+
+                        // Compare against the box pinWidget writes for an ungrouped
+                        // card. Comparing the content size with a wide tolerance
+                        // ignored small rule changes and left cards grown after a
+                        // small hover.
+                        const CBox LAYOUT = WIDGET->layoutBox();
+                        const bool SIZE_MISMATCH = std::abs(LAYOUT.w - targetW) > 2.0 || std::abs(LAYOUT.h - targetH) > 2.0;
+
+                        // A client-side resize can keep the centre instead of the
+                        // outer edge. Re-pin whenever the real frame no longer sits
+                        // on the usable edge, even when the size already matches.
+                        const SUsableEdges EDGES = horizontalUsable(MONITOR);
+                        const double       EDGE  = MONITOR->m_position.x + (slot.atRight ? EDGES.right : EDGES.left);
+                        const double       OUTER = slot.atRight ? LAYOUT.x + LAYOUT.w : LAYOUT.x;
+                        const bool         OFF_EDGE = std::abs(OUTER - EDGE) > 2.0;
+
+                        if (SIZE_MISMATCH || OFF_EDGE) {
                             const int centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
                             pinWidget(WIDGET, MONITOR, slot.atRight, centreY, targetW, targetH);
                             if (g_pHyprRenderer)
