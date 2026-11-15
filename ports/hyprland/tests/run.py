@@ -175,6 +175,33 @@ class LiveTests:
         scale = image.width / logical_w
         return x / scale, y / scale
 
+    def popup_at(self, name, before, fx, fy, colour=(160, 0, 255), warmup=False):
+        """Right-click at a fraction of the window box in `before`.
+
+        Returns the capture with the popup, the popup bbox and the logical
+        click point. The client popup opens at the click and is 120x80.
+        """
+        box = find_window_box(before)
+        assert box is not None, "window not visible"
+        px = int(round(box[0] + box[2] * fx))
+        py = int(round(box[1] + box[3] * fy))
+        pointer_x, pointer_y = self.image_to_logical(before, px, py)
+
+        if warmup:
+            # The client may still hold the pointer-local position from its
+            # pre-resize box; a motion first makes the next one land exactly.
+            self.session.pointer(f"move {pointer_x - 8:.0f} {pointer_y - 8:.0f}")
+            self.settle(0.15)
+        self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
+        self.settle(0.2)
+        self.session.pointer("click 273")
+        self.settle(0.5)
+
+        after = self.capture_until(name, lambda img: bbox_of(img, colour, tolerance=4) is not None)
+        popup = bbox_of(after, colour, tolerance=4)
+        assert popup is not None, "popup was not drawn"
+        return after, popup, (px, py)
+
     def place_in_right_stash(self, address, width=None, height=None):
         logical_w, logical_h = self.session.logical_size()
         w = width if width is not None else (400 if logical_w >= 600 else 200)
@@ -691,19 +718,7 @@ class LiveTests:
         before_field = self.field(address)
         before_client = self.window(address)
 
-        x0, y0, w, h = before_box
-        px = int(round(x0 + w * 0.25))
-        py = int(round(y0 + h * 0.5))
-        pointer_x, pointer_y = self.image_to_logical(before, px, py)
-
-        self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
-        self.settle(0.2)
-        self.session.pointer("click 273")
-        self.settle(0.5)
-        after = self.capture_until("popup-open", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
-
-        popup = bbox_of(after, (160, 0, 255), tolerance=4)
-        assert popup is not None, "popup was not drawn"
+        after, popup, (px, py) = self.popup_at("popup-open", before, 0.25, 0.5)
 
         popup_x, popup_y, popup_r, popup_b = popup
         popup_w = popup_r - popup_x + 1
@@ -740,19 +755,7 @@ class LiveTests:
         self.settle()
 
         image, _ = self.screenshot("popup-nested-base")
-        box = find_window_box(image)
-        assert box is not None
-        px = int(round(box[0] + box[2] / 2))
-        py = int(round(box[1] + box[3] / 2))
-        pointer_x, pointer_y = self.image_to_logical(image, px, py)
-
-        self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
-        self.settle(0.2)
-        self.session.pointer("click 273")
-        self.settle(0.4)
-        top_img = self.capture_until("popup-nested-top", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
-        top = bbox_of(top_img, (160, 0, 255), tolerance=4)
-        assert top is not None, "top-level popup missing"
+        top_img, top, _ = self.popup_at("popup-nested-top", image, 0.5, 0.5)
 
         self.session.pointer("click 272")
         self.settle(0.4)
@@ -789,19 +792,7 @@ class LiveTests:
             self.settle(0.4)
 
             before, _ = self.screenshot("popup-reserved-before")
-            box = find_window_box(before)
-            assert box is not None, "scaled client not visible"
-            px = int(round(box[0] + box[2] * 0.25))
-            py = int(round(box[1] + box[3] * 0.5))
-            pointer_x, pointer_y = self.image_to_logical(before, px, py)
-
-            self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
-            self.settle(0.2)
-            self.session.pointer("click 273")
-            self.settle(0.5)
-            after = self.capture_until("popup-reserved-open", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
-            popup = bbox_of(after, (160, 0, 255), tolerance=4)
-            assert popup is not None, "popup was not drawn"
+            after, popup, (px, py) = self.popup_at("popup-reserved-open", before, 0.25, 0.5)
 
             popup_w = popup[2] - popup[0] + 1
             popup_h = popup[3] - popup[1] + 1
@@ -1010,23 +1001,7 @@ class LiveTests:
             self.session.place(client["address"], x, y, win_w, win_h)
             self.settle()
             image, _ = self.screenshot("popup-csd-before")
-            box = find_window_box(image)
-            assert box is not None
-            px = int(round(box[0] + box[2] / 2))
-            py = int(round(box[1] + box[3] / 2))
-            pointer_x, pointer_y = self.image_to_logical(image, px, py)
-
-            # Force a motion event after the resize: the client may still hold
-            # the pointer-local position from its pre-float/tiled size.
-            self.session.pointer(f"move {pointer_x - 8:.0f} {pointer_y - 8:.0f}")
-            self.settle(0.15)
-            self.session.pointer(f"move {pointer_x:.0f} {pointer_y:.0f}")
-            self.settle(0.2)
-            self.session.pointer("click 273")
-            self.settle(0.5)
-            after = self.capture_until("popup-csd-open", lambda img: bbox_of(img, (160, 0, 255), tolerance=4) is not None)
-            popup = bbox_of(after, (160, 0, 255), tolerance=4)
-            assert popup is not None, "CSD popup was not drawn"
+            after, popup, (px, py) = self.popup_at("popup-csd-open", image, 0.5, 0.5, warmup=True)
             expect_close(popup[0], px, 2.0, "CSD popup x at drawn anchor")
             expect_close(popup[1], py, 2.0, "CSD popup y at drawn anchor")
             self.session.pointer("click 273")
