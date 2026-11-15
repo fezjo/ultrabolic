@@ -472,7 +472,7 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         )
         return config
 
-    def _clear_config_files(self):
+    def clear_config_files(self):
         for path in (
             self.runtime.parent / "ultrabolic.toml",
             self.runtime.parent / "config" / "ultrabolic" / "config.toml",
@@ -481,7 +481,7 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
 
     def start(self):
         self.runtime.parent.mkdir(parents=True, exist_ok=True)
-        self._clear_config_files()
+        self.clear_config_files()
         # One suite at a time across every runtime: concurrent suites create
         # host outputs and inject input into the same compositor.
         self._lock_fd = os.open("/tmp/ultrabolic-live-suite.lock", os.O_CREAT | os.O_RDWR, 0o600)
@@ -635,7 +635,7 @@ hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), {{ mouse = true }})
         self._apply_host_focus(start_focus if test_owns or user_focus is None else user_focus)
         self.nested_host_window = None
 
-        self._clear_config_files()
+        self.clear_config_files()
         if not self.keep and self.runtime.exists():
             shutil.rmtree(self.runtime, ignore_errors=True)
         if self._lock_fd is not None:

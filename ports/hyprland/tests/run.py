@@ -165,6 +165,17 @@ class LiveTests:
             time.sleep(0.08)
         return image
 
+    def reset_case(self):
+        """Return the shared compositor, client and plugin to a known state."""
+        self.session.pointer("release 272", "release 273")
+        self.session.release_super()
+        self.session.ultrabolic("off")
+        self.session.clear_config_files()
+        self.session.ultrabolic("reload")
+        self.session.dispatch("hl.dsp.focus({workspace = 1})")
+        self.session.ultrabolic("on")
+        self.settle(0.25)
+
     def ensure_client(self):
         if self.client is None:
             self.client = self.session.launch_client(400, 300, log_name="main")
@@ -217,10 +228,6 @@ class LiveTests:
         self.ensure_client()
         address = self.client["address"]
         logical_w, logical_h = self.session.logical_size()
-        # Earlier tests may have left a button or the Super modifier logically
-        # held, which makes the next drag miss. The switch is also dwell-gated.
-        self.session.pointer("release 272")
-        self.session.ultrabolic("on")
         # A wide window exercises the effective-minimum-scale gate: it must not
         # switch while it is still shrinking, only once it has settled.
         win_w, win_h = (900, 400) if logical_w >= 1000 else (200, 150)
@@ -2069,8 +2076,6 @@ class LiveTests:
         logical_w, logical_h = self.session.logical_size()
         if logical_w < 1000:
             raise SkipTest("needs room for the widget stash")
-        self.session.pointer("release 272")
-        self.session.ultrabolic("on")
         self.session.place(address, 200, 200, 900, 400)
         self.settle()
 
@@ -2116,6 +2121,12 @@ class LiveTests:
             assert (self.session.hyprctl("activewindow") or {}).get("address") == other["address"], (
                 "removing the rule stole focus"
             )
+
+            # The drag that launched the widget left a scale override on the
+            # hidden source. A restored window must sample the field again.
+            self.session.place(address, 200, 200, 900, 400)
+            self.settle(0.3)
+            assert self.field(address) > 0.999, "a restored window kept the drag scale"
         finally:
             config.unlink(missing_ok=True)
             self.session.ultrabolic("reload")
@@ -2345,6 +2356,7 @@ def main():
             if filters and not any(part in name for part in filters):
                 continue
             try:
+                tests.reset_case()
                 fn()
             except SkipTest as exc:
                 skips.append((name, exc))

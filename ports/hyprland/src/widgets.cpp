@@ -265,6 +265,7 @@ namespace ultrabolic {
                     }
                 }
                 ORIGINAL->setHidden(false);
+                clearWindowScaleOverride(ORIGINAL);
                 if (!g_unloading && activate) {
                     Desktop::windowState()->raise(ORIGINAL);
                     if (Desktop::focusState())
@@ -559,6 +560,7 @@ namespace ultrabolic {
             const Vector2D CENTRE = WIDGET_DRAWN.middle();
 
             ORIGINAL->setHidden(false);
+            clearWindowScaleOverride(ORIGINAL);
             if (const auto TARGET = ORIGINAL->layoutTarget()) {
                 TARGET->setPositionGlobal(
                     CBox{CENTRE.x - ORIGINAL_FIELD.w / 2.0, CENTRE.y - ORIGINAL_FIELD.h / 2.0, ORIGINAL_FIELD.w, ORIGINAL_FIELD.h});
@@ -779,6 +781,7 @@ namespace ultrabolic {
             const bool hadFocus = Desktop::focusState() && Desktop::focusState()->window() == asWidget->widget.lock();
             if (ORIGINAL && ORIGINAL->mapped()) {
                 ORIGINAL->setHidden(false);
+                clearWindowScaleOverride(ORIGINAL);
                 suppress(ORIGINAL.get());
                 if (hadFocus)
                     g_restoreFocus = ORIGINAL;

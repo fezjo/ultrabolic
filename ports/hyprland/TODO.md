@@ -449,14 +449,19 @@ below are open.
       focuses when the user caused the restore (dragging a card out); rule
       removal and `ultrabolic off` now leave focus alone. `widget-focus`
       covers it.
+- [x] **Widget restores resample the field.** A drag that ended in a widget
+      switch left its scale override on the hidden source; restoring it kept
+      the dragged scale until the next gesture. All restore paths clear it,
+      and `widget-focus` checks the scale after moving the window to the
+      centre.
+- [x] **Per-case test isolation.** `reset_case()` releases pointer buttons and
+      Super, disables and re-enables the plugin (restoring hidden windows),
+      removes both config files, reloads and focuses workspace 1. The runner
+      calls it before every case, and the widget test no longer releases a
+      button defensively.
 
 ### Remaining refactor candidates
 
-- [ ] **Test isolation.** `run.py` shares one client and the plugin state
-      across cases. `test_widget_switch` starts by releasing a button an
-      earlier case may have held, and `test_unload` must stay last. Add a
-      per-case reset (pointer release, `ultrabolic on`, config unlink and
-      reload, client re-place) and drop the compensating retries.
 - [ ] **Super-modifier waits.** `_drag_to_x`, `_drag_tiled` and the clip sweep
       sleep 0.35 s after holding Super; three retry loops cover the same race.
       Wait for the modifier or drag state instead.
@@ -464,7 +469,8 @@ below are open.
       default colour and alpha blends; set colours explicitly in the test
       config instead. Grid spacing, popup size and marker size are product or
       client fixtures, not implementation details.
-- [ ] **Resize clamp.** The drawn-edge resize path does not clamp the drawn
-      box to the usable edge, unlike the move path. Decide whether that is
-      intended.
+- [x] **Resize is not clamped by design.** The resize invariant is that the
+      drawn edge follows the pointer; the fit cap already keeps the drawn box
+      inside the usable edge, and clamping the real box would only add a dead
+      zone where the pointer moves and the edge does not.
 
