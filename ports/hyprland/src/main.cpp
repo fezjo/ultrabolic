@@ -27,7 +27,6 @@ namespace ultrabolic {
         CHyprSignalListener g_focusListener;
         CHyprSignalListener g_windowOpenListener;
         CHyprSignalListener g_windowDestroyListener;
-        CHyprSignalListener g_tickListener;
         PHLWINDOWREF        g_lastFocus;
 
         PHLWINDOW resolveTarget(const std::string& argument) {
@@ -214,11 +213,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             ultrabolic::widgetsWindowDestroyed(window.get());
     });
 
-    ultrabolic::g_tickListener = Event::bus()->m_events.tick.listen([] {
-        if (!ultrabolic::g_unloading)
-            ultrabolic::widgetsTick();
-    });
-
     if (g_layoutManager && g_layoutManager->dragController())
         ultrabolic::g_dragEndListener = g_layoutManager->dragController()->m_events.ended.listen([] {
             ultrabolic::endDragSession();
@@ -256,7 +250,6 @@ APICALL EXPORT void PLUGIN_EXIT() {
     ultrabolic::g_focusListener.reset();
     ultrabolic::g_windowOpenListener.reset();
     ultrabolic::g_windowDestroyListener.reset();
-    ultrabolic::g_tickListener.reset();
 
     ultrabolic::widgetsRestoreAll();
     ultrabolic::clearHighlights();

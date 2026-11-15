@@ -442,6 +442,9 @@ below are open.
 - [x] **Reservation drop covered.** `off-reservation` asserts that
       `monitor().reserved` returns to its baseline after `off` and is applied
       again by `on`.
+- [x] **One supervisor driver.** The animation-tick listener is gone. Hyprland
+      emits `tick` only while animations run, so the 100 ms supervisor timer
+      and the dwell one-shot are the real drivers; a third path was dead.
 
 ### Remaining refactor candidates
 

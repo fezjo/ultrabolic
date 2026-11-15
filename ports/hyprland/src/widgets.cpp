@@ -664,12 +664,8 @@ namespace ultrabolic {
     }
 
     void widgetsDragBegin(PHLWINDOW window) {
-        auto& DRAG     = dragSession();
-        DRAG.kind      = window ? EDragKind::Move : EDragKind::None;
-        DRAG.window    = window;
-        DRAG.widget    = window && slotForWidget(window.get()) != nullptr;
-        DRAG.hotspot   = {};
-        DRAG.scale     = 1.0;
+        auto& DRAG  = dragSession();
+        DRAG.widget = window && slotForWidget(window.get()) != nullptr;
         resetDwell();
         if (window && !DRAG.widget) {
             // A new drag is deliberate, so it clears the suppression left by a
@@ -814,14 +810,6 @@ namespace ultrabolic {
 
         if (g_pending && std::chrono::steady_clock::now() > g_pending->deadline)
             g_pending.reset();
-
-        // Motion events stop while the pointer is held still. The dwell is
-        // evaluated from the tick so "hold at the edge" can complete without
-        // another move.
-        if (dragSession().kind == EDragKind::Move && !dragSession().widget && g_dwell.active) {
-            if (const auto WINDOW = dragSession().window.lock())
-                evaluateWidgetDwell(WINDOW, WINDOW->m_monitor.lock(), g_dwell.push);
-        }
 
         if (g_restoreFocus) {
             const auto ORIGINAL = g_restoreFocus.lock();
