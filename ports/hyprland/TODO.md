@@ -485,6 +485,18 @@ below are open.
       card to `[1, monitor]`; rule sizes and re-pins use it too, so
       `pinWidget()` assumes a valid size. `widget-switch` launches its card
       with `--unbounded-max`, which fails against the old casts.
+- [x] **One drag-edge computation.** `applyMoveDrag` computes
+      `horizontalUsable()` once per motion and passes it to the solve, clamp
+      and reconcile.
+- [x] **Usable edges are one value.** `SUsableEdges` lives in `field_math.hpp`
+      and is passed to `effectiveScaleAt()`/`solveDragScale()`, so the bounds
+      and clamp flags cannot be swapped at a call site.
+- [x] **One stash-reservation predicate.** `reservesStashBands()` replaces the
+      `tiledScope == 1 && center > 0.5` copy in the field, the layout
+      reservation and the popup constraint.
+- [x] **Widget rules reconcile at the config change.** The per-tick snapshot
+      comparison is gone; `widgetsConfigChanged()` reconciles slots and drops a
+      pending launch only when its rule no longer matches.
 
 ### Remaining refactor candidates
 
