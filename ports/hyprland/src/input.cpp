@@ -547,7 +547,6 @@ namespace ultrabolic {
             auto&          drag         = dragSession();
             drag.kind                   = EDragKind::Move;
             drag.window                 = window;
-            drag.widget                 = widgetsIsWidget(window);
             drag.hotspot                = (mouse - drawnTopLeft) * (1.0 / scale);
             drag.scale                  = scale;
         }
@@ -648,8 +647,9 @@ namespace ultrabolic {
 
             g_origDragBegin(self, target, mode, forcedEdge, exclusiveDeviceGrab);
 
-            widgetsDragBegin(g_enabled && mode == MBIND_MOVE && WINDOW && WAS_FLOATING ? WINDOW : nullptr);
             auto& DRAG = dragSession();
+            DRAG.reset();
+            widgetsDragBegin(g_enabled && mode == MBIND_MOVE && WINDOW && WAS_FLOATING ? WINDOW : nullptr);
 
             if (g_enabled && WAS_FLOATING && WINDOW && mode == MBIND_RESIZE && forcedEdge && *forcedEdge != Layout::CORNER_NONE) {
                 const double scale = visualScale(WINDOW);
@@ -663,10 +663,8 @@ namespace ultrabolic {
                 }
             }
 
-            if (!g_enabled || mode != MBIND_MOVE || !WINDOW || !WAS_FLOATING) {
-                DRAG.reset();
+            if (!g_enabled || mode != MBIND_MOVE || !WINDOW || !WAS_FLOATING)
                 return;
-            }
 
             storeDragHotspot(WINDOW);
         }
