@@ -1,6 +1,8 @@
 #include "common.hpp"
 #include "window_box.hpp"
 
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -86,6 +88,10 @@ namespace ultrabolic {
 
     CBox windowDrawnBox(PHLWINDOW window) {
         return scaledFieldBox(windowFieldBox(window), visualScale(window));
+    }
+
+    bool fieldCandidate(PHLWINDOW window) {
+        return window && window->isFloating() && !Fullscreen::controller()->isFullscreen(window);
     }
 
     void setWindowScaleOverride(PHLWINDOW window, double scale) {

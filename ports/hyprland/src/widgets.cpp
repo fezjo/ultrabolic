@@ -9,7 +9,6 @@
 #include <hyprland/src/layout/supplementary/DragController.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -325,7 +324,7 @@ namespace ultrabolic {
         bool maybeLaunchWidget(PHLWINDOW window, PHLMONITOR monitor) {
             if (!window || !monitor || !g_enabled || !g_cfg.widgetEnabled || g_cfg.widgetRules.empty())
                 return false;
-            if (!window->isFloating() || window->isHidden() || Fullscreen::controller()->isFullscreen(window))
+            if (!fieldCandidate(window) || window->isHidden())
                 return false;
             if (slotForOriginal(window.get()) != nullptr)
                 return false;
@@ -363,8 +362,7 @@ namespace ultrabolic {
                 RESET();
                 return;
             }
-            if (!window->isFloating() || window->isHidden() || Fullscreen::controller()->isFullscreen(window)
-                || slotForWidget(window.get()) != nullptr || slotForOriginal(window.get()) != nullptr) {
+            if (!fieldCandidate(window) || window->isHidden() || slotForWidget(window.get()) != nullptr || slotForOriginal(window.get()) != nullptr) {
                 RESET();
                 return;
             }
@@ -823,7 +821,7 @@ namespace ultrabolic {
             const auto ORIGINAL = slot.original.lock();
             const auto WIDGET   = slot.widget.lock();
 
-            const bool ORIGINAL_ALIVE = ORIGINAL && ORIGINAL->mapped() && ORIGINAL->isFloating() && !Fullscreen::controller()->isFullscreen(ORIGINAL);
+            const bool ORIGINAL_ALIVE = ORIGINAL && ORIGINAL->mapped() && fieldCandidate(ORIGINAL);
             const bool WIDGET_ALIVE   = WIDGET && WIDGET->mapped() && !WIDGET->isHidden();
 
             if (ORIGINAL_ALIVE && WIDGET_ALIVE) {

@@ -3,7 +3,6 @@
 #include "window_box.hpp"
 
 #include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Texture.hpp>
 #include <hyprland/src/render/pass/TexPassElement.hpp>
@@ -125,9 +124,7 @@ namespace ultrabolic {
                 return false;
 
             const auto W = m_window.lock();
-            if (!W || !W->isFloating())
-                return false;
-            if (Fullscreen::controller()->isFullscreen(W))
+            if (!fieldCandidate(W))
                 return false;
 
             return visualScale(W) < 0.999;
@@ -201,7 +198,7 @@ namespace ultrabolic {
                 if (!WINDOW->presentation().containsDecoration(self))
                     continue;
 
-                if (WINDOW->isFloating() && !Fullscreen::controller()->isFullscreen(WINDOW) && visualScale(WINDOW) < 0.999)
+                if (fieldCandidate(WINDOW) && visualScale(WINDOW) < 0.999)
                     g_pHyprRenderer->damageWindow(WINDOW);
                 return;
             }
@@ -249,7 +246,7 @@ namespace ultrabolic {
             }
 
             CFieldTransformer* field = nullptr;
-            if (window && g_enabled && window->isFloating() && !Fullscreen::controller()->isFullscreen(window)) {
+            if (window && g_enabled && fieldCandidate(window)) {
                 const auto& TRANSFORMERS = window->effects().transformers();
                 field                    = TRANSFORMERS->get<CFieldTransformer>();
                 if (!field)

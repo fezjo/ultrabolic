@@ -91,7 +91,7 @@ namespace ultrabolic {
         // the drawn window. `local` is relative to the real surface; `goal` and
         // `current` reconcile the hit-test position with the animated drawn one.
         Vector2D toVisualSurfaceLocal(PHLWINDOW window, const SP<CWLSurfaceResource>& surface, const Vector2D& local) {
-            if (!window->isFloating() || Fullscreen::controller()->isFullscreen(window))
+            if (!fieldCandidate(window))
                 return local;
 
             const double scale = visualScale(window);
@@ -176,7 +176,7 @@ namespace ultrabolic {
             if (window->hasPopupAt(pos))
                 return true;
 
-            if (!window->isFloating() || Fullscreen::controller()->isFullscreen(window))
+            if (!fieldCandidate(window))
                 return true;
 
             const double scale = visualScale(window);
@@ -210,7 +210,7 @@ namespace ultrabolic {
         PHLWINDOW tiledPopupOwnerAt(const Vector2D& pos, PHLWINDOW hit) {
             if (!tiledPopupsAboveFloating() || !hit || !Desktop::windowState())
                 return nullptr;
-            if (!hit->isFloating() || (hit->m_state & Desktop::View::WINDOW_STATE_PINNED) || Fullscreen::controller()->isFullscreen(hit))
+            if (!fieldCandidate(hit) || (hit->m_state & Desktop::View::WINDOW_STATE_PINNED))
                 return nullptr;
 
             const auto WORKSPACE = hit->m_workspace;
@@ -275,7 +275,7 @@ namespace ultrabolic {
                 return out;
 
             const auto WINDOW = self->windowOwner();
-            if (!WINDOW || !WINDOW->isFloating() || Fullscreen::controller()->isFullscreen(WINDOW))
+            if (!fieldCandidate(WINDOW))
                 return out;
 
             const double scale = visualScale(WINDOW);
@@ -362,7 +362,7 @@ namespace ultrabolic {
 
             // The compositor's hit is either drawn where it is, or it is not a
             // floating window this plugin scales: nothing to fall through.
-            if (!window->isFloating() || pointInVisualBox(window, pos))
+            if (!fieldCandidate(window) || pointInVisualBox(window, pos))
                 return window;
 
             // A priority dialog is the only thing that call may return.
@@ -557,15 +557,13 @@ namespace ultrabolic {
             const auto& ALL = Desktop::windowState()->windows();
             for (auto it = ALL.rbegin(); it != ALL.rend(); ++it) {
                 const auto W = *it;
-                if (!W || !W->mapped() || W->isHidden() || !W->isFloating())
+                if (!W || !W->mapped() || W->isHidden() || !fieldCandidate(W))
                     continue;
                 // A widget is often only a few dozen logical pixels at its
                 // stash scale, so the whole drawn box is inside the resize
                 // ring. Resizing it there would make it impossible to drag
                 // back out; widgets are moved, not edge-resized.
                 if (widgetsIsWidget(W))
-                    continue;
-                if (Fullscreen::controller()->isFullscreen(W))
                     continue;
                 const auto MONITOR = W->m_monitor.lock();
                 if (!MONITOR || !CBox{MONITOR->m_position, MONITOR->m_size}.containsPoint(pos))

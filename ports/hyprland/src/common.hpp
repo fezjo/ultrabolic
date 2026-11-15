@@ -85,6 +85,9 @@ namespace ultrabolic {
     // widget 1:1 policy.
     double visualScale(PHLWINDOW window);
     double windowScale(PHLWINDOW window);
+    // True when the field applies to the window at all: floating and not
+    // fullscreen.
+    bool   fieldCandidate(PHLWINDOW window);
     // The field box as drawn: centre-anchored, scaled by visualScale().
     CBox windowDrawnBox(PHLWINDOW window);
     void   setWindowScaleOverride(PHLWINDOW window, double scale);
