@@ -93,6 +93,10 @@ namespace ultrabolic {
             return config.widgetPushFraction;
         }
 
+        // Defaults come from a default-constructed config, so SConfig is the
+        // only place a default is written down.
+        SConfig g_defaults;
+
         struct SFloatKey {
             const char* name;
             const char* description;
@@ -103,19 +107,26 @@ namespace ultrabolic {
         };
 
         const SFloatKey FLOAT_KEYS[] = {
-            {"plugin:ultrabolic:band_left", "width of the left stash band as a fraction of the monitor (0 disables it)", fBandLeft, 0.0F, 0.0F, 1.0F},
-            {"plugin:ultrabolic:band_center", "width of the focus band as a fraction of the monitor (0 disables it)", fBandCenter, 2.0F / 3.0F, 0.0F, 1.0F},
-            {"plugin:ultrabolic:band_right", "width of the right stash band as a fraction of the monitor (0 disables it)", fBandRight, 1.0F / 3.0F, 0.0F, 1.0F},
-            {"plugin:ultrabolic:edge_scale", "scale at the monitor edge", fEdgeScale, 1.0F / 9.0F, 0.02F, 1.0F},
-            {"plugin:ultrabolic:grid_alpha", "grid line opacity", fGridAlpha, 0.105F, 0.0F, 1.0F},
-            {"plugin:ultrabolic:grid_thickness", "grid line width in device pixels", fGridThickness, 2.25F, 0.1F, 20.0F},
-            {"plugin:ultrabolic:highlight_alpha", "drag highlight opacity", fHighlightAlpha, 0.55F, 0.0F, 1.0F},
-            {"plugin:ultrabolic:highlight_thickness", "drag highlight line width in device pixels", fHighlightThickness, 2.6F, 0.1F, 20.0F},
-            {"plugin:ultrabolic:widget_edge_threshold", "logical pixels from the usable edge that count as at the edge", fWidgetEdge, 24.0F, 0.0F, 512.0F},
-            {"plugin:ultrabolic:widget_detach_fraction", "fraction of the stash band a widget must be pulled to restore its window", fWidgetDetach, 0.05F, 0.0F,
+            {"plugin:ultrabolic:band_left", "width of the left stash band as a fraction of the monitor (0 disables it)", fBandLeft,
+             static_cast<float>(fBandLeft(g_defaults)), 0.0F, 1.0F},
+            {"plugin:ultrabolic:band_center", "width of the focus band as a fraction of the monitor (0 disables it)", fBandCenter,
+             static_cast<float>(fBandCenter(g_defaults)), 0.0F, 1.0F},
+            {"plugin:ultrabolic:band_right", "width of the right stash band as a fraction of the monitor (0 disables it)", fBandRight,
+             static_cast<float>(fBandRight(g_defaults)), 0.0F, 1.0F},
+            {"plugin:ultrabolic:edge_scale", "scale at the monitor edge", fEdgeScale, static_cast<float>(fEdgeScale(g_defaults)), 0.02F, 1.0F},
+            {"plugin:ultrabolic:grid_alpha", "grid line opacity", fGridAlpha, static_cast<float>(fGridAlpha(g_defaults)), 0.0F, 1.0F},
+            {"plugin:ultrabolic:grid_thickness", "grid line width in device pixels", fGridThickness, static_cast<float>(fGridThickness(g_defaults)),
+             0.1F, 20.0F},
+            {"plugin:ultrabolic:highlight_alpha", "drag highlight opacity", fHighlightAlpha, static_cast<float>(fHighlightAlpha(g_defaults)), 0.0F,
              1.0F},
+            {"plugin:ultrabolic:highlight_thickness", "drag highlight line width in device pixels", fHighlightThickness,
+             static_cast<float>(fHighlightThickness(g_defaults)), 0.1F, 20.0F},
+            {"plugin:ultrabolic:widget_edge_threshold", "logical pixels from the usable edge that count as at the edge", fWidgetEdge,
+             static_cast<float>(fWidgetEdge(g_defaults)), 0.0F, 512.0F},
+            {"plugin:ultrabolic:widget_detach_fraction", "fraction of the stash band a widget must be pulled to restore its window", fWidgetDetach,
+             static_cast<float>(fWidgetDetach(g_defaults)), 0.0F, 1.0F},
             {"plugin:ultrabolic:widget_push_fraction", "fraction of the monitor width a window must be pushed past the clamp to become a widget",
-             fWidgetPush, 0.01F, 0.0F, 1.0F},
+             fWidgetPush, static_cast<float>(fWidgetPush(g_defaults)), 0.0F, 1.0F},
         };
 
         struct SIntKey {
@@ -123,17 +134,18 @@ namespace ultrabolic {
             const char*                                      description;
             int SConfig::*                                   field;
             int64_t                                          def;
-            std::optional<int64_t>                           min;
-            std::optional<int64_t>                           max;
+            int64_t                                          min;
+            int64_t                                          max;
             std::optional<std::unordered_map<std::string, Config::INTEGER>> map;
         };
 
         const SIntKey INT_KEYS[] = {
-            {"plugin:ultrabolic:grid_mode", "0 = none, 1 = grid, 2 = grid + drag highlight", &SConfig::gridMode, 2, 0, 2,
+            {"plugin:ultrabolic:grid_mode", "0 = none, 1 = grid, 2 = grid + drag highlight", &SConfig::gridMode, g_defaults.gridMode, 0, 2,
              std::unordered_map<std::string, Config::INTEGER>{{"none", 0}, {"grid", 1}, {"highlight", 2}}},
-            {"plugin:ultrabolic:tiled_scope", "tiled windows: 0 = use the whole monitor, 1 = stay inside the focus band", &SConfig::tiledScope, 0, 0, 1,
-             std::unordered_map<std::string, Config::INTEGER>{{"full", 0}, {"focus", 1}}},
-            {"plugin:ultrabolic:widget_dwell_ms", "milliseconds the edge + minimum scale + push state must hold", &SConfig::widgetDwellMs, 150, 0, 5000, std::nullopt},
+            {"plugin:ultrabolic:tiled_scope", "tiled windows: 0 = use the whole monitor, 1 = stay inside the focus band", &SConfig::tiledScope,
+             g_defaults.tiledScope, 0, 1, std::unordered_map<std::string, Config::INTEGER>{{"full", 0}, {"focus", 1}}},
+            {"plugin:ultrabolic:widget_dwell_ms", "milliseconds the edge + minimum scale + push state must hold", &SConfig::widgetDwellMs,
+             g_defaults.widgetDwellMs, 0, 5000, std::nullopt},
         };
 
         struct SColorKey {
@@ -156,7 +168,8 @@ namespace ultrabolic {
         };
 
         const SBoolKey BOOL_KEYS[] = {
-            {"plugin:ultrabolic:widget_enabled", "replace matching dragged windows with widget cards", &SConfig::widgetEnabled, false},
+            {"plugin:ultrabolic:widget_enabled", "replace matching dragged windows with widget cards", &SConfig::widgetEnabled,
+             g_defaults.widgetEnabled},
         };
 
     }
@@ -219,22 +232,10 @@ namespace ultrabolic {
     }
 
     void normaliseConfig(SConfig& config) {
-        config.shape.left   = std::max(0.0, config.shape.left);
-        config.shape.center = std::max(0.0, config.shape.center);
-        config.shape.right  = std::max(0.0, config.shape.right);
-        config.shape.edge   = std::clamp(config.shape.edge, 0.02, 1.0);
-
-        config.gridMode           = std::clamp(config.gridMode, 0, 2);
-        config.gridAlpha          = std::clamp(config.gridAlpha, 0.0, 1.0);
-        config.gridThickness      = std::clamp(config.gridThickness, 0.1, 20.0);
-        config.highlightAlpha     = std::clamp(config.highlightAlpha, 0.0, 1.0);
-        config.highlightThickness = std::clamp(config.highlightThickness, 0.1, 20.0);
-        config.tiledScope         = std::clamp(config.tiledScope, 0, 1);
-
-        config.widgetEdgeThreshold  = std::max(0.0, config.widgetEdgeThreshold);
-        config.widgetDetachFraction = std::clamp(config.widgetDetachFraction, 0.0, 1.0);
-        config.widgetPushFraction   = std::clamp(config.widgetPushFraction, 0.0, 1.0);
-        config.widgetDwellMs        = std::clamp(config.widgetDwellMs, 0, 5000);
+        for (const auto& key : FLOAT_KEYS)
+            key.field(config) = std::clamp(key.field(config), static_cast<double>(key.min), static_cast<double>(key.max));
+        for (const auto& key : INT_KEYS)
+            config.*key.field = static_cast<int>(std::clamp<int64_t>(config.*key.field, key.min, key.max));
     }
 
     void unregisterConfig() {
