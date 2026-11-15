@@ -464,6 +464,19 @@ below are open.
       The pointer remap also reconciles goal/current positions and surface
       offsets, and the drag top-left is an implicit solve around the grabbed
       hotspot; folding them into one helper would hide those differences.
+- [x] **Band ratios are preserved.** Bands are weights normalised by their sum,
+      so an individual value above 1 is valid: `1/3/0` is a 25% left stash and
+      a 75% focus band. `normaliseConfig()` clamps bands only at zero;
+      `config-bands` covers it.
+- [x] **Grid assertions use explicit colours.** `grid` and `off-restores` write
+      a violet grid config and count that colour, so the default white/alpha
+      blend is no longer restated. `fast-drag` keeps its tuned highlight
+      exclusion: an anti-aliased line edge has no single exclusion colour, and
+      it is a diagnostic mask, not a value assertion.
+- [x] **Resize is not clamped by design.** The resize invariant is that the
+      drawn edge follows the pointer; the fit cap already keeps the drawn box
+      inside the usable edge, and clamping the real box would only add a dead
+      zone where the pointer moves and the edge does not.
 
 ### Remaining refactor candidates
 
@@ -471,12 +484,4 @@ below are open.
       sleep 0.35 s after holding Super; three retry loops cover the same race.
       Hyprland exposes no current-modifier query, so there is nothing to poll
       instead; revisit only if an IPC query appears.
-- [ ] **Test literals.** The grid and highlight pixel assertions encode the
-      default colour and alpha blends; set colours explicitly in the test
-      config instead. Grid spacing, popup size and marker size are product or
-      client fixtures, not implementation details.
-- [x] **Resize is not clamped by design.** The resize invariant is that the
-      drawn edge follows the pointer; the fit cap already keeps the drawn box
-      inside the usable edge, and clamping the real box would only add a dead
-      zone where the pointer moves and the edge does not.
 
