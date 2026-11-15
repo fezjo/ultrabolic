@@ -446,16 +446,13 @@ below are open.
 - [ ] **Super-modifier waits.** `_drag_to_x`, `_drag_tiled` and the clip sweep
       sleep 0.35 s after holding Super; three retry loops cover the same race.
       Wait for the modifier or drag state instead.
-- [ ] **Test literals.** `test_config` asserts the default band string, grid
-      spacing restates `CELL`, and popup/marker sizes restate client
-      constants. Assert behaviour and read client-reported values.
+- [ ] **Test literals.** The grid and highlight pixel assertions encode the
+      default colour and alpha blends; set colours explicitly in the test
+      config instead. Grid spacing, popup size and marker size are product or
+      client fixtures, not implementation details.
 - [ ] **Untested invariants.** `off-restores` never checks
       `monitor().reserved` although it is the regression for dropping the
       reservation.
-- [ ] **`hitTestReport` cycle guard.** The raw-chain walk relies on a
-      16-iteration cap; a visited set would make the report trustworthy.
-- [ ] **Widget rule regexes** are still compiled per evaluation at the edge.
-      Compile them once in `widgetsConfigChanged()`.
 - [ ] **Resize clamp.** The drawn-edge resize path does not clamp the drawn
       box to the usable edge, unlike the move path. Decide whether that is
       intended.
