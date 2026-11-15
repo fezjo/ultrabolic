@@ -223,9 +223,21 @@ namespace ultrabolic {
             std::erase(g_suppressed, window.get());
         }
 
+        // A client-reported size is a double; converting a huge or infinite
+        // value with a plain cast is undefined and yields INT_MIN, which then
+        // corrupts the card and every window restored from its slot.
+        int boundedDimension(double value, double limit) {
+            if (!std::isfinite(value))
+                return 1;
+            return static_cast<int>(std::clamp(value, 1.0, limit));
+        }
+
         void pinWidget(PHLWINDOW widget, PHLMONITOR monitor, bool atRight, int centreY, int width, int height) {
             if (!widget || !monitor)
                 return;
+
+            width  = std::clamp(width, 1, std::max(1, static_cast<int>(monitor->m_size.x)));
+            height = std::clamp(height, 1, std::max(1, static_cast<int>(monitor->m_size.y)));
 
             // Widgets render at 1:1 (see visualScale()), so the real box is the
             // drawn box. Pin the outer edge directly instead of solving a field
@@ -851,17 +863,20 @@ namespace ultrabolic {
                     const auto AGE = std::chrono::steady_clock::now() - slot.createdAt;
                     int targetW = slot.baseWidth;
                     int targetH = slot.baseHeight;
+                    const auto WIDGET_MONITOR = WIDGET->m_monitor.lock();
+                    const double LIMIT_W = WIDGET_MONITOR ? WIDGET_MONITOR->m_size.x : 4096.0;
+                    const double LIMIT_H = WIDGET_MONITOR ? WIDGET_MONITOR->m_size.y : 4096.0;
                     if (AGE > std::chrono::milliseconds(300)) {
                         if (const auto MIN = WIDGET->minSize()) {
-                            targetW = std::max(targetW, static_cast<int>(std::ceil(MIN->x)));
-                            targetH = std::max(targetH, static_cast<int>(std::ceil(MIN->y)));
+                            targetW = std::max(targetW, boundedDimension(std::ceil(MIN->x), LIMIT_W));
+                            targetH = std::max(targetH, boundedDimension(std::ceil(MIN->y), LIMIT_H));
                         }
                     }
                     if (const auto MAX = WIDGET->maxSize()) {
                         if (MAX->x > 0)
-                            targetW = std::min(targetW, static_cast<int>(std::floor(MAX->x)));
+                            targetW = std::min(targetW, boundedDimension(std::floor(MAX->x), LIMIT_W));
                         if (MAX->y > 0)
-                            targetH = std::min(targetH, static_cast<int>(std::floor(MAX->y)));
+                            targetH = std::min(targetH, boundedDimension(std::floor(MAX->y), LIMIT_H));
                     }
                     // Compare against the box pinWidget writes for an ungrouped
                     // card. Comparing the content size with a wide tolerance

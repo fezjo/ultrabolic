@@ -477,6 +477,12 @@ below are open.
       drawn edge follows the pointer; the fit cap already keeps the drawn box
       inside the usable edge, and clamping the real box would only add a dead
       zone where the pointer moves and the edge does not.
+- [x] **Client size constraints cannot overflow a widget pin.** A client's
+      min/max size is a double; a huge or infinite maximum cast to `int`
+      produced `INT_MIN`, which pinned the card at `y ≈ +2^30` and later
+      centred restored windows at `≈ -2^30`. Constraints are bounded by the
+      monitor before conversion, and `pinWidget()` clamps width and height as
+      a final guard.
 
 ### Remaining refactor candidates
 
