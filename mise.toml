@@ -170,7 +170,7 @@ run = "python3 ports/hyprland/tests/run.py"
 [tasks."hypr:bench"]
 description = "Benchmark compositor CPU/frame pacing in the nested Hyprland"
 depends = ["hypr:build", "client:build"]
-run = "python3 ports/hyprland/tests/bench.py"
+run = "python3 ports/hyprland/tests/bench.py --no-build"
 
 [tasks."test:live:monitor"]
 description = "Rotation and fractional-scale subset (transforms 1/2/3, scale 1.6)"
@@ -179,9 +179,9 @@ run = """
 set -e
 for setup in "--transform 1" "--transform 2" "--transform 3" "--scale 1.6" "--transform 1 --scale 1.6" "--transform 3 --scale 1.6"; do
   echo "== monitor $setup"
-  python3 ports/hyprland/tests/run.py $setup --filter scale
-  python3 ports/hyprland/tests/run.py $setup --filter grid-orientation
-  python3 ports/hyprland/tests/run.py $setup --filter pointer
+  python3 ports/hyprland/tests/run.py $setup --filter scale --no-build
+  python3 ports/hyprland/tests/run.py $setup --filter grid-orientation --no-build
+  python3 ports/hyprland/tests/run.py $setup --filter pointer --no-build
 done
 """
 
