@@ -20,6 +20,15 @@ namespace ultrabolic::math {
         double left = 0, center = 0, right = 0;
     };
 
+    // Usable horizontal bounds in monitor-local logical pixels. A side is
+    // clamped only when it has a non-zero stash band.
+    struct SUsableEdges {
+        double left       = 0;
+        double right      = 0;
+        bool   clampLeft  = false;
+        bool   clampRight = false;
+    };
+
     inline double exponent(double u) {
         return 4.0 * u * u - 5.0 * u * u * u + 2.0 * u * u * u * u;
     }
@@ -68,15 +77,14 @@ namespace ultrabolic::math {
     //
     // `centreX`, `usableLeft` and `usableRight` are in the same (monitor-local)
     // coordinate space as `scaleAt`.
-    inline double effectiveScaleAt(const SShape& shape, double centreX, double width, double fieldWidth = 0, double usableLeft = 0, double usableRight = 0,
-                                   bool clampLeft = false, bool clampRight = false) {
+    inline double effectiveScaleAt(const SShape& shape, double centreX, double width, double fieldWidth = 0, const SUsableEdges& edges = {}) {
         double s = scaleAt(shape, centreX, width);
 
         if (fieldWidth > 0.5) {
-            if (clampLeft)
-                s = std::min(s, 2.0 * (centreX - usableLeft) / fieldWidth);
-            if (clampRight)
-                s = std::min(s, 2.0 * (usableRight - centreX) / fieldWidth);
+            if (edges.clampLeft)
+                s = std::min(s, 2.0 * (centreX - edges.left) / fieldWidth);
+            if (edges.clampRight)
+                s = std::min(s, 2.0 * (edges.right - centreX) / fieldWidth);
         }
 
         return std::clamp(s, minScale(shape, width), 1.0);
@@ -87,8 +95,8 @@ namespace ultrabolic::math {
     // map can fold, so scan for roots and bisect; return the root nearest
     // `previous`. Pass a non-zero fieldWidth and usable edges to include the
     // outer-edge fit cap (the sidebar/pinned behaviour).
-    inline double solveDragScale(const SShape& shape, double anchorLocalX, double a, double width, double previous, double fieldWidth = 0, double usableLeft = 0,
-                                 double usableRight = 0, bool clampLeft = false, bool clampRight = false) {
+    inline double solveDragScale(const SShape& shape, double anchorLocalX, double a, double width, double previous, double fieldWidth = 0,
+                                 const SUsableEdges& edges = {}) {
         const double edge = std::clamp(shape.edge, 0.02, 1.0);
         const double low  = std::min(1.0, edge);
         const double high = std::max(1.0, edge);
@@ -96,7 +104,7 @@ namespace ultrabolic::math {
             return 1.0;
 
         const auto error = [&](double s) {
-            return effectiveScaleAt(shape, anchorLocalX + a * s, width, fieldWidth, usableLeft, usableRight, clampLeft, clampRight) - s;
+            return effectiveScaleAt(shape, anchorLocalX + a * s, width, fieldWidth, edges) - s;
         };
 
         const double start = std::clamp(previous, low, high);

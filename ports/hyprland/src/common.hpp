@@ -23,6 +23,7 @@ namespace ultrabolic {
 
     using SShape = math::SShape;
     using SBands = math::SBands;
+    using SUsableEdges = math::SUsableEdges;
 
     struct SWidgetRule {
         std::string appId;
@@ -72,13 +73,6 @@ namespace ultrabolic {
     // Usable horizontal edges for a monitor (monitor-local logical pixels).
     // Composes static/user reservations and layer-shell exclusive zones, minus
     // the plugin's own tiled_scope stash bands.
-    struct SUsableEdges {
-        double left      = 0;
-        double right     = 0;
-        bool   clampLeft = false;
-        bool   clampRight = false;
-    };
-
     SUsableEdges horizontalUsable(PHLMONITOR monitor);
 
     // Drawn scale of a window, including a transient drag override and the

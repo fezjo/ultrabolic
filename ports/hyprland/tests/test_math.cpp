@@ -101,11 +101,11 @@ namespace {
         const SShape rightQuarter{0.0, 0.75, 0.25, 0.25};
 
         // Without a cap the effective scale is exactly the field scale.
-        checkNear(effectiveScaleAt(rightOnly, 1700.0, MONITOR, 0.0, 0.0, MONITOR, false, false), scaleAt(rightOnly, 1700.0, MONITOR), 1e-12,
+        checkNear(effectiveScaleAt(rightOnly, 1700.0, MONITOR, 0.0), scaleAt(rightOnly, 1700.0, MONITOR), 1e-12,
                   "no cap matches field");
 
         // A narrow window is below the fit cap and keeps the field scale.
-        const double NARROW = effectiveScaleAt(leftQuarter, 200.0, MONITOR, 500.0, 34.0, MONITOR, true, false);
+        const double NARROW = effectiveScaleAt(leftQuarter, 200.0, MONITOR, 500.0, {.left = 34.0, .right = MONITOR, .clampLeft = true});
         checkNear(NARROW, scaleAt(leftQuarter, 200.0, MONITOR), 1e-9, "narrow uses field scale");
         check(NARROW < 1.0, "narrow is in the stash", NARROW, 1.0);
 
@@ -113,16 +113,16 @@ namespace {
         // edge while it shrinks, instead of settling at 1:1.
         const double WIDE_LEFT_CENTRES[] = {200.0, 300.0, 480.0};
         for (const double centre : WIDE_LEFT_CENTRES) {
-            const double s = effectiveScaleAt(leftQuarter, centre, MONITOR, 1008.0, 34.0, MONITOR, true, false);
+            const double s = effectiveScaleAt(leftQuarter, centre, MONITOR, 1008.0, {.left = 34.0, .right = MONITOR, .clampLeft = true});
             checkNear(centre - 1008.0 * s / 2.0, 34.0, 0.05, "wide left pinned");
             check(s < 1.0, "wide left scaled", s, 1.0);
         }
-        checkNear(effectiveScaleAt(leftQuarter, 700.0, MONITOR, 1008.0, 34.0, MONITOR, true, false), 1.0, 1e-12, "focus band uncapped");
+        checkNear(effectiveScaleAt(leftQuarter, 700.0, MONITOR, 1008.0, {.left = 34.0, .right = MONITOR, .clampLeft = true}), 1.0, 1e-12, "focus band uncapped");
 
         // Right mirror.
         const double WIDE_RIGHT_CENTRES[] = {1720.0, 1600.0};
         for (const double centre : WIDE_RIGHT_CENTRES) {
-            const double s = effectiveScaleAt(rightQuarter, centre, MONITOR, 1008.0, MONITOR, MONITOR - 34.0, false, true);
+            const double s = effectiveScaleAt(rightQuarter, centre, MONITOR, 1008.0, {.right = MONITOR - 34.0, .clampRight = true});
             checkNear(centre + 1008.0 * s / 2.0, MONITOR - 34.0, 0.05, "wide right pinned");
             check(s < 1.0, "wide right scaled", s, 1.0);
         }
@@ -132,9 +132,9 @@ namespace {
         // single-root and would pass even if the cap were ignored.
         const double anchor = 200.0;
         const double a      = 100.0;
-        const double s      = solveDragScale(leftQuarter, anchor, a, MONITOR, 0.5, 1008.0, 34.0, MONITOR, true, false);
+        const double s      = solveDragScale(leftQuarter, anchor, a, MONITOR, 0.5, 1008.0, {.left = 34.0, .right = MONITOR, .clampLeft = true});
         const double centre = anchor + a * s;
-        checkNear(effectiveScaleAt(leftQuarter, centre, MONITOR, 1008.0, 34.0, MONITOR, true, false), s, 1e-4, "capped drag equilibrium");
+        checkNear(effectiveScaleAt(leftQuarter, centre, MONITOR, 1008.0, {.left = 34.0, .right = MONITOR, .clampLeft = true}), s, 1e-4, "capped drag equilibrium");
         check(scaleAt(leftQuarter, centre, MONITOR) > s + 1e-3, "capped drag uses the fit cap", scaleAt(leftQuarter, centre, MONITOR), s);
     }
 

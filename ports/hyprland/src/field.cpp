@@ -82,8 +82,7 @@ namespace ultrabolic {
 
         const CBox BOX = windowFieldBox(window);
         const auto EDGES = horizontalUsable(MONITOR);
-        return math::effectiveScaleAt(g_cfg.shape, BOX.middle().x - MONITOR->m_position.x, MONITOR->m_size.x, BOX.w, EDGES.left, EDGES.right,
-                                      EDGES.clampLeft, EDGES.clampRight);
+        return math::effectiveScaleAt(g_cfg.shape, BOX.middle().x - MONITOR->m_position.x, MONITOR->m_size.x, BOX.w, EDGES);
     }
 
     CBox windowDrawnBox(PHLWINDOW window) {

@@ -526,8 +526,7 @@ namespace ultrabolic {
         // using it would make the cursor slide off the grabbed pixel as the
         // window scales.
         double solveFieldScale(double anchorX, double a, PHLMONITOR monitor, double previous, double fieldWidth, const SUsableEdges& edges) {
-            return math::solveDragScale(g_cfg.shape, anchorX - monitor->m_position.x, a, monitor->m_size.x, previous, fieldWidth, edges.left, edges.right,
-                                        edges.clampLeft, edges.clampRight);
+            return math::solveDragScale(g_cfg.shape, anchorX - monitor->m_position.x, a, monitor->m_size.x, previous, fieldWidth, edges);
         }
 
         void storeDragHotspot(PHLWINDOW window) {
@@ -779,7 +778,7 @@ namespace ultrabolic {
                 const Vector2D fieldTopLeft = clamped - fieldOffset;
                 const Vector2D centre       = fieldTopLeft + extent / 2.0;
                 const double   finalScale =
-                    math::effectiveScaleAt(g_cfg.shape, centre.x - MONITOR->m_position.x, MONITOR->m_size.x, extent.x, EDGES.left, EDGES.right, EDGES.clampLeft, EDGES.clampRight);
+                    math::effectiveScaleAt(g_cfg.shape, centre.x - MONITOR->m_position.x, MONITOR->m_size.x, extent.x, EDGES);
                 if (std::abs(finalScale - visualScale(WINDOW)) > 1e-4)
                     setWindowScaleOverride(WINDOW, finalScale);
                 DRAG.scale = visualScale(WINDOW);
