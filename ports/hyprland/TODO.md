@@ -445,6 +445,10 @@ below are open.
 - [x] **One supervisor driver.** The animation-tick listener is gone. Hyprland
       emits `tick` only while animations run, so the 100 ms supervisor timer
       and the dwell one-shot are the real drivers; a third path was dead.
+- [x] **Config restores do not steal focus.** `restoreSlot()` only raises and
+      focuses when the user caused the restore (dragging a card out); rule
+      removal and `ultrabolic off` now leave focus alone. `widget-focus`
+      covers it.
 
 ### Remaining refactor candidates
 
@@ -463,6 +467,4 @@ below are open.
 - [ ] **Resize clamp.** The drawn-edge resize path does not clamp the drawn
       box to the usable edge, unlike the move path. Decide whether that is
       intended.
-- [ ] **Widget restore focus.** `restoreSlot` always raises and focuses the
-      original; removing a rule on config reload steals focus.
 

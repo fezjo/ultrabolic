@@ -2063,6 +2063,65 @@ class LiveTests:
         expect_close(marker_w, expected, 2.5, "marker width")
         expect_close(marker_h, expected, 2.5, "marker height (content must not stretch)")
 
+    def test_widget_rule_removal_keeps_focus(self):
+        self.ensure_client()
+        address = self.client["address"]
+        logical_w, logical_h = self.session.logical_size()
+        if logical_w < 1000:
+            raise SkipTest("needs room for the widget stash")
+        self.session.pointer("release 272")
+        self.session.ultrabolic("on")
+        self.session.place(address, 200, 200, 900, 400)
+        self.settle()
+
+        other = self.session.launch_client(
+            200, 150, app_id="ultrabolic-focus-other", title="ultrabolic-focus-other", log_name="focus-other"
+        )
+        config = self.session.runtime.parent / "ultrabolic.toml"
+        widget_command = f"{CLIENT} --width 220 --height 140 --app-id ultrabolic-widget --title ultrabolic-widget"
+        config.write_text(
+            "[widgets]\n"
+            "enabled = true\n"
+            "edge_threshold = 32\n"
+            "detach_fraction = 0.05\n"
+            "push_fraction = 0.01\n"
+            "dwell_ms = 150\n"
+            "\n"
+            "[[widgets.rules]]\n"
+            'match_app_id = "ultrabolic-test"\n'
+            f'widget = "{widget_command}"\n'
+            "width = 220\n"
+            "height = 140\n"
+        )
+        try:
+            self.session.ultrabolic("reload")
+            self.settle(0.5)
+            self._drag_to_x(address, logical_w - 1, hold=0.8)
+
+            def widget_gone():
+                return not any(client.get("class") == "ultrabolic-widget" for client in self.session.clients())
+
+            wait_until(lambda: not widget_gone(), timeout=8, what="widget window")
+            assert self.window(address).get("hidden") is True, "the original was not hidden"
+
+            self.session.dispatch(f'hl.dsp.focus({{window="address:{other["address"]}"}})')
+            self.settle(0.3)
+            assert (self.session.hyprctl("activewindow") or {}).get("address") == other["address"], "could not focus the other window"
+
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+
+            wait_until(widget_gone, timeout=8, what="widget to close after the rule is removed")
+            wait_until(lambda: self.window(address).get("hidden") is False, timeout=4, what="original to be restored")
+            assert (self.session.hyprctl("activewindow") or {}).get("address") == other["address"], (
+                "removing the rule stole focus"
+            )
+        finally:
+            config.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            self.session.close_client(other)
+            self._restore_client(address)
+
     def test_drag_vertical_clip_keeps_uniform_scale(self):
         """Field content must keep a uniform scale wherever the window is.
 
@@ -2272,6 +2331,7 @@ def main():
             ("drag-highlight", tests.test_drag_row_highlight),
             ("tiled-drag", tests.test_tiled_drag_keeps_geometry),
             ("widget-switch", tests.test_widget_switch),
+            ("widget-focus", tests.test_widget_rule_removal_keeps_focus),
             ("drag-clip", tests.test_drag_vertical_clip_keeps_uniform_scale),
             ("layer-edge", tests.test_tiled_scope_keeps_layers_at_the_edge),
             ("clamp-reserved", tests.test_clamp_stops_at_reserved_edge),

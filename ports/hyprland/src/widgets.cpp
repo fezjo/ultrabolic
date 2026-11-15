@@ -242,7 +242,9 @@ namespace ultrabolic {
             TARGET->warpPositionSize();
         }
 
-        void restoreSlot(SSlot& slot) {
+        // `activate` raises and focuses the restored original. Restores caused
+        // by a config reload or a global disable must not steal focus.
+        void restoreSlot(SSlot& slot, bool activate) {
             const auto ORIGINAL = slot.original.lock();
             const auto WIDGET   = slot.widget.lock();
 
@@ -263,7 +265,7 @@ namespace ultrabolic {
                     }
                 }
                 ORIGINAL->setHidden(false);
-                if (!g_unloading) {
+                if (!g_unloading && activate) {
                     Desktop::windowState()->raise(ORIGINAL);
                     if (Desktop::focusState())
                         Desktop::focusState()->fullWindowFocus(ORIGINAL, Desktop::FOCUS_REASON_NEW_WINDOW);
@@ -602,14 +604,14 @@ namespace ultrabolic {
             for (auto it = g_slots.begin(); it != g_slots.end();) {
                 const auto ORIGINAL = it->original.lock();
                 if (!ORIGINAL || !ORIGINAL->mapped()) {
-                    restoreSlot(*it);
+                    restoreSlot(*it, false);
                     it = g_slots.erase(it);
                     continue;
                 }
 
                 const SWidgetRule* RULE = matchRule(ORIGINAL);
                 if (!RULE || RULE->command != it->command) {
-                    restoreSlot(*it);
+                    restoreSlot(*it, false);
                     it = g_slots.erase(it);
                     continue;
                 }
@@ -723,7 +725,7 @@ namespace ultrabolic {
             if (!slot)
                 return;
             if (widgetUnstashed(WINDOW, MONITOR)) {
-                restoreSlot(*slot);
+                restoreSlot(*slot, true);
                 std::erase_if(g_slots, [slot](const SSlot& entry) { return &entry == slot; });
                 if (g_pHyprRenderer)
                     g_pHyprRenderer->damageWindow(WINDOW);
@@ -907,7 +909,7 @@ namespace ultrabolic {
         stopSuperviseTimer();
         resetDwell();
         for (SSlot& slot : g_slots)
-            restoreSlot(slot);
+            restoreSlot(slot, false);
         g_slots.clear();
         g_pending.reset();
         g_restoreFocus = {};
