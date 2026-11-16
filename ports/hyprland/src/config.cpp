@@ -1,11 +1,13 @@
 #include "common.hpp"
 
 #include <hyprland/src/config/ConfigManager.hpp>
+#include <hyprland/src/config/values/types/BoolValue.hpp>
 #include <hyprland/src/config/values/types/ColorValue.hpp>
 #include <hyprland/src/config/values/types/FloatValue.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <typeinfo>
@@ -55,6 +57,12 @@ namespace ultrabolic {
 
         void addColor(HANDLE handle, const char* name, const char* description, int64_t def) {
             auto value = Hyprutils::Memory::makeShared<Config::Values::CColorValue>(name, description, def);
+            if (!HyprlandAPI::addConfigValueV2(handle, value))
+                dbg(std::format("config: failed to register {}", name));
+        }
+
+        void addBool(HANDLE handle, const char* name, const char* description, bool def) {
+            auto value = Hyprutils::Memory::makeShared<Config::Values::CBoolValue>(name, description, def);
             if (!HyprlandAPI::addConfigValueV2(handle, value))
                 dbg(std::format("config: failed to register {}", name));
         }
@@ -187,7 +195,7 @@ namespace ultrabolic {
         for (const auto& key : COLOR_KEYS)
             addColor(handle, key.name, key.description, key.def);
         for (const auto& key : BOOL_KEYS)
-            addInt(handle, key.name, key.description, key.def ? 1 : 0, 0, 1);
+            addBool(handle, key.name, key.description, key.def);
 
         g_registered = true;
         refreshConfig();
@@ -225,8 +233,8 @@ namespace ultrabolic {
             }
         }
         for (const auto& key : BOOL_KEYS) {
-            if (const auto V = readNative<int64_t>(key.name)) {
-                next.*key.field = *V != 0;
+            if (const auto V = readNative<bool>(key.name)) {
+                next.*key.field = *V;
                 nativeSet();
             }
         }
@@ -239,7 +247,9 @@ namespace ultrabolic {
     void normaliseConfig(SConfig& config) {
         for (const auto& key : FLOAT_KEYS) {
             double& value = key.field(config);
-            value         = std::max(value, static_cast<double>(key.min));
+            if (!std::isfinite(value))
+                value = static_cast<double>(key.def);
+            value = std::max(value, static_cast<double>(key.min));
             if (key.clampMax)
                 value = std::min(value, static_cast<double>(key.max));
         }

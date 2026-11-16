@@ -62,9 +62,8 @@ namespace ultrabolic::math {
         return 1.0;
     }
 
-    inline double minScale(const SShape& shape, double width) {
-        const SBands B = bands(shape, width);
-        if (B.left <= 0 && B.right <= 0)
+    inline double minScale(const SShape& shape) {
+        if (shape.left <= 0 && shape.right <= 0)
             return 1.0;
         return std::min(1.0, std::clamp(shape.edge, 0.02, 1.0));
     }
@@ -87,7 +86,7 @@ namespace ultrabolic::math {
                 s = std::min(s, 2.0 * (edges.right - centreX) / fieldWidth);
         }
 
-        return std::clamp(s, minScale(shape, width), 1.0);
+        return std::clamp(s, minScale(shape), 1.0);
     }
 
     // Exact equilibrium for a drag whose drawn hotspot is `a` box-units from

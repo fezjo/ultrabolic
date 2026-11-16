@@ -176,8 +176,9 @@ namespace ultrabolic {
             if (!canvas.cr)
                 return nullptr;
 
-            const double deviceScale = static_cast<double>(canvas.px) / width;
-            cairo_set_line_width(canvas.cr, g_cfg.gridThickness / deviceScale);
+            const double deviceScaleX = static_cast<double>(canvas.px) / width;
+            const double deviceScaleY = static_cast<double>(canvas.py) / height;
+            cairo_set_line_width(canvas.cr, g_cfg.gridThickness / deviceScaleX);
             setSource(canvas.cr, g_cfg.gridColor, g_cfg.gridAlpha);
 
             buildVLines(width);
@@ -187,9 +188,9 @@ namespace ultrabolic {
             }
             cairo_stroke(canvas.cr);
 
-            const int maxK = std::ceil((height / 2.0) / (CELL * std::max(minScale(width), 1e-3)));
+            const int maxK = std::ceil((height / 2.0) / (CELL * minScale()));
             for (int k = -maxK; k <= maxK; k++)
-                strokeRow(canvas.cr, mon, k, g_cfg.gridColor, g_cfg.gridAlpha, g_cfg.gridThickness / deviceScale);
+                strokeRow(canvas.cr, mon, k, g_cfg.gridColor, g_cfg.gridAlpha, g_cfg.gridThickness / deviceScaleY);
 
             const int px = canvas.px, py = canvas.py;
             SP<Render::ITexture> texture = finishCanvas(canvas);
@@ -228,10 +229,10 @@ namespace ultrabolic {
             if (!canvas.cr)
                 return nullptr;
 
-            const double deviceScale = static_cast<double>(canvas.px) / band.w;
+            const double deviceScaleY = static_cast<double>(canvas.py) / band.h;
             cairo_translate(canvas.cr, -band.x, -band.y);
             for (int k = kc - span; k <= kc + span; k++)
-                strokeRow(canvas.cr, mon, k, g_cfg.highlightColor, g_cfg.highlightAlpha, g_cfg.highlightThickness / deviceScale);
+                strokeRow(canvas.cr, mon, k, g_cfg.highlightColor, g_cfg.highlightAlpha, g_cfg.highlightThickness / deviceScaleY);
 
             return finishCanvas(canvas);
         }
@@ -239,7 +240,7 @@ namespace ultrabolic {
         // The highlighted rows lie in a rectangle in (k, s) space; y is linear
         // in both, so its extremes are at the corners.
         CBox highlightBand(PHLMONITOR mon, int kc, int span) {
-            const double sMin      = minScale(mon->m_size.x);
+            const double sMin      = minScale();
             const double sMax      = 1.0;
             const double minK      = kc - span;
             const double maxK      = kc + span;
@@ -294,12 +295,14 @@ namespace ultrabolic {
             SRowHighlight out;
             out.active = true;
             out.kc     = std::round((CY - mon->m_size.y / 2.0) / (CELL * S));
-            out.span   = std::max(0, static_cast<int>(std::round(FIELD.h / (2.0 * CELL))));
+            out.span   = std::max(0, static_cast<int>(std::round(FIELD.h * visualScale(dragged) / (2.0 * CELL * S))));
             out.band   = highlightBand(mon, out.kc, out.span);
             return out;
         }
 
         void damageBand(PHLMONITOR mon, const CBox& localBox) {
+            if (!g_pHyprRenderer || !mon)
+                return;
             g_pHyprRenderer->damageBox(localBox.copy().translate(mon->m_position));
         }
 

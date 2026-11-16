@@ -28,6 +28,7 @@ namespace ultrabolic {
             int                            priority() const override;
             bool                           active() const override;
             CBox                           transformedExtents(const CBox& currentBox) const override;
+            CBox                           transformBoxForDamage(const CBox& currentBox) const override;
             CBox                           sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const override;
 
             void                           setSuppressed(bool suppressed) {
@@ -51,9 +52,9 @@ namespace ultrabolic {
 
             // The source canvas covers `inputBox` plus one device pixel of
             // padding. Hyprland hands the transformer only the slice of the
-            // window that the monitor shows; the destination must therefore be
-            // `outputBox` (that slice in drawn coordinates), not the full drawn
-            // box. Stretching the slice over the full box made content grow
+            // window that the monitor shows; the destination is that slice in
+            // drawn coordinates, not the padded canvas or the full drawn box.
+            // Stretching the slice over the full box made content grow
             // vertically as a window was dragged past the top/bottom edge.
             const CBox outputCanvas = Render::pixelBoxForLogical(context.outputBox.copy().expand(padding), deviceScale);
             if (outputCanvas.empty())
@@ -151,6 +152,26 @@ namespace ultrabolic {
             return scaledFieldBox(field, S);
         }
 
+        // The base implementation returns transformedExtents(), which drops the
+        // popup-tree extents from the full damage box. Popups do not damage
+        // themselves when the window moves, so keep their region in the damage
+        // union or an open menu ghosts at its old position.
+        CBox CFieldTransformer::transformBoxForDamage(const CBox& currentBox) const {
+            const CBox OUT = transformedExtents(currentBox);
+            const auto W   = m_window.lock();
+            if (!W || W->popupTreeSize() == 0)
+                return OUT;
+
+            // currentBox includes the popup tree, which does not damage itself
+            // when the window moves. Include it or an open menu ghosts at its
+            // old position. Only windows with popups pay for the larger box.
+            const double X1 = std::min(OUT.x, currentBox.x);
+            const double Y1 = std::min(OUT.y, currentBox.y);
+            const double X2 = std::max(OUT.x + OUT.w, currentBox.x + currentBox.w);
+            const double Y2 = std::max(OUT.y + OUT.h, currentBox.y + currentBox.h);
+            return CBox{X1, Y1, X2 - X1, Y2 - Y1};
+        }
+
         // The source canvas must contain only the field box, not the popup
         // extents: the transform maps that canvas onto the scaled field box.
         // Map the requested visible output back through the same centre-anchored
@@ -246,7 +267,7 @@ namespace ultrabolic {
             }
 
             CFieldTransformer* field = nullptr;
-            if (window && g_enabled && fieldCandidate(window)) {
+            if (window && g_enabled && fieldCandidate(window) && visualScale(window) < 0.999) {
                 const auto& TRANSFORMERS = window->effects().transformers();
                 field                    = TRANSFORMERS->get<CFieldTransformer>();
                 if (!field)
@@ -326,7 +347,6 @@ namespace ultrabolic {
             if (TRANSFORMERS->get<CFieldTransformer>())
                 TRANSFORMERS->removeInactive();
         }
-        clearWindowScaleOverrides();
     }
 
 }

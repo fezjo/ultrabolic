@@ -43,6 +43,7 @@ namespace ultrabolic {
             int          baseHeight  = kDefaultHeight;
             std::string  command;
             std::chrono::steady_clock::time_point createdAt{};
+            bool         focused = false;
         };
 
         struct SPending {
@@ -62,6 +63,33 @@ namespace ultrabolic {
         PHLWINDOWREF             g_restoreFocus;
         uint64_t                 g_tokenCounter = 0;
 
+        struct SAbandonedToken {
+            std::string                           token;
+            std::chrono::steady_clock::time_point until;
+        };
+        std::vector<SAbandonedToken> g_abandoned;
+
+        void abandonPending() {
+            if (!g_pending)
+                return;
+            g_abandoned.push_back({g_pending->token, std::chrono::steady_clock::now() + std::chrono::seconds(10)});
+            g_pending.reset();
+        }
+
+        void pruneAbandoned() {
+            const auto NOW = std::chrono::steady_clock::now();
+            std::erase_if(g_abandoned, [NOW](const SAbandonedToken& entry) { return entry.until <= NOW; });
+        }
+
+        bool takeAbandoned(const std::string& token) {
+            pruneAbandoned();
+            const auto IT = std::ranges::find(g_abandoned, token, &SAbandonedToken::token);
+            if (IT == g_abandoned.end())
+                return false;
+            g_abandoned.erase(IT);
+            return true;
+        }
+
         struct SDwell {
             PHLWINDOWREF                          window;
             bool                                  active = false;
@@ -79,15 +107,6 @@ namespace ultrabolic {
         // Hyprland's timer list. If the plugin is unloaded before that list is
         // nudged, destroying the timer calls into unmapped plugin code and
         // takes Hyprland down. Always hand the timer back explicitly.
-        void stopTimer(SP<CEventLoopTimer>& timer) {
-            if (!timer)
-                return;
-            timer->cancel();
-            if (g_pEventLoopManager)
-                g_pEventLoopManager->removeTimer(timer);
-            timer.reset();
-        }
-
         void stopSuperviseTimer() {
             stopTimer(g_superviseTimer);
         }
@@ -115,7 +134,7 @@ namespace ultrabolic {
                     if (g_unloading)
                         return;
                     widgetsTick();
-                    if (g_superviseTimer && (!g_slots.empty() || g_pending))
+                    if (g_superviseTimer && (!g_slots.empty() || g_pending || !g_abandoned.empty()))
                         self->updateTimeout(std::chrono::milliseconds(100));
                 },
                 nullptr);
@@ -182,7 +201,7 @@ namespace ultrabolic {
             if (!window || !monitor)
                 return false;
 
-            const CBox DRAWN = windowDrawnBox(window);
+            const CBox DRAWN = windowDrawnBoxAtGoal(window, visualScale(window));
             const SUsableEdges EDGES = horizontalUsable(monitor);
             const double LOCAL_LEFT = DRAWN.x - monitor->m_position.x;
             const double LOCAL_RIGHT = DRAWN.x + DRAWN.w - monitor->m_position.x;
@@ -237,8 +256,17 @@ namespace ultrabolic {
             if (FIELD.w <= 0 || FIELD.h <= 0)
                 return;
             if (const auto TARGET = original->layoutTarget()) {
+                const CBox CONTENT = original->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                if (CONTENT.w <= 0 || CONTENT.h <= 0)
+                    return;
+
+                const double TLX = FIELD.x - CONTENT.x;
+                const double TLY = FIELD.y - CONTENT.y;
+                const double BRX = (FIELD.x + FIELD.w) - (CONTENT.x + CONTENT.w);
+                const double BRY = (FIELD.y + FIELD.h) - (CONTENT.y + CONTENT.h);
                 const Vector2D CENTRE = cardBox.middle();
-                TARGET->setPositionGlobal(CBox{CENTRE.x - FIELD.w / 2.0, CENTRE.y - FIELD.h / 2.0, FIELD.w, FIELD.h});
+                TARGET->setPositionGlobal(CBox{CENTRE.x - FIELD.w / 2.0 + TLX, CENTRE.y - FIELD.h / 2.0 + TLY, FIELD.w - TLX - BRX,
+                                               FIELD.h - TLY - BRY});
                 TARGET->warpPositionSize();
             }
         }
@@ -257,7 +285,12 @@ namespace ultrabolic {
             if (!TARGET)
                 return;
 
-            TARGET->setPositionGlobal(CBox{X, static_cast<double>(centreY - height / 2), static_cast<double>(width), static_cast<double>(height)});
+            const double MIN_CENTRE = monitor->m_position.y + height / 2.0;
+            const double MAX_CENTRE = monitor->m_position.y + monitor->m_size.y - height / 2.0;
+            const double CENTRE     = MAX_CENTRE < MIN_CENTRE ? (MIN_CENTRE + MAX_CENTRE) / 2.0
+                                                              : std::clamp(static_cast<double>(centreY), MIN_CENTRE, MAX_CENTRE);
+
+            TARGET->setPositionGlobal(CBox{X, CENTRE - height / 2.0, static_cast<double>(width), static_cast<double>(height)});
             TARGET->warpPositionSize();
         }
 
@@ -361,7 +394,7 @@ namespace ultrabolic {
             if (!RULE)
                 return false;
 
-            const CBox DRAWN = windowDrawnBox(window);
+            const CBox DRAWN = windowDrawnBoxAtGoal(window, visualScale(window));
             dbg(std::format("widget: switch app={} drawn={}x{}+{}+{} scale={:.3f} edge={}", window->metadata().appID(), DRAWN.w, DRAWN.h,
                             DRAWN.x, DRAWN.y, visualScale(window), atRight ? "right" : "left"));
             beginLaunch(window, *RULE, atRight, static_cast<int>(std::lround(DRAWN.middle().y)));
@@ -372,10 +405,7 @@ namespace ultrabolic {
             if (g_unloading)
                 return;
 
-            const auto RESET = [&] {
-                if (!g_dwell.active || g_dwell.window.lock() == window)
-                    resetDwell();
-            };
+            const auto RESET = [&] { resetDwell(); };
 
             if (!window || !monitor || !g_enabled || !g_cfg.widgetEnabled || g_cfg.widgetRules.empty()) {
                 RESET();
@@ -400,7 +430,7 @@ namespace ultrabolic {
             const bool AT_RIGHT = atRight;
             // The fit cap pins the drawn outer edge to the usable edge, so the
             // smallest reachable scale at the stash edge is the global minimum.
-            const double MIN_SCALE = minScale(monitor->m_size.x);
+            const double MIN_SCALE = minScale();
             const double PUSH = AT_RIGHT ? pushX : -pushX;
             const double REQUIRED_PUSH = std::max(1.0, monitor->m_size.x * g_cfg.widgetPushFraction);
 
@@ -484,7 +514,7 @@ namespace ultrabolic {
             }
 
             if (MONITOR)
-                pinWidget(widget, MONITOR, pending.atRight, pending.centreY, pending.width, pending.height);
+                pinWidget(widget, MONITOR, atRight, pending.centreY, pending.width, pending.height);
             else if (const auto TARGET = widget->layoutTarget()) {
                 TARGET->setPositionGlobal(CBox{0, 0, static_cast<double>(pending.width), static_cast<double>(pending.height)});
                 TARGET->warpPositionSize();
@@ -492,6 +522,18 @@ namespace ultrabolic {
 
             clearWindowScaleOverride(ORIGINAL);
             ORIGINAL->setHidden(true);
+
+            // The source window is gone from the gesture. End the drag before
+            // focusing the card: dragEnd() re-focuses its target, which is the
+            // hidden original. Handing the active move over to the widget made
+            // the first post-map motion jitter the card inward and immediately
+            // swap it back.
+            if (dragSession().kind == EDragKind::Move && dragSession().window.lock() == ORIGINAL) {
+                dragSession().reset();
+                if (g_layoutManager && g_layoutManager->dragController())
+                    g_layoutManager->dragController()->dragEnd();
+            }
+
             Desktop::windowState()->raise(widget);
             if (Desktop::focusState())
                 Desktop::focusState()->fullWindowFocus(widget, Desktop::FOCUS_REASON_NEW_WINDOW);
@@ -501,24 +543,14 @@ namespace ultrabolic {
                                     .widget        = widget,
                                     .originalRaw   = ORIGINAL.get(),
                                     .widgetRaw     = widget.get(),
-                                    .atRight       = pending.atRight,
+                                    .atRight       = atRight,
                                     .baseWidth     = pending.width,
                                     .baseHeight    = pending.height,
                                     .command       = pending.command,
-                                    .createdAt     = std::chrono::steady_clock::now()});
+                                    .createdAt     = std::chrono::steady_clock::now(),
+                                    .focused       = true});
 
-            // The source window is gone from the gesture. End the drag instead
-            // of handing it to the widget: widgets are pinned, and a fresh
-            // press on the card is what starts the reverse swap. Handing the
-            // active move over made the first post-map motion jitter the card
-            // inward and immediately swap it back.
-            if (dragSession().kind == EDragKind::Move && dragSession().window.lock() == ORIGINAL) {
-                dragSession().reset();
-                if (g_layoutManager && g_layoutManager->dragController())
-                    g_layoutManager->dragController()->dragEnd();
-            }
-
-            const bool AT_RIGHT = pending.atRight;
+            const bool AT_RIGHT = atRight;
             g_pending.reset();
 
             if (g_pHyprRenderer) {
@@ -536,7 +568,7 @@ namespace ultrabolic {
             if (!SLOT)
                 return false;
 
-            const CBox DRAWN = windowDrawnBox(widget);
+            const CBox DRAWN = windowDrawnBoxAtGoal(widget, visualScale(widget));
             const double EDGE = stashEdgeX(monitor, SLOT->atRight);
             const double PULLED = SLOT->atRight ? EDGE - (DRAWN.x + DRAWN.w) : DRAWN.x - EDGE;
             return PULLED >= margin;
@@ -558,7 +590,7 @@ namespace ultrabolic {
             if (!ORIGINAL || !ORIGINAL->mapped() || !g_layoutManager || !g_layoutManager->dragController())
                 return false;
 
-            const CBox WIDGET_DRAWN = windowDrawnBox(widget);
+            const CBox WIDGET_DRAWN = windowDrawnBoxAtGoal(widget, visualScale(widget));
             revealOriginal(ORIGINAL);
             placeAtCardCentre(ORIGINAL, WIDGET_DRAWN);
             if (Desktop::focusState())
@@ -643,7 +675,7 @@ namespace ultrabolic {
                 return;
             if (const auto MONITOR = WIDGET->m_monitor.lock()) {
                 const Vector2D SIZE    = WIDGET->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-                const int      centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
+                const int      centreY = static_cast<int>(std::lround(windowDrawnBoxAtGoal(WIDGET, visualScale(WIDGET)).middle().y));
                 pinWidget(WIDGET, MONITOR, slot.atRight, centreY, cardDimension(SIZE.x, MONITOR->m_size.x),
                           cardDimension(SIZE.y, MONITOR->m_size.y));
             }
@@ -660,7 +692,7 @@ namespace ultrabolic {
             const auto         ORIGINAL = g_pending->original.lock();
             const SWidgetRule* RULE     = ORIGINAL ? matchRule(ORIGINAL) : nullptr;
             if (!RULE || RULE->command != g_pending->command)
-                g_pending.reset();
+                abandonPending();
         }
 
         widgetsTick();
@@ -705,7 +737,7 @@ namespace ultrabolic {
             SSlot* slot = slotForWidget(window.get());
             if (slot && widgetLeavingStash(window, MONITOR, detachDistance(MONITOR, slot->atRight))) {
                 const SUsableEdges EDGES = horizontalUsable(MONITOR);
-                const CBox DRAWN = windowDrawnBox(window);
+                const CBox DRAWN = windowDrawnBoxAtGoal(window, visualScale(window));
                 dbg(std::format("widget: detach widget drawnRight={:.1f} usableRight={:.1f} pull={:.1f} need={:.1f}",
                                 DRAWN.x + DRAWN.w, MONITOR ? MONITOR->m_position.x + EDGES.right : 0.0,
                                 MONITOR ? (MONITOR->m_position.x + EDGES.right) - (DRAWN.x + DRAWN.w) : 0.0,
@@ -757,19 +789,35 @@ namespace ultrabolic {
     }
 
     void widgetsWindowOpened(PHLWINDOW window) {
-        if (!g_pending || !window || !window->mapped())
+        if (!window || !window->mapped())
             return;
-        if (window.get() == g_pending->originalRaw || window == g_pending->original.lock())
+        if (!g_pending && g_abandoned.empty())
             return;
 
         // Correlate the launched view by the environment token. This avoids
         // adopting an unrelated window that maps during the launch window.
         const auto ENV = window->getEnv();
         const auto IT  = ENV.find("ULTRABOLIC_WIDGET_TOKEN");
-        if (IT == ENV.end() || IT->second != g_pending->token)
+        if (IT == ENV.end())
+            return;
+
+        if (!g_pending || IT->second != g_pending->token) {
+            // A launch that timed out or was abandoned may still map. Close it
+            // instead of leaving a stray floating window on screen.
+            if (takeAbandoned(IT->second))
+                window->sendClose();
+            return;
+        }
+
+        if (window.get() == g_pending->originalRaw || window == g_pending->original.lock())
             return;
 
         finishLaunch(*g_pending, window);
+    }
+
+    void widgetsWindowFocused(PHLWINDOW window) {
+        for (SSlot& slot : g_slots)
+            slot.focused = slot.widget.lock() == window;
     }
 
     void widgetsWindowDestroyed(Desktop::View::CWindow* window) {
@@ -777,7 +825,7 @@ namespace ultrabolic {
             return;
 
         if (g_pending && g_pending->originalRaw == window) {
-            g_pending.reset();
+            abandonPending();
             return;
         }
 
@@ -789,7 +837,7 @@ namespace ultrabolic {
 
         if (SSlot* asWidget = slotForWidget(window); asWidget != nullptr) {
             const auto ORIGINAL = asWidget->original.lock();
-            const bool hadFocus = Desktop::focusState() && Desktop::focusState()->window() == asWidget->widget.lock();
+            const bool hadFocus = asWidget->focused;
             if (ORIGINAL) {
                 revealOriginal(ORIGINAL);
                 if (hadFocus)
@@ -803,17 +851,19 @@ namespace ultrabolic {
         if (g_unloading)
             return;
 
-        if (!g_slots.empty() || g_pending)
+        if (!g_slots.empty() || g_pending || !g_abandoned.empty())
             ensureSuperviseTimer();
 
         if (!g_enabled || !g_cfg.widgetEnabled) {
             if (!g_slots.empty())
                 widgetsRestoreAll();
-            g_pending.reset();
+            abandonPending();
         }
 
+        pruneAbandoned();
+
         if (g_pending && std::chrono::steady_clock::now() > g_pending->deadline)
-            g_pending.reset();
+            abandonPending();
 
         if (g_restoreFocus) {
             const auto ORIGINAL = g_restoreFocus.lock();
@@ -890,7 +940,7 @@ namespace ultrabolic {
                         const bool   OFF_EDGE = std::abs(OUTER - EDGE) > 2.0;
 
                         if (SIZE_MISMATCH || OFF_EDGE) {
-                            const int centreY = static_cast<int>(std::lround(windowDrawnBox(WIDGET).middle().y));
+                            const int centreY = static_cast<int>(std::lround(windowDrawnBoxAtGoal(WIDGET, visualScale(WIDGET)).middle().y));
                             pinWidget(WIDGET, MONITOR, slot.atRight, centreY, targetW, targetH);
                             if (g_pHyprRenderer)
                                 g_pHyprRenderer->damageWindow(WIDGET);
@@ -915,7 +965,7 @@ namespace ultrabolic {
             });
         }
 
-        if (g_slots.empty() && !g_pending)
+        if (g_slots.empty() && !g_pending && g_abandoned.empty())
             stopSuperviseTimer();
     }
 
@@ -925,7 +975,11 @@ namespace ultrabolic {
         for (SSlot& slot : g_slots)
             restoreSlot(slot, false);
         g_slots.clear();
-        g_pending.reset();
+        if (g_unloading) {
+            g_pending.reset();
+            g_abandoned.clear();
+        } else
+            abandonPending();
         g_restoreFocus = {};
     }
 

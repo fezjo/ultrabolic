@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+class CEventLoopTimer;
+
 namespace ultrabolic {
 
     // Grid geometry: one cell is CELL logical pixels in the focus band, where
@@ -66,7 +68,7 @@ namespace ultrabolic {
 
     SBands  bandsPx(double width);
     double  scaleAt(double x, double width);
-    double  minScale(double width);
+    double  minScale();
 
     // True when tiled_scope=focus actually reserves the stash bands. The focus
     // band must have a non-zero width, otherwise nothing is confined.
@@ -92,6 +94,7 @@ namespace ultrabolic {
     void   clearWindowScaleOverrides();
 
     void dbg(const std::string& line);
+    void stopTimer(SP<CEventLoopTimer>& timer);
     void damageAllMonitors();
     void endDragSession();
 
@@ -130,6 +133,7 @@ namespace ultrabolic {
     void widgetsDragMotion(PHLWINDOW window, double pushX);
     void widgetsDragEnded();
     void widgetsWindowOpened(PHLWINDOW window);
+    void widgetsWindowFocused(PHLWINDOW window);
     void widgetsWindowDestroyed(Desktop::View::CWindow* window);
     void widgetsTick();
     void widgetsRestoreAll();

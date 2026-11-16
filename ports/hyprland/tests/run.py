@@ -439,6 +439,25 @@ class LiveTests:
         assert 0 < right < centre < 1, line
         assert 0 < edge < 1, line
 
+        assert "unknown command" in self.session.ultrabolic("bogus")
+
+        path = self.session.runtime.parent / "ultrabolic.toml"
+        try:
+            path.write_text("[field]\nedge_scale = nan\n")
+            self._wait_for_config("edge=0.111")
+            assert "config=defaults" not in self.config_line(), self.config_line()
+
+            path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+            assert "config=defaults" in self.config_line(), self.config_line()
+
+            path.write_text("[field\n")
+            self.session.ultrabolic("reload")
+            assert "config=defaults" in self.config_line(), self.config_line()
+        finally:
+            path.unlink(missing_ok=True)
+            self.session.ultrabolic("reload")
+
     def test_config_file_precedence(self):
         shared = self.session.runtime.parent / "config" / "ultrabolic" / "config.toml"
         local = self.session.runtime.parent / "ultrabolic.toml"
@@ -1083,6 +1102,9 @@ class LiveTests:
             self.session.close_client(over)
 
     def test_popup_csd_anchor(self):
+        if self.client is not None:
+            self.session.close_client(self.client)
+            self.client = None
         logical_w, logical_h = self.session.logical_size()
         if logical_w >= 1000:
             win_w, win_h, x, y = 400, 300, 850, 200 if logical_h >= 700 else 80
@@ -1097,6 +1119,23 @@ class LiveTests:
             self.session.place(client["address"], x, y, win_w, win_h)
             self.settle()
             image, _ = self.screenshot("popup-csd-before")
+
+            box = find_window_box(image)
+            assert box is not None, "CSD client not visible"
+            pixel_scale = image.width / logical_w
+            scale = self.field(client["address"])
+            for fraction in (0.25, 0.75):
+                px = int(round(box[0] + box[2] * fraction))
+                py = int(round(box[1] + box[3] / 2.0))
+                offset = client["events"].stat().st_size if client["events"].exists() else 0
+                self.session.pointer(f"move {px / pixel_scale:.0f} {py / pixel_scale:.0f}")
+                self.settle(0.25)
+                events, _ = read_new_events(client["events"], offset)
+                motions = [event for event in events if event.get("event") in ("enter", "motion")]
+                assert motions, f"CSD client received no pointer event at {px},{py}: {events}"
+                expect_close(motions[-1]["x"], (px - box[0]) / pixel_scale / scale, 3.0, "CSD pointer x")
+                expect_close(motions[-1]["y"], (py - box[1]) / pixel_scale / scale, 3.0, "CSD pointer y")
+
             after, popup, (px, py) = self.popup_at("popup-csd-open", image, 0.5, 0.5, warmup=True)
             expect_close(popup[0], px, 2.0, "CSD popup x at drawn anchor")
             expect_close(popup[1], py, 2.0, "CSD popup y at drawn anchor")
@@ -1333,19 +1372,23 @@ class LiveTests:
     def test_drawn_corner_resize(self):
         self.ensure_client()
         address = self.client["address"]
-        win_x, win_y, win_w, win_h = self.place_in_right_stash(address)
+        logical_w, logical_h = self.session.logical_size()
+        win_w, win_h = 400, 300
+        win_x = max(0, logical_w - win_w - 100)
+        win_y = min(200, max(0, logical_h - win_h - 100))
+        self.session.place(address, win_x, win_y, win_w, win_h)
         self.settle()
 
         before, _ = self.screenshot("resize-before")
         before_box = find_window_box(before)
         assert before_box is not None
-        logical_w, _ = self.session.logical_size()
         pixel_scale = before.width / logical_w
         x0, y0, w, h = before_box
 
-        # Grab the drawn bottom-right corner, then drag it 25x20 logical px.
-        sx = int(round((x0 + w - 2) / pixel_scale))
-        sy = int(round((y0 + h - 2) / pixel_scale))
+        # Grab just outside the drawn bottom-right corner, then drag it
+        # 25x20 logical px.
+        sx = int(round((x0 + w + 2) / pixel_scale))
+        sy = int(round((y0 + h + 2) / pixel_scale))
         dx, dy = 25, 20
         steps = 8
         commands = [f"move {sx} {sy}", "press 272"]
@@ -1368,6 +1411,27 @@ class LiveTests:
         assert client["size"][0] > win_w, f"client did not resize: {client}"
         assert client["size"][1] > win_h, f"client did not resize: {client}"
 
+        # A single fast motion must still put the drawn edge under the pointer;
+        # the scale used to convert drawn to real must match the written box.
+        self.session.place(address, win_x, win_y, win_w, win_h)
+        self.settle()
+        fast_before, _ = self.screenshot("resize-fast-before")
+        fast_box = find_window_box(fast_before)
+        assert fast_box is not None
+        fx0, fy0, fw, fh = fast_box
+        fsx = int(round((fx0 + fw + 2) / pixel_scale))
+        fsy = int(round((fy0 + fh + 2) / pixel_scale))
+        fdx, fdy = 80, 60
+        self.session.pointer(f"move {fsx} {fsy}", "press 272", f"move {fsx + fdx} {fsy + fdy}", "release 272")
+        self.settle(0.5)
+        fast_after, _ = self.screenshot("resize-fast-after")
+        fast_after_box = find_window_box(fast_after)
+        assert fast_after_box is not None
+        expect_close(fast_after_box[0] + fast_after_box[2], fx0 + fw + fdx * pixel_scale, 5.0 * pixel_scale,
+                     "fast resize right edge")
+        expect_close(fast_after_box[1] + fast_after_box[3], fy0 + fh + fdy * pixel_scale, 5.0 * pixel_scale,
+                     "fast resize bottom edge")
+
         # Restore the standard size for the remaining tests.
         self.place_in_right_stash(address)
         self.settle()
@@ -1384,8 +1448,8 @@ class LiveTests:
         logical_w, _ = self.session.logical_size()
         pixel_scale = before.width / logical_w
         x0, y0, w, h = box
-        px = int(round((x0 + w - 2) / pixel_scale))
-        py = int(round((y0 + h - 2) / pixel_scale))
+        px = int(round((x0 - 2) / pixel_scale))
+        py = int(round((y0 + h / 2) / pixel_scale))
 
         geometry = self.window(address)
         self.session.dispatch(f'hl.dsp.focus({{window="address:{address}"}})')
@@ -1645,8 +1709,8 @@ class LiveTests:
             self.session.place(address, win_x, win_y, win_w, win_h)
             self.settle()
             _client, _scale, box = self._drawn_box(address)
-            sx = box[0] + box[2] - 2
-            sy = box[1] + box[3] - 2
+            sx = box[0] + box[2] + 2
+            sy = box[1] + box[3] + 2
             commands = [f"move {sx:.0f} {sy:.0f}", "press 272"]
             for i in range(1, 9):
                 commands.append(f"move {sx + 40.0 * i / 8:.0f} {sy + 30.0 * i / 8:.0f}")

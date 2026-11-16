@@ -268,8 +268,6 @@ namespace ultrabolic {
             return true;
         }
 
-        g_configFile = PATH;
-
         try {
             const toml::table TABLE = toml::parse_file(PATH);
 
@@ -286,7 +284,8 @@ namespace ultrabolic {
             if (const auto* WIDGETS = TABLE["widgets"].as_table())
                 applyWidgets(*WIDGETS, next);
 
-            config = next;
+            g_configFile = PATH;
+            config       = next;
             return true;
         } catch (const toml::parse_error& error) {
             dbg(std::format("config: parse error in {}: {}", PATH, error.description()));

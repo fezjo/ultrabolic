@@ -19,6 +19,15 @@ static SP<IPC::Socket1::SCommand> g_statusCommand;
 
 namespace ultrabolic {
 
+    void stopTimer(SP<CEventLoopTimer>& timer) {
+        if (!timer)
+            return;
+        timer->cancel();
+        if (g_pEventLoopManager)
+            g_pEventLoopManager->removeTimer(timer);
+        timer.reset();
+    }
+
     namespace {
 
         CHyprSignalListener g_renderListener;
@@ -35,12 +44,7 @@ namespace ultrabolic {
         void reloadAll();
 
         void stopConfigPoll() {
-            if (!g_configPoll)
-                return;
-            g_configPoll->cancel();
-            if (g_pEventLoopManager)
-                g_pEventLoopManager->removeTimer(g_configPoll);
-            g_configPoll.reset();
+            stopTimer(g_configPoll);
         }
 
         void startConfigPoll() {
@@ -162,6 +166,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                         out = "ultrabolic: enabled";
                     } else if (ACTION == "off") {
                         ultrabolic::g_enabled = false;
+                        ultrabolic::widgetsRestoreAll();
                         ultrabolic::clearHighlights();
                         ultrabolic::clearDragHotspot();
                         ultrabolic::dropTiledReservations();
@@ -192,10 +197,12 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                         if (ultrabolic::configFileChanged())
                             ultrabolic::reloadAll();
                         out = std::format("ultrabolic: {}", ultrabolic::describeConfig());
-                    } else {
+                    } else if (ACTION.empty() || ACTION.starts_with("0x")) {
                         if (ultrabolic::configFileChanged())
                             ultrabolic::reloadAll();
                         out = ultrabolic::statusText(request.command);
+                    } else {
+                        out = "ultrabolic: unknown command";
                     }
                 }
 
@@ -218,7 +225,14 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     ultrabolic::g_propsListener = Event::bus()->m_events.config.props_refreshed.listen([](bool) { ultrabolic::reloadAll(); });
 
     ultrabolic::g_focusListener = Event::bus()->m_events.window.active.listen([](PHLWINDOW window, Desktop::eFocusReason) {
-        if (ultrabolic::g_unloading || !g_pHyprRenderer)
+        if (ultrabolic::g_unloading)
+            return;
+        ultrabolic::widgetsWindowFocused(window);
+        if (!ultrabolic::g_enabled) {
+            ultrabolic::g_lastFocus = window;
+            return;
+        }
+        if (!g_pHyprRenderer)
             return;
         const auto OLD = ultrabolic::g_lastFocus.lock();
         ultrabolic::g_lastFocus = window;

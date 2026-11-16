@@ -337,8 +337,9 @@ namespace ultrabolic {
                 const auto TOP_SURFACE = Desktop::View::CWLSurface::fromResource(topXdg->m_surface.lock());
                 const auto TOP_VIEW    = TOP_SURFACE ? TOP_SURFACE->view() : nullptr;
                 const auto TOP_POPUP   = TOP_VIEW ? Desktop::View::CPopup::fromView(TOP_VIEW) : nullptr;
-                if (TOP_POPUP)
-                    topOffset = g_origCoordsRelativeToParent(TOP_POPUP.get());
+                if (!TOP_POPUP)
+                    return out;
+                topOffset = g_origCoordsRelativeToParent(TOP_POPUP.get());
             }
 
             const CBox FIELD = windowFieldBox(WINDOW);
@@ -397,6 +398,9 @@ namespace ultrabolic {
             // (A, B, A, B, ...) and the window below is never reached. Walk the
             // view order below the first hit instead.
             const auto& WINDOWS = Desktop::windowState()->windows();
+            const auto  HIT_MONITOR = State::monitorState()->query().vec(pos).run();
+            const auto  HIT_WORKSPACE = HIT_MONITOR ? (HIT_MONITOR->m_activeSpecialWorkspace ? HIT_MONITOR->m_activeSpecialWorkspace : HIT_MONITOR->m_activeWorkspace)
+                                                    : window->m_workspace;
             auto        it      = std::find(WINDOWS.begin(), WINDOWS.end(), window);
             if (it == WINDOWS.end())
                 return nullptr;
@@ -410,11 +414,15 @@ namespace ultrabolic {
                 if (!CANDIDATE->isFloating()) {
                     if (properties & Desktop::View::FLOATING_ONLY)
                         continue;
+                    if (HIT_WORKSPACE && (CANDIDATE->m_workspace != HIT_WORKSPACE || Fullscreen::controller()->hasFullscreen(HIT_WORKSPACE)))
+                        continue;
                     if (!CANDIDATE->layoutBox().containsPoint(pos))
                         continue;
                     return CANDIDATE;
                 }
 
+                if (!(CANDIDATE->m_state & Desktop::View::WINDOW_STATE_PINNED) && HIT_WORKSPACE && CANDIDATE->m_workspace != HIT_WORKSPACE)
+                    continue;
                 if ((CANDIDATE->m_state & Desktop::View::WINDOW_STATE_PINNED) && !(properties & Desktop::View::ALLOW_FLOATING))
                     continue;
                 if (!CANDIDATE->getWindowBoxUnified(properties).containsPoint(pos) && !CANDIDATE->hasPopupAt(pos))
@@ -429,19 +437,19 @@ namespace ultrabolic {
             // so consider every tiled window once the floating dead areas are
             // exhausted.
             if (!(properties & Desktop::View::FLOATING_ONLY)) {
-                const auto  HIT_WORKSPACE = window->m_workspace;
-                const auto  HIT_MONITOR   = window->m_monitor.lock();
-                for (auto it = WINDOWS.rbegin(); it != WINDOWS.rend(); ++it) {
-                    const auto CANDIDATE = *it;
-                    if (!interactiveCandidate(CANDIDATE, ignore) || CANDIDATE->isFloating())
-                        continue;
-                    if (!HIT_WORKSPACE || CANDIDATE->m_workspace != HIT_WORKSPACE)
-                        continue;
-                    if (HIT_MONITOR && CANDIDATE->m_monitor.lock() != HIT_MONITOR)
-                        continue;
-                    if (!CANDIDATE->layoutBox().containsPoint(pos))
-                        continue;
-                    return CANDIDATE;
+                if (HIT_WORKSPACE && !Fullscreen::controller()->hasFullscreen(HIT_WORKSPACE)) {
+                    for (auto it = WINDOWS.rbegin(); it != WINDOWS.rend(); ++it) {
+                        const auto CANDIDATE = *it;
+                        if (!interactiveCandidate(CANDIDATE, ignore) || CANDIDATE->isFloating())
+                            continue;
+                        if (CANDIDATE->m_workspace != HIT_WORKSPACE)
+                            continue;
+                        if (HIT_MONITOR && CANDIDATE->m_monitor.lock() != HIT_MONITOR)
+                            continue;
+                        if (!CANDIDATE->layoutBox().containsPoint(pos))
+                            continue;
+                        return CANDIDATE;
+                    }
                 }
             }
 
@@ -520,7 +528,7 @@ namespace ultrabolic {
             // squeezed position at the edge, not the old 1:1 position.
             const Vector2D CURRENT     = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             const double   fieldOffset = CURRENT.x - FIELD.x;
-            const double   minS        = minScale(monitor->m_size.x);
+            const double   minS        = minScale();
             const double   centreLocal = pos.x - monitor->m_position.x - fieldOffset + FIELD.w / 2.0;
             const double   minCentre   = edges.left + FIELD.w * minS / 2.0;
             const double   maxCentre   = edges.right - FIELD.w * minS / 2.0;
@@ -575,6 +583,8 @@ namespace ultrabolic {
                 const auto W = *it;
                 if (!W || !fieldCandidate(W) || !interactiveCandidate(W))
                     continue;
+                if (W->backend().traits().overrideRedirect)
+                    continue;
                 // A widget is often only a few dozen logical pixels at its
                 // stash scale, so the whole drawn box is inside the resize
                 // ring. Resizing it there would make it impossible to drag
@@ -594,6 +604,21 @@ namespace ultrabolic {
                     continue;
                 if (W->hasPopupAt(pos))
                     continue;
+
+                // Only the scaled decoration border may be grabbed inside the
+                // drawn box. The client's content keeps its clicks; a 2 px
+                // inner tolerance still covers a border that rounds to zero.
+                const CBox FIELD   = windowFieldBox(W);
+                const CBox CONTENT = W->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                if (CONTENT.w > 0 && CONTENT.h > 0) {
+                    const CBox CONTENT_DRAWN{drawn.x + (CONTENT.x - FIELD.x) * scale, drawn.y + (CONTENT.y - FIELD.y) * scale, CONTENT.w * scale,
+                                             CONTENT.h * scale};
+                    constexpr double INNER = 2.0;
+                    const bool       NEAR_EDGE = pos.x <= drawn.x + INNER || pos.x >= drawn.x + drawn.w - INNER || pos.y <= drawn.y + INNER ||
+                                           pos.y >= drawn.y + drawn.h - INNER;
+                    if (CONTENT_DRAWN.containsPoint(pos) && !NEAR_EDGE)
+                        continue;
+                }
                 return W;
             }
             return nullptr;
@@ -619,6 +644,10 @@ namespace ultrabolic {
             const bool LOCKED = g_pSessionLockManager && g_pSessionLockManager->isSessionLocked();
             if (g_enabled && !LOCKED && !self->m_lastFocusOnLS && configInt("general:resize_on_border", 0) != 0 &&
                 e.state == WL_POINTER_BUTTON_STATE_PRESSED && e.button == BTN_LEFT && g_layoutManager) {
+                if (g_layoutManager->dragController() && g_layoutManager->dragController()->target()) {
+                    g_origMouseDownNormal(self, e, mouse);
+                    return;
+                }
                 const Vector2D POS = g_pInputManager ? g_pInputManager->getMouseCoordsInternal() : Vector2D{};
                 if (const auto WINDOW = scaledWindowNearDrawnBorder(POS)) {
                     if (!WINDOW->presentation().checkInputOnDecorations(INPUT_TYPE_BUTTON, POS, e) && !tiledPopupOwnerAt(POS, WINDOW)) {
@@ -648,8 +677,8 @@ namespace ultrabolic {
 
             g_origDragBegin(self, target, mode, forcedEdge, exclusiveDeviceGrab);
 
+            clearDragHotspot();
             auto& DRAG = dragSession();
-            DRAG.reset();
             widgetsDragBegin(g_enabled && mode == MBIND_MOVE && WINDOW && WAS_FLOATING ? WINDOW : nullptr);
 
             if (g_enabled && WAS_FLOATING && WINDOW && mode == MBIND_RESIZE && forcedEdge && *forcedEdge != Layout::CORNER_NONE) {
@@ -716,8 +745,9 @@ namespace ultrabolic {
             }
 
             const Vector2D CENTRE = drawn.middle();
-            const double   fieldW = drawn.w / currentScale;
-            const double   fieldH = drawn.h / currentScale;
+            const double   scale  = scaleAt(CENTRE.x - MONITOR->m_position.x, MONITOR->m_size.x);
+            const double   fieldW = drawn.w / scale;
+            const double   fieldH = drawn.h / scale;
             const double   fieldX = CENTRE.x - fieldW / 2.0;
             const double   fieldY = CENTRE.y - fieldH / 2.0;
             const double   realW  = std::max(1.0, fieldW - DRAG.extentTopLeft.x - DRAG.extentBottomRight.x);

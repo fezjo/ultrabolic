@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <unordered_map>
 
 namespace ultrabolic {
@@ -26,8 +27,8 @@ namespace ultrabolic {
         return math::scaleAt(g_cfg.shape, x, width);
     }
 
-    double minScale(double width) {
-        return math::minScale(g_cfg.shape, width);
+    double minScale() {
+        return math::minScale(g_cfg.shape);
     }
 
     bool reservesStashBands(const SBands& bands) {

@@ -44,4 +44,16 @@ namespace ultrabolic {
         return CBox{field.x + (1.0 - scale) * field.w / 2.0, field.y + (1.0 - scale) * field.h / 2.0, field.w * scale, field.h * scale};
     }
 
+    // Drawn box at the staged goal position. Widget edge checks must see the
+    // position the current drag is about to write, not the previous frame.
+    inline CBox windowDrawnBoxAtGoal(PHLWINDOW window, double scale) {
+        if (!window)
+            return {};
+        CBox field = windowFieldBox(window);
+        const CBox CURRENT = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+        const CBox GOAL    = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        field.translate(GOAL.pos() - CURRENT.pos());
+        return scaledFieldBox(field, scale);
+    }
+
 }

@@ -543,17 +543,51 @@ below are open.
 - [x] **Layout hooks fail visibly.** Both reservation hooks are required;
       a missing one is logged and the load notification says install is
       incomplete.
+- [x] **Widget restore writes a content box.** `placeAtCardCentre()` subtracts
+      the decoration extents before restoring the original, so repeated widget
+      cycles cannot grow the window.
+- [x] **Popup damage is preserved.** `transformBoxForDamage()` keeps the popup
+      tree in the damage union only for windows that actually have popups.
+- [x] **Transformers are attached only while scaled.** A floating window at
+      1:1 no longer pays for an identity offscreen transform.
+- [x] **The inner resize ring belongs to the client.** Only the scaled
+      decoration border (2 px tolerance) can start a drawn resize; override-
+      redirect windows are skipped.
+- [x] **The fallback walk uses the active workspace.** It takes the workspace
+      from the monitor under the pointer, not from the hit window, so pinned
+      windows do not hide the active tiled windows.
+- [x] **A late widget launch is closed.** Timed-out or abandoned launch tokens
+      are retained briefly; a client that maps with one is closed instead of
+      becoming a stray floating window.
+- [x] **Native `widget_enabled` is a bool.** It is registered and read as
+      `CBoolValue`, not an integer.
+- [x] **Shared timer teardown.** The config poll uses the same cancel/remove
+      helper as the widget timers.
+- [x] **Rotated grid/highlight thickness.** Row line width uses the vertical
+      canvas scale, not the horizontal one.
+- [x] **Non-finite config values fall back.** `nan`/`inf` floats are replaced
+      with the built-in default before clamping, and a malformed file no longer
+      claims to be the active source.
 
 ### Remaining refactor candidates
 
+- [ ] **Drawn resize constraints and snapping.** The drawn resize path does not
+      clamp to client min/max or preserve `keep_aspect_ratio`; the move path
+      overwrites Hyprland snapping. Add a min-size client and a snap-enabled
+      live case before changing either.
+- [ ] **Former tiled drags.** A tiled window that Hyprland floats during a move
+      drag stays outside the field hotspot/clamp path for that gesture.
+- [ ] **Fallback hit-test drift.** The dead-area walk still re-implements parts
+      of `CViewHitTester` (border grab, follow-mouse shrink, special
+      fall-through, allowed-over-fullscreen).
+- [ ] **Reservation ownership.** The plugin still replaces the monitor's full
+      static reserved area; another plugin's static reservation would be
+      overwritten.
 - [ ] **A drawn-ring press still pre-empts a mouse bind.** Starting Super+drag
       inside the 12 px drawn border ring begins a resize; there is no query for
       the held modifiers, and calling the original press first forwards the
       click and can raise the window below. Leave the current order until a
       read-only modifier or bind query exists.
-- [ ] **Drawn resize constraints.** The drawn resize path clamps to 20 px but
-      not to the client minimum/maximum size or `keep_aspect_ratio`; upstream's
-      floating resize does both. Add a min-size test client before changing it.
 - [ ] **Super-modifier waits.** `_drag_to_x`, `_drag_tiled` and the clip sweep
       sleep 0.35 s after holding Super; three retry loops cover the same race.
       Hyprland exposes no current-modifier query, so there is nothing to poll
@@ -603,4 +637,13 @@ below are open.
 - **Dropping the 10 Hz widget supervisor.** Hover growth comes from the
   client's minimum-size request, which has no event; polling is the only
   reliable driver.
+- **Drawing the padded source canvas into the whole output canvas.** Tried and
+  reverted: `drag-clip` measured the content ~4 px too wide against its
+  certificate, and the existing slice mapping is the intended canvas contract.
+- **Subtracting the xdg geometry offset in the pointer inverse.** Hyprland
+  0.57.2 feeds these hooks from `windowSurfaceAt()`, which is already
+  geometry-free. The offset belongs to `surfaceLocalAt()` and the popup anchor,
+  not this remap.
+- **Defaulting debug logging off.** It stays on while the port is under active
+  interaction debugging; the file-write cost is deliberate.
 

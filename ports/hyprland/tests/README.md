@@ -43,6 +43,7 @@ hyprctl output remove UBT-<pid>
 
 - config defaults, file precedence (`config-precedence`), band ratios, and the
   `hyprctl ultrabolic config` output
+- non-finite TOML floats and a malformed file keep the last good/default config
 - field scale at several x positions, exact drawn box from pixels
 - no client reflow or real-geometry change while scaling
 - a drag grabbed off the drawn centre keeps that point under the pointer while
@@ -71,7 +72,8 @@ hyprctl output remove UBT-<pid>
   ~180 px past each side edge keep the visible slice unstretched; and windows
   are dragged 40-75% past the top/bottom edge at every position
 - drawing the corner/edge of a scaled window resizes it, with the drawn edge
-  tracking the pointer
+  tracking the pointer; a single fast motion is checked as well as stepped
+  drags
 - window capture (`ext-image-copy-capture`) returns the pristine 400×300
   client buffer, not the scaled on-screen box
 - config file watch applies a new `ultrabolic.toml` without `hyprctl reload`

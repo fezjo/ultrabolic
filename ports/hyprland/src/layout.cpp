@@ -77,7 +77,9 @@ namespace ultrabolic {
         bool                      g_arrangingLayers           = false;
 
         void hookArrangeLayersForMonitor(Render::IHyprRenderer* self, const MONITORID& id) {
-            if (g_unloading || !g_enabled || g_cfg.tiledScope != 1 || g_arrangingLayers || !g_origArrangeLayersForMonitor) {
+            if (!g_origArrangeLayersForMonitor)
+                return;
+            if (g_unloading || !g_enabled || g_cfg.tiledScope != 1 || g_arrangingLayers) {
                 g_origArrangeLayersForMonitor(self, id);
                 return;
             }
@@ -102,7 +104,13 @@ namespace ultrabolic {
 
             const SReservation WANTED = desiredReservation(monitor);
             monitor->m_reservedArea.setStatic(Desktop::CReservedArea{WANTED.top, WANTED.right, WANTED.bottom, WANTED.left});
+            g_applied[monitor.get()] = WANTED;
             g_arrangingLayers = false;
+
+            // The original call recalculated the monitor geometry with only the
+            // static rule installed. Re-run it with the stash bands restored.
+            if (g_layoutManager)
+                g_layoutManager->invalidateMonitorGeometries(monitor);
         }
 
     }
