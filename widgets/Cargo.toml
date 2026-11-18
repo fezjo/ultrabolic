@@ -5,9 +5,9 @@ members = [
     "crates/widget-design",
     "crates/widget-gtk",
     "crates/widget-theme",
-    "crates/terminal-gtk",
+    "crates/terminal-card",
     "crates/music-core",
-    "crates/music-gtk",
+    "crates/music-card",
 ]
 
 [workspace.package]

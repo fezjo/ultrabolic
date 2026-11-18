@@ -124,27 +124,27 @@ fn spawn_worker(
             match command_rx.recv_timeout(Duration::from_millis(WORKER_POLL_MS)) {
                 Ok(Command::Previous) => {
                     if let Err(error) = source.previous() {
-                        eprintln!("music-gtk: previous failed: {error}");
+                        eprintln!("music-card: previous failed: {error}");
                     }
                 }
                 Ok(Command::PlayPause) => {
                     if let Err(error) = source.play_pause() {
-                        eprintln!("music-gtk: play-pause failed: {error}");
+                        eprintln!("music-card: play-pause failed: {error}");
                     }
                 }
                 Ok(Command::Next) => {
                     if let Err(error) = source.next() {
-                        eprintln!("music-gtk: next failed: {error}");
+                        eprintln!("music-card: next failed: {error}");
                     }
                 }
                 Ok(Command::Seek(position)) => {
                     if let Err(error) = source.seek(position) {
-                        eprintln!("music-gtk: seek failed: {error}");
+                        eprintln!("music-card: seek failed: {error}");
                     }
                 }
                 Ok(Command::SetVolume(volume)) => {
                     if let Err(error) = source.set_volume(volume) {
-                        eprintln!("music-gtk: set-volume failed: {error}");
+                        eprintln!("music-card: set-volume failed: {error}");
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -899,7 +899,7 @@ fn main() {
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("music-gtk: {message}");
+            eprintln!("music-card: {message}");
             std::process::exit(2);
         }
     };
@@ -920,7 +920,7 @@ fn main() {
         match serde_json::to_string_pretty(&snapshot) {
             Ok(json) => println!("{json}"),
             Err(error) => {
-                eprintln!("music-gtk: cannot serialize snapshot: {error}");
+                eprintln!("music-card: cannot serialize snapshot: {error}");
                 std::process::exit(1);
             }
         }
@@ -972,7 +972,7 @@ impl Options {
                     std::process::exit(0);
                 }
                 "-V" | "--version" => {
-                    println!("music-gtk {}", env!("CARGO_PKG_VERSION"));
+                    println!("music-card {}", env!("CARGO_PKG_VERSION"));
                     std::process::exit(0);
                 }
                 _ if argument.starts_with("--player=") => {
@@ -1002,7 +1002,7 @@ fn non_empty(option: &str, value: String) -> Result<String, String> {
 }
 
 const USAGE: &str = "\
-Usage: music-gtk [--demo] [--dump] [--player NAME]
+Usage: music-card [--demo] [--dump] [--player NAME]
 
 Show any MPRIS player as a compact GTK4 card. The card is a normal Wayland
 client; the compositor places it in the slot.

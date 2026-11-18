@@ -2,7 +2,7 @@
 # Kill every Rust terminal and music widget card, including stale cards without
 # a window, and clean the per-target lock files they leave behind.
 
-names="terminal-gtk music-gtk"
+names="terminal-card music-card"
 
 wait_gone() {
     tries=0
@@ -29,8 +29,8 @@ wait_gone
 
 lock_name() {
     case "$1" in
-        *terminal-widget-*) echo terminal-gtk ;;
-        *music-widget-*) echo music-gtk ;;
+        *terminal-widget-*) echo terminal-card ;;
+        *music-widget-*) echo music-card ;;
         *) echo "" ;;
     esac
 }

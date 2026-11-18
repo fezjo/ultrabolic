@@ -86,8 +86,6 @@ exported() {
     mockups/* | docs/status/* | docs/reference/*) return 1 ;;
     TODO.md | */TODO.md | PLAN.md | */PLAN.md) return 1 ;;
     REVIEW.md | */REVIEW.md | AGENT_PROMPT.md | */AGENT_PROMPT.md) return 1 ;;
-    widgets/rust/COMPARISON.md | widgets/rust/comparison.html) return 1 ;;
-    widgets/rust/comparison/*) return 1 ;;
   esac
   return 0
 }

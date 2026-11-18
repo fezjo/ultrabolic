@@ -16,7 +16,6 @@ coordinates must be mapped into surface space.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -858,14 +857,14 @@ class LiveTests:
 
     def test_widget_program(self):
         """Run the real terminal job widget, not the test-pattern stand-in."""
-        program = REPO / "widgets" / "terminal" / "terminal_widget.py"
-        if importlib.util.find_spec("gi") is None or not program.exists():
-            print("  skip: GTK4 bindings or terminal widget missing")
+        program = REPO / "widgets/target/release/terminal-card"
+        if not program.exists():
+            print("  skip: terminal-card is not built")
             return
         app = "ultrabolic-src"
         widget_app = "org.ultrabolic.TerminalWidget"
         try:
-            rule = f"{sys.executable} {program}"
+            rule = str(program)
             self.session.write_config(widget_rule=rule, widget_match=app)
             source = self.prepare(app)
             self.session.move_to(app, 250)

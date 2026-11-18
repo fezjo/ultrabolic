@@ -358,6 +358,11 @@ the Hyprland plugin and should not be copied here.
       CSD geometry, first-motion drag, release and drawn-edge resize are not
       covered. Update the list after adding those cases.
 
+- [ ] **Python widgets removed.** `test_widget_program` now runs
+      `widgets/target/release/terminal-card`; its 320x200 size and title
+      assertions were written for the Python card and are unverified. The
+      patch example still names `terminal_widget.py`.
+
 ## Shared rules
 
 See [`docs/design/interaction-edge-cases.md`](../../docs/design/interaction-edge-cases.md).

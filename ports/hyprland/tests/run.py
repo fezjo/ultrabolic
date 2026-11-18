@@ -2330,9 +2330,9 @@ class LiveTests:
 
     def test_widget_real_card(self):
         """The real terminal card, matched by a real terminal window."""
-        real_widget = REPO / "widgets/rust/target/release/terminal-gtk"
+        real_widget = REPO / "widgets/target/release/terminal-card"
         if not real_widget.exists():
-            raise SkipTest("terminal-gtk is not built")
+            raise SkipTest("terminal-card is not built")
         logical_w, logical_h = self.session.logical_size()
         if logical_w < 1000:
             raise SkipTest("needs room for the widget stash")
@@ -2389,9 +2389,9 @@ class LiveTests:
 
     def test_widget_music_card(self):
         """The real music card, matched by the synthetic test window."""
-        music = REPO / "widgets/rust/target/release/music-gtk"
+        music = REPO / "widgets/target/release/music-card"
         if not music.exists():
-            raise SkipTest("music-gtk is not built")
+            raise SkipTest("music-card is not built")
         self.ensure_client()
         address = self.client["address"]
         logical_w, logical_h = self.session.logical_size()

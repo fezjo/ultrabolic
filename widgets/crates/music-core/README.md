@@ -125,10 +125,10 @@ None of the rules require Spotify to exist.
 ## CLI
 
 ```bash
-cargo run --manifest-path widgets/rust/crates/music-core/Cargo.toml -- --dump
-cargo run --manifest-path widgets/rust/crates/music-core/Cargo.toml -- --player spotify --dump
-cargo run --manifest-path widgets/rust/crates/music-core/Cargo.toml -- --dump --action play-pause
-cargo run --manifest-path widgets/rust/crates/music-core/Cargo.toml -- --dump --action next
+cargo run --manifest-path widgets/crates/music-core/Cargo.toml -- --dump
+cargo run --manifest-path widgets/crates/music-core/Cargo.toml -- --player spotify --dump
+cargo run --manifest-path widgets/crates/music-core/Cargo.toml -- --dump --action play-pause
+cargo run --manifest-path widgets/crates/music-core/Cargo.toml -- --dump --action next
 ```
 
 `--dump` prints the JSON `NowPlaying` and exits 0 even when no player is
@@ -179,28 +179,28 @@ Unit tests need no player and no session bus:
 - `Unavailable` JSON shape and `PlayerState` round-trip.
 
 ```bash
-# from widgets/rust
+# from widgets
 cargo test -p music-core
 cargo clippy -p music-core --all-targets
 cargo fmt --all -- --check
 ```
 
-The crate is a member of the `widgets/rust` workspace; the root `Cargo.lock`
+The crate is a member of the `widgets` workspace; the root `Cargo.lock`
 owns dependency versions. `target/` is ignored by the repository.
 
 ## Frontend
 
-[`music-gtk`](../music-gtk/README.md) is the GTK4 frontend. It owns artwork
+[`music-card`](../music-card/README.md) is the GTK4 frontend. It owns artwork
 download/caching, generates a fallback cover when a track has no art, and polls
 `snapshot()` on a worker thread every 500 ms. Rendering it does not add GTK to
 this crate.
 
 ## Limitations
 
-- **Artwork**: only the URL is exposed. `music-gtk` downloads and caches it;
+- **Artwork**: only the URL is exposed. `music-card` downloads and caches it;
   `artwork_cache_key` is just a stable naming helper.
 - **Polling**: there is no `PropertiesChanged`/`NameOwnerChanged` subscription.
-  A frontend polls `snapshot()` (the old Python widget used 1 Hz). This keeps the
+  A frontend polls `snapshot()`. This keeps the
   API synchronous and avoids a second event loop, at the cost of freshness and
   a few D-Bus calls per tick. Selection changes are picked up on the next call.
 - **Position**: `GetAll` often omits it, so the backend falls back to an extra

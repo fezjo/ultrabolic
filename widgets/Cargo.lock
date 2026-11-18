@@ -569,17 +569,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "music-core"
-version = "0.1.0"
-dependencies = [
- "pollster",
- "serde",
- "serde_json",
- "zbus",
-]
-
-[[package]]
-name = "music-gtk"
+name = "music-card"
 version = "0.1.0"
 dependencies = [
  "gtk4",
@@ -590,6 +580,16 @@ dependencies = [
  "widget-design",
  "widget-gtk",
  "widget-theme",
+]
+
+[[package]]
+name = "music-core"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "serde",
+ "serde_json",
+ "zbus",
 ]
 
 [[package]]
@@ -975,7 +975,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "terminal-gtk"
+name = "terminal-card"
 version = "0.1.0"
 dependencies = [
  "gtk4",

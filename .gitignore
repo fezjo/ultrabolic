@@ -2,10 +2,9 @@
 build-kde/
 ports/hyprland/build/
 common/test-client/build/
+terminal-capture/target/
 
 # Python helper caches
 __pycache__/
 *.pyc
 
-# Rust widget build output
-widgets/rust/target/

@@ -1,19 +1,20 @@
 [package]
-name = "terminal-gtk"
+name = "music-card"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "terminal-gtk"
+name = "music-card"
 path = "src/main.rs"
 
 [dependencies]
-widget-core = { path = "../widget-core" }
+music-core = { path = "../music-core" }
 widget-design = { path = "../widget-design" }
 widget-gtk = { path = "../widget-gtk" }
 widget-theme = { path = "../widget-theme" }
 gtk4.workspace = true
 pangocairo.workspace = true
-pango = { version = "0.22", features = ["v1_50"] }
+serde_json = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls"] }

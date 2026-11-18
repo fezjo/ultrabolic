@@ -297,35 +297,35 @@ run = "python3 ports/umbriel/tests/bench.py"
 
 [tasks."widgets:build"]
 description = "Build the Rust widget binaries"
-run = "cargo build --manifest-path widgets/rust/Cargo.toml --bins"
+run = "cargo build --manifest-path widgets/Cargo.toml --bins"
 
 [tasks."widgets:check"]
 description = "Type-check the Rust widget workspace"
-run = "cargo check --manifest-path widgets/rust/Cargo.toml --bins"
+run = "cargo check --manifest-path widgets/Cargo.toml --bins"
 
 [tasks."widgets:test"]
 description = "Run the Rust widget tests"
-run = "cargo test --manifest-path widgets/rust/Cargo.toml"
+run = "cargo test --manifest-path widgets/Cargo.toml"
 
 [tasks."widgets:fmt"]
 description = "Format the Rust widget workspace"
-run = "cd widgets/rust && cargo fmt --all"
+run = "cd widgets && cargo fmt --all"
 
-[tasks."widgets:terminal-gtk"]
+[tasks."widgets:terminal-card"]
 description = "Run the GTK4 terminal widget (pass -- --demo running)"
-run = "cargo run --manifest-path widgets/rust/Cargo.toml -p terminal-gtk --"
+run = "cargo run --manifest-path widgets/Cargo.toml -p terminal-card --"
 
 [tasks."widgets:build:release"]
 description = "Build release Rust widgets (used by the compositor rule)"
-run = "cargo build --release --manifest-path widgets/rust/Cargo.toml --bins"
+run = "cargo build --release --manifest-path widgets/Cargo.toml --bins"
 
 [tasks."widgets:music"]
 description = "Dump the active MPRIS player as JSON (pass -- --player spotify)"
-run = "cargo run --manifest-path widgets/rust/Cargo.toml -p music-core --bin music-dump -- --dump"
+run = "cargo run --manifest-path widgets/Cargo.toml -p music-core --bin music-dump -- --dump"
 
-[tasks."widgets:music-gtk"]
+[tasks."widgets:music-card"]
 description = "Run the GTK4 MPRIS music widget (pass -- --demo)"
-run = "cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk --"
+run = "cargo run --manifest-path widgets/Cargo.toml -p music-card --"
 
 [tasks."widgets:music-stop"]
 description = "Stop all music widgets and remove stale target locks"

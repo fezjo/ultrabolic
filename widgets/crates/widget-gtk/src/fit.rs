@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn middle_fit_keeps_both_ends_within_the_line_cap() {
         let context = context();
-        let text = "/home/fezjo/src/ultrabolic/widgets/rust/crates/terminal-gtk/src/\
+        let text = "/home/fezjo/src/ultrabolic/widgets/crates/terminal-card/src/\
                     delta-component/epsilon-component/eta-component";
         let fitted = fit_middle(
             &context,

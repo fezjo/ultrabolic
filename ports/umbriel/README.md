@@ -112,7 +112,7 @@ edge_threshold = 24
 match_app_id  = "foot"
 match_title   = ""
 match_process = ""        # kernel comm name, pkill-style and 15 characters
-widget        = "python3 /path/to/ultrabolic/widgets/terminal/terminal_widget.py"
+widget        = "/path/to/ultrabolic/widgets/target/release/terminal-card"
 width         = 320
 height        = 200
 ```
@@ -126,7 +126,7 @@ into the focus band, by the widget exiting, or by removing/disabling the rule.
 The launch passes `ULTRABOLIC_WIDGET_PID` in the environment. The terminal
 widget uses it to show the foreground process from `/proc`; add
 `--state /run/user/1000/ultrabolic/jobs/<id>.json` to a rule to use a
-`job-wrapper.sh` state file instead.
+`widgets/job-wrapper.sh` state file instead.
 
 ## Testing
 
@@ -201,7 +201,7 @@ Manual checks that were run:
 - killing the widget process or removing the rule restores the original;
 - a non-matching window is never replaced, and a rule can match the client's
   kernel process name instead of its app_id;
-- the real `widgets/terminal/terminal_widget.py` program runs as the
+- the real `terminal-card` program runs as the
   replacement, not just the test-pattern client;
 - a window returned to the focus band renders at 1:1 on the normal path.
 

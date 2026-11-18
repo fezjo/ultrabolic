@@ -374,11 +374,11 @@ full Plasma desktop or a power measurement.
   panel/sidebar. A widget stays at 1:1 while it is dragged; when it leaves the
   stash (by `detach_fraction` of the band from the usable edge) the original is
   swapped in under the cursor. The source is hidden before the card is placed,
-  so no stale body remains behind the card. The `terminal-gtk` card window is
+  so no stale body remains behind the card. The `terminal-card` card window is
   styled by the `ultrabolic-terminal` widget name with the `background`
   shorthand, so the desktop GTK theme cannot paint its window background
   through the rounded corners.
-  Verified in the nest with `terminal-gtk` (old window hidden, 160×110 card at
+  Verified in the nest with `terminal-card` (old window hidden, 160×110 card at
   the usable edge, drag-back restored). `state` reports `widgets=true rules=N`;
   a running KWin keeps the old plugin library mapped after the file is
   replaced, so restart the compositor after installing a new build.

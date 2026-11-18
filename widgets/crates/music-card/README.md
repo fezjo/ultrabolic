@@ -1,4 +1,4 @@
-# music-gtk
+# music-card
 
 GTK4 now-playing card for any MPRIS v2 player. It is the Rust frontend over
 [`music-core`](../music-core/README.md): the backend reads D-Bus and returns
@@ -14,16 +14,16 @@ It does not talk to the compositor; the compositor places it in the slot.
 
 ```bash
 # real player (Spotify, Firefox, VLC, mpv, Rhythmbox, ...)
-cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk
+cargo run --manifest-path widgets/Cargo.toml -p music-card
 
 # fake metadata and generated artwork, no session bus needed
-cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk -- --demo
+cargo run --manifest-path widgets/Cargo.toml -p music-card -- --demo
 
 # choose a player: bus name, suffix, or identity
-cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk -- --player spotify
+cargo run --manifest-path widgets/Cargo.toml -p music-card -- --player spotify
 
 # print the selected state as JSON and exit without GTK
-cargo run --manifest-path widgets/rust/Cargo.toml -p music-gtk -- --demo --dump
+cargo run --manifest-path widgets/Cargo.toml -p music-card -- --demo --dump
 ```
 
 `MUSIC_PLAYER` is used when `--player` is absent. `Escape` closes a standalone
@@ -34,7 +34,7 @@ Example compositor rule:
 ```toml
 [[widgets.rules]]
 match_app_id = "^(spotify|com\\.spotify\\.client)$"
-widget       = "/home/me/src/ultrabolic/widgets/rust/target/release/music-gtk --player spotify"
+widget       = "/home/me/src/ultrabolic/widgets/target/release/music-card --player spotify"
 width        = 200
 height       = 150
 ```
@@ -117,11 +117,11 @@ presented-size check.
 ## Build and test
 
 ```bash
-cargo build --release --manifest-path widgets/rust/Cargo.toml -p music-gtk
-cargo test --manifest-path widgets/rust/Cargo.toml -p music-gtk
+cargo build --release --manifest-path widgets/Cargo.toml -p music-card
+cargo test --manifest-path widgets/Cargo.toml -p music-card
 ```
 
-From the repository root: `mise run widgets:music-gtk` or
+From the repository root: `mise run widgets:music-card` or
 `mise run widgets:build:release`.
 
 Stop every running music card and remove stale target locks before retesting:

@@ -198,7 +198,7 @@ tiled_scope = "full"     # full | focus (confine tiled windows to the band)
 # match_app_id    = "foot"
 # match_title     = ""
 # match_process   = ""
-# widget          = "python3 /path/to/widgets/terminal/terminal_widget.py"
+# widget          = "/path/to/ultrabolic/widgets/target/release/terminal-card"
 # width           = 320
 # height          = 200
 ```
